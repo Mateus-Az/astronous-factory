@@ -70,6 +70,11 @@ class BoardTest(WorldTest):
         self.world.request("menu")
         self.assertEqual((self.card("cart")["number"], self.card("menu")["number"]), (1, 2))
 
+    def test_a_request_names_what_it_waits_for(self) -> None:
+        self.world.request("cart")
+        self.world.request("menu", depends_on=["cart"])
+        self.assertEqual(self.world.ask("GET", "requests/menu")["depends_on"], ["cart"])
+
     def test_every_stage_of_the_flow_is_there_with_its_total(self) -> None:
         for name in ("one", "two"):
             self.world.request(name)
