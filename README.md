@@ -6,6 +6,7 @@
   <a href="https://github.com/Mateus-Az/astronous-factory/actions/workflows/ci.yml"><img src="https://github.com/Mateus-Az/astronous-factory/actions/workflows/ci.yml/badge.svg" alt="Continuous integration"></a>
   <img src="https://img.shields.io/badge/python-3.11%2B-0b1618" alt="Python 3.11 or newer">
   <img src="https://img.shields.io/badge/types-mypy%20strict-0b1618" alt="Types checked with mypy strict">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-0b1618" alt="Apache License 2.0"></a>
   <img src="https://img.shields.io/badge/status-under%20construction-ffa24d" alt="Status: under construction">
 </p>
 
@@ -173,4 +174,4 @@ bash scripts/check.sh
 
 ## License
 
-No license has been chosen yet. Until this repository has a `LICENSE` file, all rights are reserved.
+[Apache License 2.0](LICENSE). You may use, change and distribute it, also commercially, under its terms.

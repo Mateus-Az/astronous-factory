@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=69"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,10 +8,17 @@ version = "0.1.0"
 description = "A deterministic software factory for many coding agents"
 readme = "README.md"
 requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{name = "Astronous Factory contributors"}]
 dependencies = ["PyYAML>=6.0"]
 
 [project.optional-dependencies]
 dev = ["ruff==0.14.0", "mypy==1.18.2", "types-PyYAML>=6.0"]
+
+[project.urls]
+Homepage = "https://github.com/Mateus-Az/astronous-factory"
+Issues = "https://github.com/Mateus-Az/astronous-factory/issues"
 
 [project.scripts]
 astronous = "astronous.cli.main:main"
