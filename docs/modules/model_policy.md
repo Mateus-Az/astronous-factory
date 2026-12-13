@@ -59,7 +59,7 @@ provider-a:
 decision = choose(Request(kind="web", role="builder", task_id="t1", project="web-shop"), load_policy(path), read_history(path), availability)
 ```
 
-`model_policy {choose,record,table,check} [--policy FILE] [--history FILE]`; `choose` prints JSON and takes `--project` and
+`python3 -m astronous.routing.model_policy [--policy FILE] [--history FILE] {choose,record,table,check}` (the two options come before the subcommand); `choose` prints JSON and takes `--project` and
 `--account` (the account the task already used). Exit: 0 run, 1 refused, 2 wait.
 History is one JSON record per line, written by `record` or `append_outcome`, which refuse a record the file could not
 read back (empty text, negative or non-finite number). Numbers in the policy, the history and the account file must be finite. `attempt` is 1 or more.
