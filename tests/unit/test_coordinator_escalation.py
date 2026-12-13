@@ -43,6 +43,12 @@ class EscalationTest(WorldTest):
         self.assertEqual([spec["session"] for spec in found], ["", "talk-1", "talk-2"])
         told = " ".join(item["outcome"] for item in self.world.ask("GET", "requests/cart/explain")["items"])
         self.assertIn("model-large at high effort, after model-small at high", told)
+        why = " ".join(item["reason"] for item in self.world.ask("GET", "requests/cart/explain")["items"])
+        self.assertIn(
+            "policy decided provider-a model-large at high (escalation); "
+            "the command of provider-a receives model model-large, effort high",
+            why,
+        )
 
     def test_conversation_that_cannot_change_its_model_is_left_behind(self) -> None:
         found = self.rounds(["agent-cli", "--resume", "{session}"])

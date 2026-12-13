@@ -36,7 +36,7 @@ adapters:
     usage: {event: {type: result}, field: usage}
     silence: 20m
   agent-text:
-    start: [other-agent, --model, "{model}", --prompt-file, "{input_file}"]
+    start: [other-agent, --model, "{model}", --effort, "{effort}", --prompt-file, "{input_file}"]
     input: file
     events: none
     quota: {exit: [75], error_output: usage limit reached, pause: 1h}
@@ -351,6 +351,52 @@ class LoadTest(ConfigurationTest):
     def test_file_with_a_broken_project_still_gives_the_address(self) -> None:
         path = make_home(self.home, THREE_PROJECTS.replace("flow: careful", "flow: none"))
         self.assertEqual(load_factory(path).port, 7410)
+
+
+class ModelPolicyWarningTest(ConfigurationTest):
+    """What the model policy decides and the rest of the file would silently drop."""
+
+    def warnings(self, before: str, after: str) -> str:
+        self.assertIn(before, THREE_PROJECTS)
+        found = load(make_home(self.home, THREE_PROJECTS.replace(before, after, 1))).warnings
+        for line in found:
+            self.assertRegex(line, r"^astronous\.yaml:\d+: ")
+        return "\n".join(found)
+
+    def test_command_without_effort_or_model_is_warned_about(self) -> None:
+        found = self.warnings('--model, "{model}", --effort, "{effort}"]', "--effort, medium]")
+        self.assertIn("adapters.agent-events.start: does not name {model} and {effort}", found)
+
+    def test_bundled_matrix_without_its_providers_is_warned_about(self) -> None:
+        found = self.warnings("models: [model-large, model-small]", "models: [model-x]")
+        self.assertIn(
+            "providers: the bundled model policy's defaults: provider provider-a does not list the model "
+            "model-large",
+            found,
+        )
+        self.assertIn("no cell for the role builder names a configured provider and model", found)
+        self.assertIn("no cell for the role reviewer", found)
+
+    def test_cell_and_rule_that_name_nothing_configured_are_warned_about(self) -> None:
+        cell = "{provider: provider-z, model: model-z, effort: low}"
+        found = self.warnings(
+            "{provider_priority: [provider-a, provider-b]}",
+            f"{{defaults: {{'*': {{low: {cell}, medium: {cell}, high: {cell}}}}}, "
+            "required: [{id: strong, force: {model: model-z}}]}",
+        )
+        self.assertIn("rules.model_policy.defaults.*.low: provider provider-z is not configured", found)
+        self.assertIn("rules.model_policy.required: no provider lists the model model-z", found)
+
+    def test_ladder_that_mixes_providers_is_warned_about(self) -> None:
+        found = self.warnings(
+            "{provider_priority: [provider-a, provider-b]}",
+            "{ladders: {effort: [low, high], model: [model-small, model-b]}}",
+        )
+        self.assertIn(
+            "rules.model_policy.ladders.model: a retry climbs from model-small to model-b, which provider-a "
+            "does not list",
+            found,
+        )
 
 
 class RefusalTest(ConfigurationTest):

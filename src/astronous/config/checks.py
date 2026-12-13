@@ -3,13 +3,15 @@
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
-from astronous.common.errors import AstronousError
+from astronous.common.errors import AstronousError, ConfigError
 from astronous.config.model import Account, Adapter, Gate, Machine, Project, Provider, Resources
 from astronous.config.reader import Reader
+from astronous.config.rules import parse_model_policy
 from astronous.engine.actions import ActionKind
 from astronous.engine.facts import declared_job
 from astronous.engine.flow import Flow
 from astronous.quality.roles import load_config
+from astronous.routing.model_policy.policy import ANY_ROLE, Policy
 
 WORKER_JOBS = frozenset({"assemble", "isolate"})
 """Jobs the worker does with Git alone. Every other job a flow runs needs a gate from the project."""
@@ -39,6 +41,7 @@ def check_parts(root: Reader, parts: Parts) -> None:
     _check_ceilings(root, parts)
     _warn_about_accounts(root, parts)
     _warn_about_conversations(root, parts)
+    _warn_about_policy(root, parts)
 
 
 def _check_ceilings(root: Reader, parts: Parts) -> None:
@@ -185,4 +188,118 @@ def _warn_about_accounts(root: Reader, parts: Parts) -> None:
                 f"has {count or 'no'} account; its work stops when that quota ends"
                 if count
                 else "has no account",
+            )
+
+
+def _warn_about_policy(root: Reader, parts: Parts) -> None:
+    """Warn about what the model policy can decide and the rest of the file would silently drop."""
+    rules = root.child("rules")
+    if not rules.is_sound() or not root.child("providers").is_sound():
+        return
+    try:
+        policy = parse_model_policy(rules.child("model_policy").plain())
+    except ConfigError:
+        return
+    _warn_about_placeholders(root, parts, policy)
+    _warn_about_names(root, parts, policy)
+    _warn_about_ladder(root, parts, policy)
+    _warn_about_roles(root, parts, policy)
+
+
+def _warn_about_placeholders(root: Reader, parts: Parts, policy: Policy) -> None:
+    ladders = {"model": policy.model_ladder, "effort": policy.effort_ladder}
+    cells = [cell for row in policy.defaults.values() for cell in row.values()]
+    varies = []
+    for field, ladder in ladders.items():
+        chosen = {str(getattr(cell, field)) for cell in cells}
+        for value in tuple(chosen):
+            if value in ladder:
+                chosen.update(ladder[ladder.index(value) :])
+        chosen.update(rule.force[field] for rule in policy.required if field in rule.force)
+        if len(chosen) > 1:
+            varies.append(field)
+    for name in sorted({provider.adapter for provider in parts.providers.values()}):
+        adapter = parts.adapters.get(name)
+        if adapter is None:
+            continue
+        start = str(adapter.settings.get("start", ""))
+        if lost := [f"{{{field}}}" for field in varies if f"{{{field}}}" not in start]:
+            root.child("adapters").child(name).warn(
+                "start",
+                f"does not name {' and '.join(lost)}, so what the model policy decides there never reaches "
+                "the command",
+            )
+
+
+def _warn_policy(root: Reader, path: tuple[str, ...], defect: str) -> None:
+    """Warn at the line of the setting; the bundled policy has none here, so then at the providers."""
+    entry = root.child("rules").child("model_policy")
+    if not entry.has(path[0]):
+        root.warn("providers", f"the bundled model policy's {path[0]}: {defect}")
+        return
+    for key in path[:-1]:
+        entry = entry.child(key)
+    entry.warn(path[-1], defect)
+
+
+def _warn_about_names(root: Reader, parts: Parts, policy: Policy) -> None:
+    listed = {name: provider.models for name, provider in parts.providers.items()}
+    everywhere = {model for models in listed.values() for model in models}
+    named: list[tuple[tuple[str, ...], str | None, str | None]] = [
+        (("defaults", role, risk), cell.provider, cell.model)
+        for role, row in policy.defaults.items()
+        for risk, cell in row.items()
+    ]
+    named += [
+        (("required",), rule.force.get("provider"), rule.force.get("model")) for rule in policy.required
+    ]
+    named += [(("ladders", "model"), None, model) for model in policy.model_ladder]
+    for path, provider, model in named:
+        if provider and provider not in listed:
+            _warn_policy(root, path, f"provider {provider} is not configured")
+        elif model and provider and model not in listed[provider]:
+            _warn_policy(root, path, f"provider {provider} does not list the model {model}")
+        elif model and model not in everywhere:
+            _warn_policy(root, path, f"no provider lists the model {model}")
+
+
+def _warn_about_ladder(root: Reader, parts: Parts, policy: Policy) -> None:
+    ladder = policy.model_ladder
+    everywhere = {model for provider in parts.providers.values() for model in provider.models}
+    for row in policy.defaults.values():
+        for cell in row.values():
+            provider = parts.providers.get(cell.provider)
+            if provider is None or cell.model not in provider.models or cell.model not in ladder:
+                continue
+            for model in ladder[ladder.index(cell.model) + 1 :]:
+                # A model that no provider lists already has its own warning.
+                if model in everywhere and model not in provider.models:
+                    _warn_policy(
+                        root,
+                        ("ladders", "model"),
+                        f"a retry climbs from {cell.model} to {model}, which {provider.name} does not list",
+                    )
+
+
+def _warn_about_roles(root: Reader, parts: Parts, policy: Policy) -> None:
+    flows = [parts.flows[item.flow] for item in parts.projects.values() if item.flow in parts.flows]
+    roles = {
+        rule.job
+        for flow in flows
+        for subject in flow.subjects.values()
+        for stage in subject.stages.values()
+        for rule in stage.rules
+        if rule.do is ActionKind.START_AGENT
+    }
+    for role in sorted(roles):
+        cells = policy.defaults.get(role, policy.defaults[ANY_ROLE]).values()
+        if not any(
+            cell.provider in parts.providers and cell.model in parts.providers[cell.provider].models
+            for cell in cells
+        ):
+            _warn_policy(
+                root,
+                ("defaults",),
+                f"no cell for the role {role} names a configured provider and model, so its work takes "
+                "the first model a provider lists",
             )

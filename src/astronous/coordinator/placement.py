@@ -15,7 +15,8 @@ from astronous.coordinator.specs import find_gate
 from astronous.engine.facts import Fact
 from astronous.routing.model_policy import Account as PolicyAccount
 from astronous.routing.model_policy import Policy, Request, choose
-from astronous.routing.model_policy.chooser import RUN
+from astronous.routing.model_policy.chooser import RUN, Decision
+from astronous.routing.model_policy.rules import resolve_constraints
 
 AGENT = "agent"
 """Capacity name that one agent takes one of, on machines that declare it."""
@@ -23,7 +24,7 @@ AGENT = "agent"
 OFFERS_KEPT = 10
 
 Offer = dict[str, Any]
-"""`id`, `machine`, `uses`, and for an agent `account`, `provider`, `model` and `effort`."""
+"""`id`, `machine`, `uses`, and for an agent `account`, `provider`, `model`, `effort` and `note`."""
 
 Recent = Mapping[str, tuple[tuple[str, str, float], ...]]
 """Account to (project, role, minutes ago) of the work it did lately."""
@@ -50,6 +51,7 @@ class Choice:
     model: str
     effort: str
     accounts: tuple[str, ...]
+    note: str = ""
 
 
 @dataclass(frozen=True)
@@ -133,26 +135,48 @@ class Offers:
         provider = configuration.providers.get(decision.provider)
         if provider and decision.model in provider.models and decision.account:
             accounts = self._alternatives(task, decision.account, available[provider.name])
-            return (Choice(provider, decision.model, decision.effort, accounts),), ""
+            return (self._noted(decision, provider, decision.model, accounts),), ""
         if decision.action != RUN and decision.rules:
             # A person fixed the provider for this kind of work; no other one may take it.
             return (), f"{decision.reason}; {self._closed_accounts()}"
-        return self._unlisted_choices(task, decision.effort, available)
+        return self._unlisted_choices(task, decision, available)
 
     def _unlisted_choices(
-        self, task: Task, effort: str, available: Mapping[str, tuple[PolicyAccount, ...]]
+        self, task: Task, decision: Decision, available: Mapping[str, tuple[PolicyAccount, ...]]
     ) -> tuple[tuple[Choice, ...], str]:
-        """Use the first model of each provider, when the policy names none that is configured."""
+        """Use the first allowed model of each provider, when the policy names none that is configured."""
+        facts = {"kind": task.profile, "role": task.role, "risk": decision.risk}
+        vetoes = resolve_constraints(self.policy, facts, False)
+        allowed = {
+            name: [model for model in provider.models if not vetoes.is_vetoed(model)]
+            for name, provider in self.fleet.configuration.providers.items()
+        }
+        if not any(allowed.values()):
+            return (), f"the model policy forbids every configured model ({', '.join(decision.rules)})"
         providers = self.fleet.configuration.providers.values()
         choices = []
         for provider in sorted(providers, key=lambda item: (self.policy.provider_rank(item.name), item.name)):
             open_accounts = [account for account in available[provider.name] if account.available]
-            if open_accounts:
+            if open_accounts and allowed[provider.name]:
                 best = min(open_accounts, key=lambda account: (self._projected(account), account.name))
                 accounts = self._alternatives(task, best.name, available[provider.name])
-                choices.append(Choice(provider, provider.models[0], effort, accounts))
+                choices.append(self._noted(decision, provider, allowed[provider.name][0], accounts))
         own = [choice for choice in choices if choice.accounts == (task.account,)]
         return tuple(own or choices), "" if choices else self._closed_accounts()
+
+    def _noted(self, decision: Decision, provider: Provider, model: str, accounts: tuple[str, ...]) -> Choice:
+        """Add what `why` shows: the decision of the policy and what the command receives of it."""
+        adapter = self.fleet.configuration.adapters.get(provider.adapter)
+        start = str(adapter.settings.get("start", "")) if adapter else ""
+        received = ", ".join(
+            f"{word} {value}" if f"{{{word}}}" in start else f"no {word}"
+            for word, value in (("model", model), ("effort", decision.effort))
+        )
+        note = (
+            f"policy decided {decision.provider} {decision.model} at {decision.effort} ({decision.origin}); "
+            f"the command of {provider.name} receives {received}"
+        )
+        return Choice(provider, model, decision.effort, accounts, note)
 
     def _alternatives(self, task: Task, first: str, accounts: Iterable[PolicyAccount]) -> tuple[str, ...]:
         """Return the chosen account and, unless the task belongs to it, the others by projected use."""
@@ -231,5 +255,6 @@ def _agent_offer(task: Task, choice: Choice, account: str, machine: str, uses: M
         "provider": choice.provider.name,
         "model": choice.model,
         "effort": choice.effort,
+        "note": choice.note,
         "uses": {**dict.fromkeys(pools, 1), **uses},
     }

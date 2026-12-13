@@ -205,6 +205,26 @@ class PlacementTest(WorldTest):
         found = offers.for_command(project, "gate", {"machine:machine-b/cpu": 8}).value
         self.assertEqual([offer["machine"] for offer in found], ["machine-b", "machine-a"])  # type: ignore[union-attr, index, call-overload]
 
+    def test_fallback_never_takes_a_forbidden_model_and_says_what_it_did(self) -> None:
+        providers = {"provider-a": Provider("provider-a", "events", ("model-x", "model-y"), 30)}
+        offers = self.offers({"account-a": 0.0}, providers=providers)
+        veto = {"forbidden": [{"id": "no-x", "models": ["model-x"]}]}
+        task = Task("request/r-1", "web-shop", "default", "builder")
+        found = replace(offers, policy=parse_model_policy(veto)).for_agent(task, {}).value[0]  # type: ignore[index]
+        self.assertEqual(found["model"], "model-y")  # type: ignore[index, call-overload]
+        self.assertEqual(
+            found["note"],  # type: ignore[index, call-overload]
+            "policy decided provider-a model-large at medium (default); "
+            "the command of provider-a receives no model, no effort",
+        )
+        all_of_them = {"forbidden": [{"id": "none", "models": ["model"]}]}
+        cell = {"provider": "provider-a", "model": "other", "effort": "low"}
+        all_of_them["defaults"] = {"*": dict.fromkeys(("low", "medium", "high"), cell)}  # type: ignore[assignment]
+        all_of_them["ladders"] = {"effort": ["low"], "model": ["other"]}  # type: ignore[assignment]
+        fact = replace(offers, policy=parse_model_policy(all_of_them)).for_agent(task, {})
+        self.assertEqual(fact.value, [])
+        self.assertIn("forbids every configured model", fact.reason)
+
     def test_provider_whose_accounts_are_closed_says_why(self) -> None:
         offers = self.offers({"account-a": 0.0})
         closed = replace(offers.fleet, accounts={"account-a": AccountStatus(NOW + 60, "quota")})
