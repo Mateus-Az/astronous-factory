@@ -39,6 +39,7 @@ class OperatorRoutes:
             ("GET", "/v1/requests/{request}/explain", self.explain),
             ("GET", "/v1/requests/{request}/replay", self.replay),
             ("POST", "/v1/requests/{request}/cancel", self.cancel_request),
+            ("POST", "/v1/requests/{request}/edit", self.edit_request),
             ("GET", "/v1/questions", self.list_questions),
             ("POST", "/v1/questions/{question}/answer", self.answer),
             ("POST", "/v1/accounts/{account}/pause", self.pause_account),
@@ -84,6 +85,9 @@ class OperatorRoutes:
             lambda change: intake.cancel_request(change, request, version, reason)
         )
         return Reply(200, {"stage": stage})
+
+    def edit_request(self, call: Call, request: str) -> Reply:
+        return Reply(200, {"stage": intake.edit(self._runtime, request, call.body)})
 
     def list_questions(self, call: Call) -> Reply:
         return Reply(200, self._read(queries.list_questions))

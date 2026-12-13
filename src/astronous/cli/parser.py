@@ -62,6 +62,21 @@ def _add_request_commands(commands: _Commands) -> None:
     submit.add_argument("--priority", type=int, default=0, help="higher goes first; default 0")
     submit.add_argument("--risk", default="", help="one of `risk_levels` in rules.model_policy, such as high")
     submit.add_argument("--id", help="its name; sending the same one again never makes a second request")
+    edit = _add(commands, "edit", "change a queued request whose work has not started")
+    edit.add_argument("request")
+    edit.add_argument("--text", help="replaces all of it; `-` reads standard input")
+    edit.add_argument(
+        "--done-when", action="append", metavar="TEXT", help="replaces all criteria; repeatable"
+    )
+    edit.add_argument("--area", action="append", help='replaces all areas; repeatable; "" leaves none')
+    edit.add_argument(
+        "--after",
+        action="append",
+        metavar="ID",
+        help='replaces what it waits for; repeatable; "" for nothing',
+    )
+    edit.add_argument("--risk", help='one of `risk_levels` in rules.model_policy; "" leaves none')
+    _add_author(edit)
     cancel = _add(commands, "cancel", "give up on a request; its agents are stopped")
     cancel.add_argument("request")
     cancel.add_argument("--reason", required=True)

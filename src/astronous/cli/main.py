@@ -21,6 +21,7 @@ COMMANDS: Mapping[str, Command] = {
     "activate": remote.activate,
     "answer": remote.answer,
     "cancel": remote.cancel,
+    "edit": remote.edit,
     "init": local.init,
     "pause": remote.pause,
     "questions": remote.questions,
