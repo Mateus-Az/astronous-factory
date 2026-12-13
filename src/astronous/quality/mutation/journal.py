@@ -1,0 +1,54 @@
+"""Restore journal: the original bytes of the file being mutated, written before the first change.
+
+A crash or `kill -9` skips every `finally`; the next run reads this file and puts the bytes back.
+"""
+
+import base64
+import hashlib
+from pathlib import Path
+
+from astronous.common import files
+from astronous.common.errors import StateError
+
+
+def journal_path(state_dir: Path, worktree: Path) -> Path:
+    """Return the journal file of one worktree; two worktrees never share one."""
+    return state_dir / f"journal-{hashlib.sha1(str(worktree).encode()).hexdigest()[:10]}.json"
+
+
+def record(state_dir: Path, worktree: Path, relative_path: str, original: bytes) -> None:
+    files.write_json(
+        journal_path(state_dir, worktree),
+        {
+            "path": relative_path,
+            "sha256": hashlib.sha256(original).hexdigest(),
+            "bytes": base64.b64encode(original).decode("ascii"),
+        },
+    )
+
+
+def clear(state_dir: Path, worktree: Path) -> None:
+    journal_path(state_dir, worktree).unlink(missing_ok=True)
+
+
+def recover(state_dir: Path, worktree: Path) -> int:
+    """Put back the file a dead run left mutated. Return how many files were restored (0 or 1).
+
+    Raises:
+        StateError: The journal is damaged or points outside the worktree; nothing is written.
+    """
+    stored = files.read_json(journal_path(state_dir, worktree))
+    if stored is None:
+        return 0
+    try:
+        original = base64.b64decode(stored["bytes"])
+        target = (worktree / stored["path"]).resolve()
+        intact = hashlib.sha256(original).hexdigest() == stored["sha256"]
+    except (KeyError, ValueError) as error:
+        raise StateError(f"{journal_path(state_dir, worktree)} is damaged; remove it") from error
+    if not intact or worktree not in target.parents:
+        raise StateError(f"{journal_path(state_dir, worktree)} does not match this worktree; remove it")
+    if target.is_file():
+        target.write_bytes(original)
+    clear(state_dir, worktree)
+    return 1
