@@ -20,6 +20,8 @@ from astronous.routing.model_policy.policy import ANY_ROLE, Policy
 WORKER_JOBS = frozenset({"assemble", "isolate"})
 """Jobs the worker does with Git alone. Every other job a flow runs needs a gate from the project."""
 REFERENCE_JOB = "tests"
+PREVIEW_JOB = "preview"
+"""The job that takes the pictures of one request, before its reviewers judge it."""
 
 
 @dataclass(frozen=True)
@@ -150,12 +152,11 @@ def _check_reviewers(projects: Reader, parts: Parts) -> None:
             except AstronousError as error:
                 projects.child(project.name).refuse("reviewers", str(error))
                 continue
-            if role.images:
-                # LIMIT: pictures are taken of the batch, after the reviews; lift it when a request has its own.
+            if role.images and PREVIEW_JOB not in project.gates:
                 projects.child(project.name).refuse(
                     "reviewers",
-                    f"{name} needs pictures, and a request has none before its batch; remove it, because the person "
-                    "who approves the batch sees them",
+                    f"{name} needs pictures, and a request has none before its batch; name a gate for "
+                    f"`{PREVIEW_JOB}` that takes them, or remove the role",
                 )
 
 

@@ -27,7 +27,8 @@ stages:
   queue: {next: [plan, build, cancelled, escalated], before_delivery: true}
   plan: {next: [queue, escalated, cancelled], runs_agents: true, before_delivery: true}
   build: {next: [gate, escalated, cancelled], runs_agents: true, before_delivery: true}
-  gate: {next: [review, batch, rework, escalated, cancelled], verdict_for: [review, batch], runs_agents: true}
+  gate: {next: [preview, review, batch, rework, escalated, cancelled], verdict_for: [preview, review, batch], runs_agents: true}
+  preview: {next: [review, rework, escalated, cancelled], verdict_for: [review], runs_agents: true, bound_to_commit: true}
   review: {next: [batch, rework, escalated, cancelled], verdict_for: [batch], runs_agents: true, bound_to_commit: true}
   batch: {next: [tests, rework, gate, escalated, cancelled], bound_to_commit: true}
   tests: {next: [evidence, batch, rework, cancelled], verdict_for: [evidence], runs_agents: true, bound_to_commit: true}

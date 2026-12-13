@@ -1,4 +1,5 @@
-"""Collects what an agent should know besides its request: how earlier tries ended, what was delivered and what it judged.
+"""Collects what an agent should know besides its request: how earlier tries ended, what was delivered, what it judged
+and the files that the jobs of the present commit left.
 
 Reads only, and only about the request that is ordered.
 """
@@ -22,6 +23,8 @@ _TEACHES_NOTHING = frozenset({QUOTA, LOGIN, "lost", "launch"})
 """Causes that say nothing about the work, so the next agent does not pay to read them."""
 _DELIVERED = ("summary", "criteria_met", "test_proofs", "risks")
 """Parts of a builder's answer that a reviewer compares with the change."""
+_MOST_FILES = 20
+"""Files a reviewer receives; each one is downloaded by its machine before the agent starts."""
 
 
 def read_briefing(
@@ -45,7 +48,11 @@ def read_briefing(
     if subject and (notes := subject.record.get("notes")):
         found["notes"] = [describe_note(note) for note in notes]
     if action.arguments.get("item"):
-        return found | {"delivery": _last_delivery(rows), **_last_review(mine)}
+        return found | {
+            "delivery": _last_delivery(rows),
+            **_last_review(mine),
+            **_evidence_of(connection, subject),
+        }
     lessons = (
         find_lessons(
             connection,
@@ -118,6 +125,20 @@ def _last_review(rows: Sequence[sqlite3.Row]) -> dict[str, Any]:
         [{"fact": "your verdict", "value": verdict, "reason": judged["reason"]}] if judged["reason"] else []
     )
     return {"reviewed": commit, "findings": findings}
+
+
+def _evidence_of(connection: sqlite3.Connection, subject: SubjectRow | None) -> dict[str, Any]:
+    """Return the evidence that finished jobs left on the present commit, such as the pictures of `preview`."""
+    if subject is None or not subject.commit:
+        return {}
+    rows = connection.execute(
+        "SELECT evidence.name, variant, sha256 FROM evidence JOIN jobs ON jobs.key = job_key "
+        "WHERE jobs.subject = ? AND jobs.status = 'finished' "
+        "AND json_extract(jobs.spec, '$.workspace.start_commit') = ? "
+        "ORDER BY jobs.created_at DESC, evidence.name, variant LIMIT ?",
+        (subject.id, subject.commit, _MOST_FILES),
+    ).fetchall()
+    return {"evidence": [dict(row) for row in rows]} if rows else {}
 
 
 def _is_builder(row: sqlite3.Row) -> bool:

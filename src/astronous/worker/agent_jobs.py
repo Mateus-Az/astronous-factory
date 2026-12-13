@@ -4,11 +4,12 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shlex
 import shutil
 import subprocess
 from dataclasses import dataclass, replace
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from astronous.adapters import Assignment, Cause, InputMode, Observation, allows
@@ -16,6 +17,7 @@ from astronous.common.errors import AdapterError, AstronousError
 from astronous.common.paths import own_command
 from astronous.knowledge.rulebook import Request, agent_command
 from astronous.quality.roles import Expectations, validate_output
+from astronous.quality.roles.request import Image
 from astronous.worker.context import JobContext, run
 from astronous.worker.copies import Place
 from astronous.worker.isolation import Enforced, Grants, own_program, read_enforced, sandboxed
@@ -45,6 +47,8 @@ _MOST_FILES = 100
 _REPORT = "sandbox.json"
 _ATTACHMENTS = "attachments"
 _REVIEW_ANSWERS = {"APPROVE": "approve", "CHANGES": "changes", "DOUBT": "unsure", "ESCALATE": "unsure"}
+_PICTURES = f"{OUTBOX}/evidence"
+_SUFFIX = re.compile(r"\.[A-Za-z0-9]{1,8}")
 
 
 @dataclass(frozen=True)
@@ -197,6 +201,8 @@ def _prompt(context: JobContext, tree: Path, material: Material, *, has_conversa
     )
     if _is_reviewer(context) and job.place.expected_base:
         material = _with_diff(context, material)
+    if roles.role(job.role).images:
+        material = replace(material, images=_fetch_pictures(context))
     return (build_next_prompt if has_conversation else build_prompt)(job, roles, material)
 
 
@@ -214,6 +220,29 @@ def _with_diff(context: JobContext, material: Material) -> Material:
         if after and len(after) < len(diff):
             return replace(material, diff=after, diff_from=reviewed)
     return replace(material, diff=diff)
+
+
+def _fetch_pictures(context: JobContext) -> tuple[Image, ...]:
+    """Bring the files that the jobs of this commit left, such as those of `preview`, to where the agent reads.
+
+    Raises:
+        AdapterError: A file arrived with other content than its hash says.
+    """
+    folder = context.path / _PICTURES
+    folder.mkdir(parents=True, exist_ok=True)
+    images = []
+    for item in context.job.input.get("evidence") or ():
+        sha256, name = str(item["sha256"]), str(item["name"])
+        content = context.tools.fetch_evidence(sha256)
+        # Checked before it names a path, so the hash is plain hexadecimal there.
+        if hashlib.sha256(content).hexdigest() != sha256:
+            raise AdapterError(f"the evidence {name!r:.80} arrived damaged")
+        suffix = PurePosixPath(name).suffix
+        # The name came from a repository; only a plain extension of it reaches a path here.
+        path = folder / f"{sha256}{suffix if _SUFFIX.fullmatch(suffix) else ''}"
+        path.write_bytes(content)
+        images.append(Image(str(path), f"{name} ({item.get('variant') or 'no variant'})"))
+    return tuple(images)
 
 
 def _not_prepared(place: Place) -> str:

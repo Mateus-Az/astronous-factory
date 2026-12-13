@@ -1,4 +1,4 @@
-# The public flow: queue -> build -> gate -> review -> batch -> tests -> evidence -> approval -> main.
+# The public flow: queue -> build -> gate -> (preview) -> review -> batch -> tests -> evidence -> approval -> main.
 # A batch whose project names a gate `after` runs it once merged; the requests are in main whatever it answers.
 # Times and limits are starting values, not measurements; calibrate them in observe mode.
 #
@@ -48,6 +48,8 @@ facts:
   assembly.result: {type: text, values: [passed, failed], collector: job, bound: entry}
   tests.result: {type: text, values: [passed, failed], collector: job, bound: commit}
   evidence.result: {type: text, values: [passed, failed], collector: job, bound: commit}
+  preview.declared: {type: flag, collector: project}
+  preview.result: {type: text, values: [passed, failed], collector: job, bound: commit}
   after.declared: {type: flag, collector: project} # <job>.declared makes the gate of that job optional
   after.result: {type: text, values: [passed, failed], collector: job, bound: commit}
   isolation.result: {type: text, values: [found, base_broken, inconclusive], collector: job, bound: entry}
@@ -125,8 +127,17 @@ request:
           when: [[gate.result, ==, passed], [review.missing, ==, []], [review.result, ==, unsure]]
           to: escalated
         - {id: R14, when: [[gate.result, ==, passed], [review.missing, ==, []]], to: batch}
+        - {id: R39, when: [[gate.result, ==, passed], [preview.declared, ==, true]], to: preview}
         - {id: R15, when: [[gate.result, ==, passed]], to: review}
         - {id: R16, when: [[gate.result, absent]], do: run, job: gate}
+    preview: # only where the project names a gate for `preview`: pictures of this request for its reviewers
+      deadline: 2h
+      attempts: 3
+      on_exhausted: escalated
+      rules:
+        - {id: R40, when: [[preview.result, ==, failed]], to: rework}
+        - {id: R41, when: [[preview.result, ==, passed]], to: review}
+        - {id: R42, when: [[preview.result, absent]], do: run, job: preview}
     review:
       deadline: 60m
       attempts: 2

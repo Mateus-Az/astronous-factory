@@ -40,7 +40,7 @@ it, and Git, builds and captures are jobs.
 | `cycle`, `planning`, `memory`, `waiting`, `free_places`, `facts`, `snapshot` | one cycle; `planning` is pure |
 | `ledger`, `orders`, `moves`, `batches`, `held_groups`, `people` | what an action changes |
 | `jobs`, `leases`, `sync`, `results`, `specs` | work of the machines; `results` and `specs` are pure |
-| `briefing`, `nearness`, `confirmed_lessons`, `lesson_keeper`, `rejections` | what an agent is told besides its request: earlier tries, [who works nearby](messaging.md), [lessons](lessons.md), notes of people |
+| `briefing`, `nearness`, `confirmed_lessons`, `lesson_keeper`, `rejections` | what an agent is told besides its request: earlier tries, [who works nearby](messaging.md), [lessons](lessons.md), notes of people; a reviewer also gets up to 20 evidence files of the present commit |
 | `capacity`, `fairness`, `placement` | limits, order and offers, all pure |
 | `slices`, `splitting` | which request is broad and whether its [plan](decomposer.md) is sound; opening what a person accepted |
 | `intake`, `queries`, `board`, `activation`, `blobs`, `retention`, `cleaner` | requests, reading, flows, evidence files, cleaning |
@@ -64,7 +64,7 @@ are the coordinator's, so count from its `now`.
 
 | Secret | Routes |
 |---|---|
-| worker | `POST machines/{id}/join`, `claim`, `sync`; `PUT evidence/{sha256}` |
+| worker | `POST machines/{id}/join`, `claim`, `sync`; `PUT evidence/{sha256}`; `GET evidence/{sha256}` (for a reviewer of pictures) |
 | operator | `requests` (create, list, show, `explain`, `replay`, `cancel`, `edit`, `note`, `prompt?role=R&provider=P`: the job that this role would get now, the settings of its machine, nothing stored); `questions` (list, `answer`); `accounts/{id}/pause`, `resume`; `machines/{id}/drain`, `resume`; `projects/{id}/pause`, `resume`, `order` (the waiting requests start in this order); `config/reload`; `flows/{hash}/activate`; `status`, `board`; `events`; `GET evidence/{sha256}` (the file as it was stored) |
 
 Attached files have two more routes: a person sends one with `PUT attachments/{sha256}`, a worker reads it with

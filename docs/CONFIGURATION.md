@@ -157,17 +157,22 @@ The keys of a flow are in [engine](modules/engine.md). Moves that the request st
 | Key | Default | Meaning |
 |---|---|---|
 | `repository`* | | Address that Git on the machines can fetch and push |
-| `gates`* | | A gate for each job of the flow; the packaged one runs `gate`, `tests` and `evidence`, and `after` if you name one |
+| `gates`* | | A gate for each job of the flow; the packaged one runs `gate`, `tests` and `evidence`, and `preview` and `after` if you name them |
 | `base` | `origin/main` | Branch that receives the work |
 | `flow` | `standard` | |
 | `weight` | `1` | Share of the places when projects compete |
 | `workspace` | | Every job gets a copy from the [pool](modules/workspaces.md) instead of a checkout of its own. `{}` is enough; `prepare` and `key_files` install dependencies once. For large projects |
 | `limits.agents` | `10` | Agents on this project at the same time |
-| `reviewers` | `[code]` | Roles that must approve. A role that judges pictures is refused: a request has none before its batch |
+| `reviewers` | `[code]` | Roles that must approve. A role that judges pictures needs a gate for `preview`, or the request has none before its batch |
 | `profiles` | | Kind of work to the files it covers: `{ui: {areas: ["src/ui/**"]}}` |
 | `enabled` | `true` | |
 | `areas` | `optional` | `required` refuses a request that a person sends or edits without areas. Issues and signals name none and are still taken |
 | `extends` | | Another project to start from |
+
+**Pictures of each request.** `gates: {..., evidence: shots, preview: shots}` runs the gate `shots` on each request after its `gate`
+passes and before its reviewers, on the request's own commit. Its files go to the reviewers with the diff, so a role that judges pictures,
+such as `image`, can be one of the `reviewers`. When it fails, the request goes back to its builder with the reason, not the batch. A project
+without `preview` behaves as before.
 
 **A step after the merge.** `gates: {..., after: publish}` runs the gate `publish` once for each merged batch, at exactly the merged commit:
 to make a build available, deploy to a development channel or warm a cache. The requests are in main before it starts and stay there. A

@@ -116,7 +116,6 @@ class ServerTest(WorldTest):
         path = f"/v1/evidence/{hashlib.sha256(content).hexdigest()}"
         self.assertEqual(self.operator.call("GET", path)[0], 404)
         self.open("worker").call("PUT", path, content)
-        self.assertEqual(self.open("worker").call("GET", path)[0], 405)
         connection = self.open("operator").connection
         connection.request("GET", path, headers={"Authorization": "Bearer secret-of-the-operator"})
         self.assertEqual(connection.getresponse().read(), content)
@@ -133,6 +132,18 @@ class ServerTest(WorldTest):
         self.assertEqual(worker.get_attachment(sha256), content)
         with self.assertRaises(RefusedError):
             worker.get_attachment("0" * 64)
+
+    def test_a_worker_fetches_the_evidence_of_another_machine(self) -> None:
+        content = bytes(range(256))
+        sha256 = hashlib.sha256(content).hexdigest()
+        worker = Connection(
+            Address.parse(f"http://127.0.0.1:{self.coordinator.port}"), "secret-of-the-worker", "m"
+        )
+        self.addCleanup(worker.close)
+        with self.assertRaises(RefusedError):
+            worker.get_evidence(sha256)
+        self.open("worker").call("PUT", f"/v1/evidence/{sha256}", content)
+        self.assertEqual(worker.get_evidence(sha256), content)
 
     def test_waiting_claim_receives_a_job_as_soon_as_it_is_decided(self) -> None:
         worker_session = self.join()

@@ -56,6 +56,8 @@ under `unavailable`.
   outside, where the job cannot change them. Every result has `sandbox.level`, and it is `none` without one.
 - The worker pushes, never the agent, to `astronous/<request>/<token>`, after `secrets_gate` read every commit. A builder that ends early has
   its commits pushed too, so that another machine can continue.
+- A role that judges pictures receives the evidence that finished jobs left on its commit, such as those of `preview`. The worker fetches
+  each file from the coordinator into `outbox/evidence/<sha256>.<extension>` before the agent starts, and the prompt names those paths.
 - A session resumes in the tree where it worked, only for the same account, and reads only
   [what changed](context_pack.md). Elsewhere the work starts again from the pushed commit.
 
@@ -99,7 +101,6 @@ Under `$ASTRONOUS_HOME/worker/<machine>/`: `work/` (one folder per job), `spool/
   another attempt, but they spend quota. Run the worker under a service manager that restarts it.
 - `memory` is inferred: a SIGKILL the worker did not send, on a machine whose `wrap` limits memory.
 - `agent.advice` sees only whether the tree changes; tool calls are not read from the events of an agent.
-- An image reviewer would receive no images: pictures are taken of the batch, after the reviews. `astronous validate` refuses one.
 - `clean_up` does not remove remote branches, local copies of repositories or processes of other programs.
 - Uncommitted changes are not delivered. Submodules and Git LFS files are not fetched.
 - The measurements are of the whole machine. Inside a container with its own limits, declare those limits as `capacity`.

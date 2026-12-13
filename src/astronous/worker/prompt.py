@@ -10,7 +10,7 @@ from typing import Any
 from astronous.common.files import write_text
 from astronous.common.paths import own_command
 from astronous.quality.roles import PromptRequest, RolesConfig, assemble, assemble_next, load_texts
-from astronous.quality.roles.request import PreviousRound
+from astronous.quality.roles.request import Image, PreviousRound
 from astronous.worker.mailbox import READER
 from astronous.worker.model import Job
 
@@ -40,6 +40,8 @@ class Material:
     """The folder of the messages, for an agent that may not run that command."""
     skill_files: bool = False
     """The skills in `orders` are files of this job, so a conversation that goes on has to read where they are now."""
+    images: tuple[Image, ...] = ()
+    """Pictures of the commit on this machine, for a role that judges them."""
 
 
 def build_prompt(job: Job, config: RolesConfig, material: Material) -> str:
@@ -80,6 +82,7 @@ def _request(job: Job, config: RolesConfig, material: Material) -> PromptRequest
         diff_text=material.diff,
         diff_path=str(folder / WHOLE_CHANGE),
         diff_from=material.diff_from,
+        images=material.images,
         pack_text=material.pack,
         previous_round=previous,
         notes=_texts(given.get("notes")),

@@ -43,6 +43,10 @@ there, and no other batch waits for it. In the packaged flow a merged batch ente
 `unfinished` when its tries are spent and a person has to say what to do. The fact `<job>.declared` tells whether the project names a gate for a
 job, and a flow that reads it makes that gate optional.
 
+**Pictures of one request.** A request whose project names a gate for `preview` passes from `gate` to the stage `preview`. There that
+gate runs on the request's own commit, and its files go to the reviewers with the diff. When it fails, the request goes back to its builder
+(`rework`), not to a batch. A project that names no such gate goes from `gate` straight to `review`, as before.
+
 `check_moves(flow, settings)` compares the flow with the moves `engine.state` allows.
 A changed file does nothing until a person activates it (`astronous activate`); meanwhile `flow.problem` alerts once.
 

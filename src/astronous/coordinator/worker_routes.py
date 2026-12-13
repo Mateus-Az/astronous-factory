@@ -1,4 +1,4 @@
-"""The routes of the workers: join, claim, sync and evidence. Reads the input, calls one change, shapes the answer."""
+"""The routes of the workers: join, claim, sync, and evidence both ways. Reads the input, calls one change, shapes the answer."""
 
 import time
 from typing import Any
@@ -30,6 +30,8 @@ class WorkerRoutes:
             Route("POST", "/v1/machines/{machine}/sync", Role.WORKER, self.sync),
             Route("PUT", "/v1/evidence/{sha256}", Role.WORKER, self.store_evidence, is_upload=True),
             Route("GET", "/v1/attachments/{sha256}", Role.WORKER, self.show_attachment),
+            # A reviewer of pictures reads those that another machine took of its request.
+            Route("GET", "/v1/evidence/{sha256}", Role.WORKER, self.show_evidence),
         ]
 
     def show_attachment(self, call: Call, sha256: str) -> Reply:
@@ -108,6 +110,9 @@ class WorkerRoutes:
             raise invalid("evidence needs a body")
         is_new = self._runtime.blobs.save(sha256, call.stream, call.size)
         return Reply(201 if is_new else 200, {"sha256": sha256})
+
+    def show_evidence(self, call: Call, sha256: str) -> Reply:
+        return Reply(200, file=self._runtime.blobs.find(sha256))
 
     def _require_machine(self, machine: str) -> None:
         if machine not in self._runtime.active.configuration.machines:

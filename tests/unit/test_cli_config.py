@@ -313,6 +313,14 @@ class LoadTest(ConfigurationTest):
         self.assertEqual(projects["puzzle-game"].gates["after"], "library-fast")
         self.assertNotIn("after", projects["web-shop"].gates)
 
+    def test_image_reviewer_is_accepted_where_each_request_has_its_own_pictures(self) -> None:
+        text = THREE_PROJECTS.replace("reviewers: [code, network]", "reviewers: [code, image]").replace(
+            "evidence: site-pages}", "evidence: site-pages, preview: site-pages}"
+        )
+        projects = self.load(text).projects
+        self.assertEqual(projects["web-shop"].reviewers, ("code", "image"))
+        self.assertEqual(projects["web-shop"].gates["preview"], "site-pages")
+
     def test_account_is_disabled_unless_a_person_enables_it(self) -> None:
         text = THREE_PROJECTS.replace("  account: {enabled: false, ", "  account: {")
         self.assertFalse(self.load(text).accounts["account-b"].enabled)
