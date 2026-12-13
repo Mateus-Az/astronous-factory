@@ -4,6 +4,10 @@
 max_minutes: 40       # largest estimate a slice may carry
 max_files: 10         # largest number of files a slice may announce
 
+# In the running factory, a request with this many areas or characters of text goes to the planner; 0 means never.
+broad_from_areas: 0
+broad_from_characters: 0
+
 # A slice that owns one of these paths blocks every other slice under it.
 broad_areas: [src, lib, app, tests, tools, docs]
 surfaces: [ui, api, data, build, tooling, docs]

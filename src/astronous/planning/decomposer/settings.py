@@ -29,6 +29,8 @@ _LIST_KEYS = (
 class Settings:
     max_minutes: int
     max_files: int
+    broad_from_areas: int
+    broad_from_characters: int
     broad_areas: frozenset[str]
     surfaces: frozenset[str]
     risk_levels: tuple[str, ...]
@@ -57,10 +59,15 @@ def build_settings(
         _require_strings(merged, key)
     for key in ("max_minutes", "max_files"):
         _require_positive_int(merged, key)
+    for key in ("broad_from_areas", "broad_from_characters"):
+        if merged[key] != 0:
+            _require_positive_int(merged, key)
     prefixes = "|".join(re.escape(prefix) for prefix in merged["dependency_line_prefixes"]) or r"(?!)"
     return Settings(
         max_minutes=merged["max_minutes"],
         max_files=merged["max_files"],
+        broad_from_areas=merged["broad_from_areas"],
+        broad_from_characters=merged["broad_from_characters"],
         broad_areas=frozenset(normalize_area(area) for area in merged["broad_areas"]),
         surfaces=frozenset(merged["surfaces"]),
         risk_levels=tuple(merged["risk_levels"]),

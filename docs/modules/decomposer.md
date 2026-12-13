@@ -22,6 +22,26 @@ Ready slices keep the order of the request, so the same facts always give the sa
 `dependency_line_prefixes` word is replaced only when it has a colon after it or names one of the slice's blockers; "After the
 migration, remove the flag." stays. `after` and `items` are lists of words or numbers, read as text.
 
+## In the running factory
+
+Off until `rules.decomposer` in `astronous.yaml` has a limit; then a new request that reaches it takes one more stage, `plan`:
+
+```yaml
+rules:
+  decomposer: {broad_from_areas: 4, broad_from_characters: 6000}   # either one is enough; 0 is never
+```
+
+1. The limit, and no model, decides that a request is broad. An agent with the role `planner` reads the base and answers with slices, or `WHOLE`.
+   It may not write. This is the only model call that the plan adds.
+2. The rules below check the slices. A plan that breaks one is a failed try, and the next planner reads every error.
+3. A person reads the slices with `astronous questions` and answers `accept` or `refuse`. Nothing exists before that. `refuse` builds the request
+   whole, and the builder reads the `--note`.
+4. An accepted plan creates every slice but the last as an ordinary request, with `depends_on` in the order of the plan. The request itself becomes
+   the last slice: it waits for the others, and its `done_when` still holds what was asked. What depends on it still waits for the whole.
+
+A slice is never cut again, and neither is work that came back. Without room in the queue for all slices the answer is refused and nothing is
+created. A flow from before the stage `plan` builds everything whole until `astronous activate` puts the new one in force.
+
 ## Configuration
 
 Defaults are in `defaults.yaml`. Override any key in `$ASTRONOUS_HOME/config/decomposer.yaml` or with `--config`.
@@ -52,6 +72,8 @@ Exit codes: 0 accepted or split, 1 refused by a rule, 2 unreadable input or disk
 
 ## Limits
 
+- In the running factory a plan is checked against itself only. Other requests in the same areas are kept apart by the flow (`exclusive_areas`).
+- A slice that is cancelled brings the request to a person; the slices that already landed stay.
 - It checks a cut; it does not make one. Vague-word and proof detection is pattern matching, a floor and not a judge.
 - Estimates are the author's; nothing here compares them with real durations.
 - Saving is two atomic writes (plan, then parent registry), not one transaction; a failure between them says what was saved.
