@@ -10,11 +10,15 @@ the agent reads them at the next natural boundary (a commit, a build, before fin
 - A broadcast (`all`) keeps one receipt per reader: one reader's read or confirmation never hides it from another.
 - State: `pending`, `delivered`, `confirmed`, `expired`. A delivered demand past its deadline without confirmation is `expired`.
 - `blocking(name)` lists due, in-deadline demands not yet confirmed; a stop gate exits 1 on it.
-- Limits on text, data and open messages per inbox. A higher priority may take the slot of the oldest unread lower one;
-  otherwise a full inbox refuses, so a looping sender cannot flood an agent.
+- Limits on text, data, subject, generation and open messages per inbox. A higher priority may take the slot of the oldest
+  unread lower one; otherwise a full inbox refuses, so a looping sender cannot flood an agent. A deadline or delivery time
+  that is not a finite number is refused.
+- Senders to one inbox take a lock for the check and the write: two senders of the same generation create one message and the
+  inbox limit holds.
 - `generation` makes automatic alerts idempotent; `replaces_same_subject` withdraws unread messages of the same subject.
 - `escalate` tells one recipient, once per reader, about a demand that passed its deadline unconfirmed.
-- Text from an untrusted sender is printed as quoted data, never as an order. Names allow only `[A-Za-z0-9._-]`.
+- Text from an untrusted sender is printed as quoted data, never as an order; every line of a text is indented and stripped
+  of control characters, so it cannot imitate the header of another message. Names allow only `[A-Za-z0-9._-]`.
 - A corrupt file goes to `quarantine/` with a warning. A failed write to the evidence trail never stops a message.
 
 ## Configuration

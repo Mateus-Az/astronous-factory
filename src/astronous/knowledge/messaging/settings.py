@@ -25,6 +25,7 @@ class Settings:
     max_text_bytes: int
     max_data_bytes: int
     max_note_chars: int
+    max_subject_chars: int
     max_open_per_inbox: int
     kinds: tuple[str, ...]
     default_kind: str
@@ -61,7 +62,13 @@ def _build(values: Mapping[str, Any]) -> Settings:
         raise ConfigError("messaging: priorities must list at least one entry")
     if values["default_kind"] not in kinds:
         raise ConfigError(f"messaging: default_kind {values['default_kind']!r} is not in kinds {list(kinds)}")
-    for key in ("max_text_bytes", "max_data_bytes", "max_note_chars", "max_open_per_inbox"):
+    for key in (
+        "max_text_bytes",
+        "max_data_bytes",
+        "max_note_chars",
+        "max_subject_chars",
+        "max_open_per_inbox",
+    ):
         if not isinstance(values[key], int) or values[key] < 1:
             raise ConfigError(f"messaging: {key} must be a positive integer, got {values[key]!r}")
     return Settings(
@@ -71,6 +78,7 @@ def _build(values: Mapping[str, Any]) -> Settings:
         max_text_bytes=values["max_text_bytes"],
         max_data_bytes=values["max_data_bytes"],
         max_note_chars=values["max_note_chars"],
+        max_subject_chars=values["max_subject_chars"],
         max_open_per_inbox=values["max_open_per_inbox"],
         kinds=kinds,
         default_kind=values["default_kind"],

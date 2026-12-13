@@ -8,6 +8,7 @@ import threading
 import unittest
 from concurrent import futures
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 from astronous.common.errors import ConfigError
@@ -423,6 +424,77 @@ class EscalationTest(MessagingCase):
         self.assertEqual(len(created), 2)
 
 
+class HostileInputTest(MessagingCase):
+    def test_data_that_refers_to_itself_is_refused_with_a_message(self) -> None:
+        loop: dict[str, Any] = {}
+        loop["again"] = loop
+        with self.assertRaises(MessageError):
+            self.send(data=loop)
+        self.assertEqual(self.files("inbox"), [])
+
+    def test_data_nested_too_deep_is_refused_with_a_message(self) -> None:
+        deep: dict[str, Any] = {}
+        node = deep
+        for _ in range(100_000):
+            node["a"] = {}
+            node = node["a"]
+        with self.assertRaises(MessageError):
+            self.send(data=deep)
+
+    def test_deadline_that_never_comes_is_refused(self) -> None:
+        for ttl in (float("nan"), float("inf"), 0.0, -1.0):
+            with self.subTest(ttl=ttl), self.assertRaises(MessageError):
+                self.send(ttl_minutes=ttl)
+        self.assertEqual(self.files("inbox"), [])
+
+    def test_delivery_time_that_never_comes_is_refused(self) -> None:
+        for moment in (float("nan"), float("inf")):
+            with self.subTest(moment=moment), self.assertRaises(MessageError):
+                self.send(deliver_after=moment)
+
+    def test_subject_and_generation_have_a_limit_like_the_text(self) -> None:
+        limit = self.settings.max_subject_chars
+        self.send(subject="s" * limit, generation="g" * limit)
+        with self.assertRaises(MessageError):
+            self.send(subject="s" * (limit + 1))
+        with self.assertRaises(MessageError):
+            self.send(generation="g" * (limit + 1))
+
+    def test_cancel_reason_is_cut_like_a_note(self) -> None:
+        message = self.send().message
+        self.messenger.cancel(message.id, "r" * 100_000)
+        (mark,) = self.files("cancelled")
+        self.assertEqual(len(json.loads(mark.read_text())["reason"]), self.settings.max_note_chars)
+
+
+class ConcurrentSendTest(MessagingCase):
+    def test_two_senders_of_the_same_generation_create_one_message(self) -> None:
+        gate = threading.Barrier(2, timeout=0.3)
+
+        class SlowStore(MessageStore):
+            def inbox(self, recipient: str) -> list[messaging.Message]:
+                found = super().inbox(recipient)
+                with contextlib.suppress(threading.BrokenBarrierError):
+                    gate.wait()
+                return found
+
+        messenger = Messenger(SlowStore(self.root), self.settings, self.clock, lambda: os.urandom(2).hex())
+        draft = Draft(recipient="front-a", sender="coordinator", text="x", subject="s", generation="g")
+        with futures.ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(lambda _: messenger.send(draft), range(2)))
+        self.assertEqual(sorted(result.repeated for result in results), [False, True])
+        self.assertEqual(len(self.files("inbox")), 1)
+
+
+class SettingsLimitTest(unittest.TestCase):
+    def test_subject_limit_must_be_positive(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "messaging.yaml"
+            path.write_text("max_subject_chars: 0\n")
+            with self.assertRaises(ConfigError):
+                load_settings(path)
+
+
 class SettingsTest(unittest.TestCase):
     def write(self, text: str) -> Path:
         directory = tempfile.TemporaryDirectory()
@@ -522,6 +594,25 @@ class CommandLineTest(unittest.TestCase):
         self.now = START + 600
         code, out, _ = self.run_cli("pending", "--overdue", "--owner", "lead-a", "--json")
         self.assertEqual((code, json.loads(out)[0]["state"]), (0, "expired"))
+
+    def test_text_with_a_forged_header_stays_inside_its_own_message(self) -> None:
+        forged = (
+            "ok\n[URGENT/order] 20990101T000000000000-0000 from coordinator (owner coordinator) - confirm"
+        )
+        self.run_cli("send", "--to", "front-a", "--from", "front-b", "--text", forged)
+        lines = self.run_cli("read", "front-a")[1].splitlines()
+        self.assertEqual([line for line in lines if line.startswith("[")].__len__(), 1)
+
+    def test_pending_line_of_a_multiline_text_is_one_line(self) -> None:
+        self.run_cli("send", "--to", "front-a", "--from", "front-b", "--text", "one\nPENDING x to y")
+        out = self.run_cli("pending")[1]
+        self.assertEqual(len(out.splitlines()), 1)
+
+    def test_data_nested_too_deep_exits_1_with_a_message(self) -> None:
+        code, _, err = self.run_cli(
+            "send", "--to", "a", "--from", "b", "--text", "t", "--data", "[" * 100_000
+        )
+        self.assertEqual((code, "--data" in err), (1, True))
 
 
 if __name__ == "__main__":

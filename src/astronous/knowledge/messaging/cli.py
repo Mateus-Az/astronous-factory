@@ -3,6 +3,7 @@
 import argparse
 import json
 import logging
+import re
 import sys
 import time
 from collections.abc import Callable, Sequence
@@ -17,6 +18,7 @@ from astronous.knowledge.messaging.service import Draft, Inbox, Messenger, Pendi
 from astronous.knowledge.messaging.settings import Settings, load_settings
 from astronous.knowledge.messaging.store import MessageStore
 
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 LOG = logging.getLogger(__name__)
 Handler = Callable[[argparse.Namespace, Messenger, Settings], int]
 
@@ -86,7 +88,8 @@ def _pending(args: argparse.Namespace, messenger: Messenger, _: Settings) -> int
         print(json.dumps([_pending_json(item) for item in items], ensure_ascii=False))
     for item in [] if args.json else items:
         print(
-            f"{item.state.upper()} {item.message.id} to {item.recipient} (owner {item.message.owner}): {item.message.text[:80]}"
+            f"{item.state.upper()} {item.message.id} to {item.recipient} (owner {item.message.owner}): "
+            f"{_one_line(item.message.text)[:80]}"
         )
     return 0
 
@@ -120,9 +123,18 @@ HANDLERS: dict[str, Handler] = {
 def _json_object(raw: str) -> Any:
     try:
         value = json.loads(raw)
-    except ValueError as error:
-        raise MessageError(f"--data is not valid JSON: {error}") from error
+    except (ValueError, RecursionError) as error:
+        raise MessageError(f"--data is not valid JSON, or is nested too deep: {error}") from error
     return value
+
+
+def _one_line(text: str) -> str:
+    return " ".join(_CONTROL.sub(" ", text).split())
+
+
+def _visible_lines(text: str) -> list[str]:
+    """Indent every line and drop control characters, so text can never start a line that looks like a header."""
+    return [_CONTROL.sub(" ", line) for line in text.splitlines()] or [""]
 
 
 def _inbox_json(inbox: Inbox) -> dict[str, Any]:
@@ -142,7 +154,7 @@ def _pending_json(item: PendingItem) -> dict[str, Any]:
         "owner": message.owner,
         "sender": message.sender,
         "state": item.state.value,
-        "text": message.text[:80],
+        "text": _one_line(message.text)[:80],
     }
 
 
@@ -162,7 +174,8 @@ def _render_message(message: Message, reader: str, settings: Settings) -> str:
     )
     confirm = f" - confirm: confirm {message.id} {reader} --note ..." if message.requires_confirmation else ""
     header = f"[{message.priority.upper()}/{message.kind}] {message.id} from {message.sender} (owner {message.owner}){quoted}{confirm}"
-    return f"{header}\n  {message.text}"
+    body = "\n".join(f"  {line}" for line in _visible_lines(message.text))
+    return f"{header}\n{body}"
 
 
 def _parser() -> argparse.ArgumentParser:

@@ -65,6 +65,10 @@ class MessageStore:
         """Serialize read-then-write of one recipient's receipts; other recipients are not blocked."""
         return exclusive_lock(self._root / "locks" / f"{recipient}.lock")
 
+    def inbox_locked(self, recipient: str) -> AbstractContextManager[None]:
+        """Serialize the check-then-write of senders to one inbox, apart from the readers' lock."""
+        return exclusive_lock(self._root / "locks" / "inbox" / f"{recipient}.lock")
+
     def cancelled_ids(self) -> set[str]:
         return {path.stem for path in (self._root / "cancelled").glob("*.json")}
 

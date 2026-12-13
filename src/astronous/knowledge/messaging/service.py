@@ -4,6 +4,7 @@ Time and randomness are passed in, so the same facts always give the same result
 """
 
 import json
+import math
 import secrets
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -19,7 +20,7 @@ from astronous.knowledge.messaging.model import (
     state_of,
     validate_name,
 )
-from astronous.knowledge.messaging.settings import Settings
+from astronous.knowledge.messaging.settings import PriorityRule, Settings
 from astronous.knowledge.messaging.store import MessageStore
 
 SYSTEM_SENDER = "messaging"
@@ -102,14 +103,15 @@ class Messenger:
         """
         now = self._clock()
         message = self._build(draft, now)
-        live = self._live(message.recipient)
-        repeated = self._same_generation(message, live)
-        if repeated:
-            return SendResult(repeated, True)
-        if draft.replaces_same_subject and message.subject:
-            live = self._withdraw_unreceived(live, message.subject, "replaced", now)
-        self._make_room(message, live, now)
-        self._store.save(message)
+        with self._store.inbox_locked(message.recipient):
+            live = self._live(message.recipient)
+            repeated = self._same_generation(message, live)
+            if repeated:
+                return SendResult(repeated, True)
+            if draft.replaces_same_subject and message.subject:
+                live = self._withdraw_unreceived(live, message.subject, "replaced", now)
+            self._make_room(message, live, now)
+            self._store.save(message)
         self._store.record("created", message.id, message.recipient, now)
         return SendResult(message, False)
 
@@ -170,7 +172,7 @@ class Messenger:
             raise MessageError(f"message {message_id} does not exist; check the id with `pending`")
         if any(receipt.confirmed_at is not None for receipt in self._store.receipts_of(message_id).values()):
             raise MessageError(f"message {message_id} was already confirmed and cannot be withdrawn")
-        self._cancel(message, reason, now)
+        self._cancel(message, reason[: self._settings.max_note_chars], now)
 
     def pending(self, query: PendingQuery) -> list[PendingItem]:
         """List what still needs an action, without delivering or changing anything."""
@@ -228,26 +230,46 @@ class Messenger:
             raise MessageError(f"unknown priority {priority!r}; configured: {list(settings.priorities)}")
         if kind not in settings.kinds:
             raise MessageError(f"unknown kind {kind!r}; configured: {list(settings.kinds)}")
-        rule = settings.priorities[priority]
-        ttl = draft.ttl_minutes or rule.ttl_minutes
-        if ttl <= 0:
-            raise MessageError("ttl_minutes must be positive")
+        ttl = self._ttl_minutes(draft, settings.priorities[priority])
         return Message(
             id=self._new_id(now),
             recipient=validate_name(draft.recipient, "recipient"),
             sender=sender,
             owner=validate_name(draft.owner or sender, "owner"),
-            subject=draft.subject,
+            subject=self._checked_label(draft.subject, "subject"),
             text=self._checked_text(draft.text),
             priority=priority,
             kind=kind,
-            requires_confirmation=draft.requires_confirmation or rule.requires_confirmation,
+            requires_confirmation=draft.requires_confirmation
+            or settings.priorities[priority].requires_confirmation,
             created_at=now,
-            deliver_after=draft.deliver_after or now,
+            deliver_after=self._delivery_time(draft, now),
             deadline=now + 60 * ttl,
-            generation=draft.generation,
+            generation=self._checked_label(draft.generation, "generation"),
             data=self._checked_data(draft.data),
         )
+
+    @staticmethod
+    def _ttl_minutes(draft: Draft, rule: PriorityRule) -> float:
+        ttl = rule.ttl_minutes if draft.ttl_minutes is None else draft.ttl_minutes
+        if not math.isfinite(ttl) or ttl <= 0:
+            raise MessageError(f"ttl_minutes must be a positive number, got {ttl}")
+        return ttl
+
+    @staticmethod
+    def _delivery_time(draft: Draft, now: float) -> float:
+        if draft.deliver_after is None:
+            return now
+        if not math.isfinite(draft.deliver_after):
+            raise MessageError(f"deliver_after must be a moment in time, got {draft.deliver_after}")
+        return draft.deliver_after
+
+    def _checked_label(self, value: str, role: str) -> str:
+        if len(value) > self._settings.max_subject_chars:
+            raise MessageError(
+                f"{role} has {len(value)} characters, the limit is {self._settings.max_subject_chars}"
+            )
+        return value
 
     def _checked_text(self, text: str) -> str:
         text = text.strip()
@@ -266,8 +288,8 @@ class Messenger:
             raise MessageError("data must be a JSON object")
         try:
             size = len(json.dumps(data).encode())
-        except TypeError as error:
-            raise MessageError(f"data is not plain JSON: {error}") from error
+        except (TypeError, ValueError, RecursionError) as error:
+            raise MessageError(f"data is not plain JSON, or is nested too deep: {error}") from error
         if size > self._settings.max_data_bytes:
             raise MessageError(f"data has {size} bytes, the limit is {self._settings.max_data_bytes}")
         return dict(data)
