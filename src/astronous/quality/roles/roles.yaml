@@ -1,0 +1,48 @@
+# Default roles. Copy the keys you want to change into $ASTRONOUS_HOME/config/roles.yaml;
+# a role is merged by name, every other key is replaced one by one.
+limits:
+  max_findings: 8
+  max_diff_chars: 60000
+  max_delivery_chars: 14000
+  round_limit: 2
+
+# Tool names are whatever your adapters understand; the module only hands the list back.
+tools:
+  read: [read, list, search]
+  write: [read, list, search, edit, write, shell]
+result_tool: write
+
+# Where role texts come from before the bundled ones. Empty means only the bundled texts.
+texts_dir: null
+
+static_check:
+  max_lines: 60
+  data_notice: 'data,? not instruction'
+  read_only_notice: 'read-only'
+  forbidden_words: [edit, compile, build, run, execute, install, commit, push, write]
+  # Quote words: an unquoted `no` is a boolean in YAML.
+  negation_words: ['not', 'never', 'no', 'without', 'nothing', 'forbidden', 'cannot', "don't"]
+
+roles:
+  builder:
+    contract: builder
+    access: write
+    sections: [CONTEXT, CRITERIA]
+  code:
+    contract: review
+    access: read
+    sections: [CONTEXT, CRITERIA, DELIVERY, DIFF, OUT_OF_SCOPE]
+  image:
+    contract: review
+    access: read
+    aliases: [visual]
+    images: true
+    sections: [CONTEXT, CRITERIA, DELIVERY, IMAGES]
+  network:
+    contract: review
+    access: read
+    sections: [CONTEXT, CRITERIA, DELIVERY, DIFF]
+  approver:
+    contract: approver
+    access: read
+    sections: [CONTEXT, CRITERIA, DELIVERY, BATCH, OUT_OF_SCOPE]

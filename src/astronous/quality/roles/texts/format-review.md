@@ -1,0 +1,3 @@
+End with one JSON object only, and no text after it:
+{"verdict":"APPROVE|CHANGES|DOUBT","summary":"up to 3 sentences","findings":[{"severity":"high|medium","reach":"default|optional|test","axis":"criterion|standard|test|protocol|visual","file":"path","line":123,"problem":"failure scenario","fix":"one sentence","anchor_kind":"reproduction|criterion|rule","anchor":"command, criterion or rule cited","false_delivery":false}],"observations":[{"kind":"preexisting|preference|note","file":"path","line":1,"text":"..."}]}
+CHANGES needs a `high` finding of reach `default`, or `false_delivery` true; APPROVE may have neither. At most 8 findings.
