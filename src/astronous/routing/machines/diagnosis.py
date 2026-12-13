@@ -46,7 +46,7 @@ def _health(machine: Machine, fleet: Fleet, expired: list[str]) -> MachineHealth
 
 def _expired_reservations(fleet: Fleet) -> dict[str, list[str]]:
     expired: dict[str, list[str]] = {}
-    for item in fleet.reservations:
+    for item in sorted(fleet.reservations, key=lambda reservation: reservation.id):
         if item.expires_at <= fleet.now:
             text = f"reservation {item.id} expired: owner {item.owner}, pid {item.pid}"
             expired.setdefault(item.machine_id, []).append(text)

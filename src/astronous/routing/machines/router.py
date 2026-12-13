@@ -3,7 +3,7 @@
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar, cast
 
 from astronous.common.clock import Clock, system_clock
 from astronous.common.errors import ConfigError, StateError
@@ -23,6 +23,8 @@ from astronous.routing.machines.model import (
 from astronous.routing.machines.records import Record, build
 
 Samples = Mapping[str, Sample]
+_Stamp = tuple[int, int, int]
+_Parsed = TypeVar("_Parsed")
 _CHOICES, _RESERVATIONS, _ACTIVITY, _AVAILABILITY = "choices", "reservations", "activity", "availability"
 
 
@@ -36,6 +38,7 @@ class MachineRouter:
         self._root = root
         self._catalog = catalog
         self._clock = clock
+        self._parsed_files: dict[Path, tuple[_Stamp, Any]] = {}
 
     def choose(self, request: WorkRequest, samples: Samples) -> selection.Choice:
         """Choose a machine and remember it, so a request in the same second does not pile onto it."""
@@ -132,17 +135,40 @@ class MachineRouter:
 
     def _load(self, subject: str, record: type[Record]) -> list[Record]:
         path = self._file(subject)
-        items = read_json(path, [])
-        if not isinstance(items, list):
-            raise StateError(f"{path} must hold a list; restore it from a backup or remove it")
-        return [_restore(record, item, path) for item in items]
+
+        def parse() -> list[Record]:
+            items = read_json(path, [])
+            if not isinstance(items, list):
+                raise StateError(f"{path} must hold a list; restore it from a backup or remove it")
+            return [_restore(record, item, path) for item in items]
+
+        return list(self._parsed(path, parse))
 
     def _load_by_machine(self, subject: str, record: type[Record]) -> dict[str, Record]:
         path = self._file(subject)
-        items = read_json(path, {})
-        if not isinstance(items, dict):
-            raise StateError(f"{path} must hold an object; restore it from a backup or remove it")
-        return {name: _restore(record, item, path) for name, item in items.items()}
+
+        def parse() -> dict[str, Record]:
+            items = read_json(path, {})
+            if not isinstance(items, dict):
+                raise StateError(f"{path} must hold an object; restore it from a backup or remove it")
+            return {name: _restore(record, item, path) for name, item in items.items()}
+
+        return dict(self._parsed(path, parse))
+
+    def _parsed(self, path: Path, parse: Callable[[], _Parsed]) -> _Parsed:
+        """Reuse what was parsed while the file is the same one.
+
+        Files are replaced whole, so a new inode, time or size means new content. Parsing a thousand
+        stored records on every request is the cost this avoids.
+        """
+        stamp = _stamp(path)
+        known = self._parsed_files.get(path)
+        if stamp is not None and known is not None and known[0] == stamp:
+            return cast(_Parsed, known[1])
+        value = parse()
+        if stamp is not None:
+            self._parsed_files[path] = (stamp, value)
+        return value
 
     def _save(self, subject: str, items: list[Any]) -> None:
         write_json(self._file(subject), [asdict(item) for item in items])
@@ -152,6 +178,14 @@ class MachineRouter:
 
     def _lock(self, subject: str) -> Path:
         return self._root / f".{subject}.lock"
+
+
+def _stamp(path: Path) -> _Stamp | None:
+    try:
+        info = path.stat()
+    except FileNotFoundError:
+        return None
+    return info.st_ino, info.st_mtime_ns, info.st_size
 
 
 def _restore(record: type[Record], item: object, path: Path) -> Record:

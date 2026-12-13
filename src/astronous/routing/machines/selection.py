@@ -1,5 +1,9 @@
-"""Chooses the machine with the most measured headroom for one request. Pure: the same fleet gives the same choice."""
+"""Chooses the machine with the most measured headroom for one request. Pure: the same fleet gives the same choice.
 
+Headroom is the free share of a machine scaled by its size, cores times measured build speed, so a busy large
+machine can beat an idle small one."""
+
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 
 from astronous.routing.machines.eligibility import environment_difference, rejections
@@ -42,17 +46,19 @@ def choose(request: WorkRequest, fleet: Fleet) -> Choice:
         ConfigError: The kind of work or the pinned machine does not exist.
     """
     fleet.catalog.work_kind(request.work)
-    ranked: list[tuple[float, Machine]] = []
+    fractions: list[tuple[float, Machine]] = []
     rejected: list[Rejection] = []
     for machine in _considered(request, fleet):
         reasons = rejections(machine, request, fleet)
-        score = None if reasons else headroom(machine, request, fleet)
-        if score is None:
+        fraction = None if reasons else free_fraction(machine, request, fleet)
+        if fraction is None:
             rejected.append(Rejection(machine.id, "; ".join(reasons) or "load, CPU and slots not measured"))
         else:
-            ranked.append((score, machine))
-    if not ranked:
+            fractions.append((fraction, machine))
+    if not fractions:
         return Choice(_nothing_fits(request, rejected), rejected=tuple(rejected))
+    reach = _reach([machine for _, machine in fractions], fleet)
+    ranked = [(_score(fraction, machine, reach, fleet), machine) for fraction, machine in fractions]
     # Machines arrive ordered by id and the sort is stable, so a full tie goes to the lowest id.
     ranked.sort(key=lambda item: _rank(item, fleet))
     best_score, best = ranked[0]
@@ -64,10 +70,10 @@ def choose(request: WorkRequest, fleet: Fleet) -> Choice:
     )
 
 
-def headroom(machine: Machine, request: WorkRequest, fleet: Fleet) -> float | None:
-    """Return 0..1 measured headroom divided by the queue, plus the bonus for a paid machine standing idle.
+def free_fraction(machine: Machine, request: WorkRequest, fleet: Fleet) -> float | None:
+    """Return the measured free share of one machine, 0 to 1, divided by the queue.
 
-    None means nothing was measured, so nothing can be claimed.
+    None means nothing was measured, so nothing can be claimed. The share says nothing about size: see `_reach`.
     """
     uses_gpu = fleet.catalog.work_kind(request.work).uses_gpu
     sample, queue = fleet.samples[machine.id], fleet.queue(machine)
@@ -76,12 +82,11 @@ def headroom(machine: Machine, request: WorkRequest, fleet: Fleet) -> float | No
     free_slots = None if slots is None else slots.free / max(1, slots.total)
     if load is None and usage is None:
         # Only slots are known: the unmeasured load is worth zero, not "free".
-        return None if free_slots is None else round(_SLOT_WEIGHT * free_slots / (1 + queue), 3)
+        return None if free_slots is None else _SLOT_WEIGHT * free_slots / (1 + queue)
     parts = [(_LOAD_WEIGHT, load), (_USAGE_WEIGHT, usage), (_SLOT_WEIGHT, free_slots)]
     known = [(weight, value) for weight, value in parts if value is not None]
     average = sum(weight * value for weight, value in known) / sum(weight for weight, _ in known)
-    bonus = fleet.catalog.policy.idle_paid_bonus if _is_paid_and_idle(machine, fleet) else 0
-    return round(average / (1 + queue) + bonus, 3)
+    return average / (1 + queue)
 
 
 def is_idle(sample: Sample, policy: Policy) -> bool:
@@ -103,6 +108,34 @@ def safe_jobs(machine: Machine, sample: Sample) -> int:
     if cpu_count := sample.cpu_count or machine.cpu_count:
         limits.append(int(cpu_count))
     return max(1, min(limits))
+
+
+def _score(fraction: float, machine: Machine, reach: Mapping[str, float], fleet: Fleet) -> float:
+    """Free share scaled by size, plus the bonus for a paid machine standing idle."""
+    bonus = fleet.catalog.policy.idle_paid_bonus if _is_paid_and_idle(machine, fleet) else 0
+    return round(fraction * reach[machine.id] + bonus, 3)
+
+
+def _reach(machines: Sequence[Machine], fleet: Fleet) -> dict[str, float]:
+    """Return each machine's compute, cores times measured speed, as a share of the largest candidate.
+
+    A share of 0.3 free on 48 cores is more work than 1.0 free on 12. A figure counts only when every candidate
+    reports it: a machine that did not measure its speed must not look slower or faster than the others.
+    """
+    samples = [fleet.samples[machine.id] for machine in machines]
+    cores = _comparable(
+        [sample.cpu_count or machine.cpu_count for sample, machine in zip(samples, machines, strict=True)]
+    )
+    speed = _comparable([sample.build_speed for sample in samples])
+    compute = [cores[index] * speed[index] for index in range(len(machines))]
+    largest = max(compute)
+    return {machine.id: value / largest for machine, value in zip(machines, compute, strict=True)}
+
+
+def _comparable(figures: Sequence[float | None]) -> list[float]:
+    if all(figure is not None and figure > 0 for figure in figures):
+        return [float(figure) for figure in figures if figure is not None]
+    return [1.0] * len(figures)
 
 
 def _considered(request: WorkRequest, fleet: Fleet) -> list[Machine]:

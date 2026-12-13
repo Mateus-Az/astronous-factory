@@ -7,12 +7,16 @@ and a deadline, and reports idle paid machines. It reads measurements that other
 
 1. **Out:** disabled, marked `out`, `preparing`, failing probes, unreachable, no reading or an old one, below a minimum, without a
    free slot, or not listed for that work. Every refusal carries its reason. What was not measured never counts as free.
-2. **Headroom, 0 to 1:** free load (0.4), free CPU (0.3) and free slots (0.3), divided by 1 + queue. GPU work uses the busier of CPU
-   and GPU. A paid machine that is idle gets `idle_paid_bonus` on top.
-3. **Ties:** shorter queue, more processors, then id. The same facts in any order give the same choice.
-4. A choice counts as queue for `recent_choice_seconds`, so requests in the same second spread out.
-5. `jobs` is the parallelism that fits in free memory and processors.
-6. A **pinned** request runs on its machine or is refused. Work that `measures_time` runs only on `reference_environment`.
+2. **Free share, 0 to 1:** free load (0.4), free CPU (0.3) and free slots (0.3), divided by 1 + queue. GPU work uses the busier of CPU
+   and GPU.
+3. **Headroom:** the free share times the machine's compute as a share of the largest candidate. Compute is cores times
+   `build_speed`, the measured speed of one core, so a busy 48-core machine can beat an idle 12-core one, and a faster
+   12-core one can beat a slower 48-core one. A figure counts only when every candidate reports it: an unmeasured machine never
+   looks slower or faster than the others. A paid machine that is idle gets `idle_paid_bonus` on top.
+4. **Ties:** shorter queue, more processors, then id. The same facts in any order give the same choice.
+5. A choice counts as queue for `recent_choice_seconds`, so requests in the same second spread out.
+6. `jobs` is the parallelism that fits in free memory and processors.
+7. A **pinned** request runs on its machine or is refused. Work that `measures_time` runs only on `reference_environment`.
 
 Unused for `idle_window_minutes` without a break, a paid machine becomes an alert: `reroute_work`, `send_gpu_work` (only the GPU is
 idle) or `consider_shutdown` (only when the queue is known and empty). `preparing` becomes a failure after `preparation_minutes`.
@@ -35,7 +39,7 @@ machines:
 ```
 
 Readings go to `$ASTRONOUS_HOME/machines/samples.json`: `{"machines": {"machine-a": {"measured_at": 1800000000, "reachable": true,
-"load1": 2, "cpu_count": 16, "cpu_percent": 9, "free_memory_gb": 40, "free_disk_gb": 90}}}`. Optional: `gpu_percent`, `queue`,
+"load1": 2, "cpu_count": 16, "cpu_percent": 9, "free_memory_gb": 40, "free_disk_gb": 90}}}`. Optional: `build_speed`, `gpu_percent`, `queue`,
 `free_gpu_memory_gb`, `cpu_slots_used`, `gpu_slots_used`.
 
 ## API
@@ -47,4 +51,6 @@ Readings go to `$ASTRONOUS_HOME/machines/samples.json`: `{"machines": {"machine-
 ## Limits
 
 - An expired reservation frees its slot but does not stop the process; it stays listed, with owner and pid, as a trail for cleanup.
-- State is one small JSON file per subject, rewritten on change.
+- State is one small JSON file per subject, rewritten on change. A router parses a file again only when its inode, time or size changed,
+  so a long-running caller does not re-read a thousand reservations per request.
+- `probe_failures_to_exclude` must be 1 or more.

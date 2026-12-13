@@ -5,6 +5,7 @@ import io
 import json
 import random
 import tempfile
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -15,7 +16,7 @@ from astronous.routing.machines import MachineRouter, ReservationRequest, WorkRe
 from astronous.routing.machines.diagnosis import MachineHealth, diagnose
 from astronous.routing.machines.fleet import Fleet
 from astronous.routing.machines.idleness import Activity, IdleReport, report, track
-from astronous.routing.machines.model import Availability, Catalog, RecentChoice, Sample
+from astronous.routing.machines.model import Availability, Catalog, RecentChoice, Reservation, Sample
 from astronous.routing.machines.selection import Choice, choose
 from astronous.routing.machines.settings import load_samples, parse_catalog, parse_sample
 
@@ -156,7 +157,7 @@ class SelectionTest(unittest.TestCase):
         slots = [machine("machine-a", cpu_slots=4), machine("machine-b", cpu_slots=4)]
         samples = {
             "machine-a": sample(**unmeasured, queue=1),
-            "machine-b": sample(**unmeasured, cpu_slots_used=2, cpu_count=8),
+            "machine-b": sample(**unmeasured, cpu_slots_used=2),
         }
         self.assertEqual(
             choose(WorkRequest("build"), Fleet(catalog(*slots), samples, NOW)).machine_id, "machine-b"
@@ -164,6 +165,105 @@ class SelectionTest(unittest.TestCase):
         samples = {"machine-a": sample(load1=0, cpu_count=16), "machine-b": sample(load1=0, cpu_count=32)}
         fleet = Fleet(catalog(machine("machine-a"), machine("machine-b")), samples, NOW)
         self.assertEqual(choose(WorkRequest("build"), fleet).machine_id, "machine-b")
+
+
+class CapacityTest(unittest.TestCase):
+    """The free fraction alone favors a small idle machine; what the work gets is cores times speed."""
+
+    def pick(self, busy: dict[str, Any], idle: dict[str, Any]) -> str | None:
+        fleet = Fleet(
+            catalog(machine("machine-a"), machine("machine-b")),
+            {"machine-a": sample(**busy), "machine-b": sample(**idle)},
+            NOW,
+        )
+        return choose(WorkRequest("build"), fleet).machine_id
+
+    def test_a_busy_large_machine_beats_an_idle_small_one(self) -> None:
+        busy_48 = {"cpu_count": 48, "load1": 34, "cpu_percent": 70}
+        idle_12 = {"cpu_count": 12, "load1": 0, "cpu_percent": 0}
+        self.assertEqual("machine-a", self.pick(busy_48, idle_12))
+
+    def test_a_large_machine_that_is_nearly_full_loses_to_an_idle_small_one(self) -> None:
+        full_48 = {"cpu_count": 48, "load1": 46, "cpu_percent": 96}
+        idle_12 = {"cpu_count": 12, "load1": 0, "cpu_percent": 0}
+        self.assertEqual("machine-b", self.pick(full_48, idle_12))
+
+    def test_measured_build_speed_can_outweigh_the_number_of_cores(self) -> None:
+        slow_48 = {"cpu_count": 48, "load1": 34, "cpu_percent": 70, "build_speed": 1.0}
+        fast_12 = {"cpu_count": 12, "load1": 0, "cpu_percent": 0, "build_speed": 2.5}
+        self.assertEqual("machine-b", self.pick(slow_48, fast_12))
+        self.assertEqual(
+            "machine-a", self.pick({**slow_48, "build_speed": 2.5}, {**fast_12, "build_speed": 2.5})
+        )
+
+    def test_speed_counts_only_when_every_machine_reports_it(self) -> None:
+        busy_48 = {"cpu_count": 48, "load1": 34, "cpu_percent": 70, "build_speed": 1.0}
+        idle_12 = {"cpu_count": 12, "load1": 0, "cpu_percent": 0}
+        self.assertEqual("machine-a", self.pick(busy_48, idle_12))
+        self.assertEqual("machine-b", self.pick(busy_48, {**idle_12, "build_speed": 5.0}))
+
+    def test_the_score_stays_between_zero_and_one_without_the_idle_bonus(self) -> None:
+        fleet = Fleet(
+            catalog(machine("machine-a"), machine("machine-b")),
+            {"machine-a": sample(cpu_count=64), "machine-b": sample(cpu_count=8)},
+            NOW,
+        )
+        choice = choose(WorkRequest("build"), fleet)
+        scores = [choice.headroom, *(item.headroom for item in choice.alternatives)]
+        self.assertTrue(all(score is not None and 0 <= score <= 1 for score in scores))
+        self.assertGreater(scores[0] or 0, scores[1] or 0)
+
+
+class ScaleTest(unittest.TestCase):
+    def test_a_choice_stays_cheap_with_a_thousand_stored_reservations(self) -> None:
+        names = [f"machine-{index:03d}" for index in range(100)]
+        entries = [machine(name, cpu_slots=50) for name in names]
+        samples = {name: sample() for name in names}
+        with tempfile.TemporaryDirectory() as directory:
+            router = MachineRouter(Path(directory), catalog(*entries), lambda: NOW)
+            stored = [
+                {
+                    "id": f"r{index}",
+                    "machine_id": names[index % 100],
+                    "uses_gpu": False,
+                    "slot": index // 100 + 1,
+                    "work": "build",
+                    "owner": "owner",
+                    "pid": 100 + index,
+                    "process_started_at": NOW,
+                    "expires_at": NOW + 3600,
+                }
+                for index in range(1000)
+            ]
+            (Path(directory) / "reservations.json").write_text(json.dumps(stored), encoding="utf-8")
+            started = time.process_time()
+            for _ in range(100):
+                self.assertIsNotNone(router.choose(WorkRequest("build"), samples).machine_id)
+            self.assertLess(time.process_time() - started, 0.9)
+
+
+class SharedStateTest(unittest.TestCase):
+    def test_a_router_sees_a_reservation_another_process_took_after_it_last_looked(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            catalog_a = catalog(machine("machine-a", cpu_slots=2))
+            watcher = MachineRouter(Path(directory), catalog_a, lambda: NOW)
+            other = MachineRouter(Path(directory), catalog_a, lambda: NOW)
+            samples = {"machine-a": sample()}
+            self.assertEqual([], watcher.reservations())
+            self.assertIsNotNone(watcher.choose(WorkRequest("build"), samples).machine_id)
+            for pid in (11, 12):
+                request = ReservationRequest("machine-a", "build", "owner", pid, NOW, 600)
+                self.assertIsNotNone(other.reserve(request))
+            self.assertEqual(2, len(watcher.reservations()))
+            self.assertIn(
+                "no free slot", rejected(watcher.choose(WorkRequest("build"), samples))["machine-a"]
+            )
+
+
+class PolicyMistakeTest(unittest.TestCase):
+    def test_a_machine_cannot_be_out_after_zero_failed_probes(self) -> None:
+        with self.assertRaisesRegex(ConfigError, "probe_failures_to_exclude"):
+            catalog(machine("machine-a"), probe_failures_to_exclude=0)
 
 
 class EligibilityTest(unittest.TestCase):
@@ -342,6 +442,18 @@ class DiagnosisTest(unittest.TestCase):
         self.assertEqual(health["machine-b"].failures, ("free disk 1 GB is below the minimum 8 GB",))
         self.assertIn("not in the catalog", health["machine-z"].warnings[0])
         self.assertNotIn("machine-c", health)
+
+    def test_expired_reservations_are_listed_in_one_order_whatever_the_order_of_the_file(self) -> None:
+        stored = [
+            Reservation(f"r{i}", "machine-a", False, i, "build", f"owner-{i}", 10 + i, NOW, NOW - 10 * i)
+            for i in range(1, 5)
+        ]
+        results = set()
+        for seed in range(6):
+            order = random.Random(seed).sample(stored, len(stored))
+            fleet = Fleet(catalog(machine("machine-a")), {"machine-a": sample()}, NOW, reservations=order)
+            results.add(diagnose(fleet)[0].warnings)
+        self.assertEqual(1, len(results))
 
 
 class RouterTest(unittest.TestCase):

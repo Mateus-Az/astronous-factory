@@ -1,7 +1,7 @@
 """Builds dataclasses from untrusted mappings: configuration, requests and stored state. Holds no machine rule."""
 
 import math
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import MISSING, Field, fields
 from functools import cache
 from types import NoneType, UnionType
@@ -50,22 +50,39 @@ def _shape(record: type[_Dataclass]) -> tuple[dict[str, Any], frozenset[str]]:
 
 
 def _convert(hint: Any, value: object, where: str) -> object:
-    if get_origin(hint) is tuple and isinstance(value, list | tuple):
+    if _is_list_of(hint) and isinstance(value, list | tuple):
         return tuple(_convert(get_args(hint)[0], item, where) for item in value)
-    if not _matches(hint, value):
+    if not _matcher(hint)(value):
         raise ConfigError(f"{where}: {value!r} is not valid; expected {_describe(hint)}")
     return value
 
 
-def _matches(hint: Any, value: object) -> bool:
+@cache
+def _is_list_of(hint: Any) -> bool:
+    return get_origin(hint) is tuple
+
+
+@cache
+def _matcher(hint: Any) -> Callable[[object], bool]:
+    """Compile a type hint into a check once: restoring a thousand stored records must not inspect hints again."""
     if isinstance(hint, UnionType):
-        return any(_matches(option, value) for option in get_args(hint))
+        options = tuple(_matcher(option) for option in get_args(hint))
+        return lambda value: any(option(value) for option in options)
     if get_origin(hint) is Literal:
-        return value in get_args(hint)
-    if hint in (int, float):
-        number = finite_number(value)
-        return number is not None and number >= 0 and (hint is float or isinstance(value, int))
-    return isinstance(hint, type) and isinstance(value, hint)
+        allowed = get_args(hint)
+        return lambda value: value in allowed
+    if hint is float:
+        return _is_amount
+    if hint is int:
+        return lambda value: _is_amount(value) and isinstance(value, int)
+    if isinstance(hint, type):
+        return lambda value: isinstance(value, hint)
+    return lambda value: False
+
+
+def _is_amount(value: object) -> bool:
+    number = finite_number(value)
+    return number is not None and number >= 0
 
 
 def _describe(hint: Any) -> str:

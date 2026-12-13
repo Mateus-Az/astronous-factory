@@ -97,12 +97,17 @@ class Catalog:
 
 @dataclass(frozen=True)
 class Sample:
-    """One reading of a machine. None means "not measured", which never counts as free capacity."""
+    """One reading of a machine. None means "not measured", which never counts as free capacity.
+
+    `build_speed` is the work one core finishes per minute, measured by a benchmark job; only the ratio between
+    machines matters, so any unit works while every machine uses the same one.
+    """
 
     measured_at: float | None
     reachable: bool
     load1: float | None = None
     cpu_count: float | None = None
+    build_speed: float | None = None
     cpu_percent: float | None = None
     gpu_percent: float | None = None
     free_disk_gb: float | None = None

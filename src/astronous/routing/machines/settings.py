@@ -67,7 +67,12 @@ def _parse_policy(defaults: Mapping[str, Any], user: object, where: str) -> Poli
     given = _mapping(user, where)
     minimum_free = {**defaults["minimum_free"], **_mapping(given.get("minimum_free") or {}, where)}
     merged = {**defaults, **given, "minimum_free": build(MinimumFree, minimum_free, f"{where}.minimum_free")}
-    return build(Policy, merged, where)
+    policy = build(Policy, merged, where)
+    if policy.probe_failures_to_exclude < 1:
+        raise ConfigError(
+            f"{where}.probe_failures_to_exclude must be 1 or more, or every machine is out at once"
+        )
+    return policy
 
 
 def _parse_machines(entries: object, policy: Policy, where: str) -> dict[str, Machine]:
