@@ -32,17 +32,20 @@ _FULL_MATCH_FLAG = re.compile(r"-[0-9A-Za-z]*f[0-9A-Za-z]*")
 def credential_violation(word: str, context: Context, cwd: str | None = None) -> Violation | None:
     """Flag a word that names a credential file; a word that is a search pattern or a template is let through.
 
-    A file may be named inside a word: `key=file`, `host:file`, `name=@file`.
+    A file may be named inside a word: `key=file`, `host:file`, `name=@file`. Symbolic links are followed.
     """
     for value in dict.fromkeys(_possible_files(word)):
         if not value or value[0] == "!" or _NOT_A_PATH.search(value):
             continue
-        name = posixpath.basename(value.rstrip("/"))
-        if _names_a_credential(name, value, cwd, context.policy):
-            shown = name.replace(UNKNOWN, "?")
-            return context.violation(
-                RULE_CREDENTIAL, shown, f"{shown} is a credential file; reading or quoting it is forbidden"
-            )
+        for form in dict.fromkeys((value, *candidates(value, cwd, context.resolve_real)[1:])):
+            name = posixpath.basename(form.rstrip("/"))
+            if _names_a_credential(name, form, cwd, context.policy):
+                shown = name.replace(UNKNOWN, "?")
+                return context.violation(
+                    RULE_CREDENTIAL,
+                    shown,
+                    f"{shown} is a credential file; reading or quoting it is forbidden",
+                )
     return None
 
 
@@ -106,22 +109,26 @@ def is_forbidden_lock(path: str, context: Context, walk: Walk) -> bool:
     return any(matches(form, patterns) for form in forms)
 
 
-def removal_violation(path: str, context: Context, walk: Walk) -> Violation | None:
+def removal_violation(
+    path: str, context: Context, walk: Walk, *, follow_target: bool = False
+) -> Violation | None:
     """Flag deleting `path` when it is the root, a home, a protected worktree or outside the scope.
 
     The scope's own root cannot be deleted, only what is inside it.
     """
-    return _removal(path, context, walk.cwd, root_itself_counts=False)
+    return _removal(path, context, walk.cwd, root_itself_counts=False, follow_target=follow_target)
 
 
-def filtered_removal_violation(path: str, context: Context, walk: Walk) -> Violation | None:
+def filtered_removal_violation(
+    path: str, context: Context, walk: Walk, *, follow_target: bool = False
+) -> Violation | None:
     """Like `removal_violation`, for a `find` whose tests pick what to delete: starting at the scope root is fine."""
-    return _removal(path, context, walk.cwd, root_itself_counts=True)
+    return _removal(path, context, walk.cwd, root_itself_counts=True, follow_target=follow_target)
 
 
 def clean_violation(directory: str, context: Context) -> Violation | None:
     """Flag a `git clean` whose directory is outside the scope; running it at the scope's root is fine."""
-    return _removal(directory, context, None, root_itself_counts=True)
+    return _removal(directory, context, None, root_itself_counts=True, follow_target=True)
 
 
 def write_violation(path: str, context: Context, walk: Walk) -> Violation | None:
@@ -151,10 +158,18 @@ def protected_file_violation(path: str, context: Context, walk: Walk) -> Violati
     )
 
 
-def _removal(path: str, context: Context, cwd: str | None, *, root_itself_counts: bool) -> Violation | None:
+def _removal(
+    path: str,
+    context: Context,
+    cwd: str | None,
+    *,
+    root_itself_counts: bool,
+    follow_target: bool = False,
+) -> Violation | None:
     if not path:
         return None
-    for form in candidates(path, cwd, context.resolve_real)[:2]:
+    forms = candidates(path, cwd, context.resolve_real)
+    for form in forms if follow_target else forms[:2]:
         base = (form[:-2] or "/") if form.endswith("/*") else form
         if base == "/" or base in context.homes or in_protected_worktree(form, context):
             return _out_of_scope(form, context)

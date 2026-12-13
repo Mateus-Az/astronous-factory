@@ -1093,5 +1093,75 @@ class CommandLineTest(RuntimeTestCase):
         self.assertIn("error", err)
 
 
+class ReviewRegressionTest(GuardTestCase):
+    def test_command_wrapper_does_not_treat_inner_command_v_flag_as_lookup(self) -> None:
+        self.assert_denied(judge("command rm -v -rf /"), "removal")
+        self.assert_denied(judge("command pkill -v -f build"), "process")
+        self.assert_all_allowed(["command -v rm -rf /", "command -pv pkill -f build"])
+
+    def test_chdir_wrappers_update_working_directory_for_inner_command(self) -> None:
+        self.assert_denied(judge("env -C /etc rm -f passwd"), "removal")
+        self.assert_denied(judge("env --chdir=/etc rm -f passwd"), "removal")
+        self.assert_denied(judge("sudo -D /etc rm -f passwd"), "removal")
+        self.assert_denied(judge("sudo --chdir=/etc tee hosts"), "write")
+        self.assert_all_allowed(["env -C /work/tree/sub rm -f temp.txt"])
+
+    def test_symlink_credential_in_command_and_direct_credential_write_are_denied(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            (base / "tree").mkdir()
+            (base / ".env").write_text("KEY=1\n")
+            (base / "tree" / "notes").symlink_to(base / ".env")
+            scope = Scope(worktree=str(base / "tree"))
+            for command in ("cat notes", "wc -l < notes"):
+                with self.subTest(command=command):
+                    event = Event(
+                        action="command", command=command, current_dir=str(base / "tree"), scope=scope
+                    )
+                    self.assert_denied(evaluate(event, POLICY, os.path.realpath), "credential")
+            write_event = Event(action="write", path=str(base / "tree" / ".env"), scope=scope)
+            self.assert_denied(evaluate(write_event, POLICY, os.path.realpath), "credential")
+
+    def test_symlink_traversal_in_find_and_git_clean_is_denied(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            (base / "tree").mkdir()
+            (base / "outside").mkdir()
+            (base / "tree" / "escape").symlink_to(base / "outside")
+            scope = Scope(worktree=str(base / "tree"))
+            for command in ("git -C escape clean -fdx", "find -L escape -delete", "find -H escape -delete"):
+                with self.subTest(command=command):
+                    event = Event(
+                        action="command", command=command, current_dir=str(base / "tree"), scope=scope
+                    )
+                    self.assert_denied(evaluate(event, POLICY, os.path.realpath), "removal")
+
+    def test_git_clean_dry_run_evasion_and_ipv4_force_push_are_denied(self) -> None:
+        self.assert_denied(judge("git -C /srv/other clean -fd -e -n"), "removal")
+        self.assert_denied(judge("git -C /srv/other clean -fd --dry-run --no-dry-run"), "removal")
+        self.assert_denied(judge("git push -4f origin work/other"), "git")
+        self.assert_denied(judge("git push -6d origin work/other"), "git")
+
+    def test_piped_printer_flags_subshell_and_double_dash_builtins_are_denied(self) -> None:
+        self.assert_all_denied(
+            [
+                "echo -n 'pkill -f x' | bash",
+                "echo -e 'pkill -f x' | sh",
+                "printf '%s\\n' 'pkill -f x' | bash",
+                "echo 'pkill -f x' | (bash)",
+                "eval -- 'pkill -f x'",
+                "trap -- 'pkill -f x' EXIT",
+            ],
+            "process",
+        )
+
+    def test_fd_prefixed_filename_redirect_and_brace_sequences_are_denied(self) -> None:
+        self.assert_denied(judge("cd /etc && echo x >&1file"), "write")
+        self.assert_denied(judge("{r..r}m -rf /"), "removal")
+        self.assert_denied(judge("cat .{e..e}nv"), "credential")
+        many = ",".join(f"f{i}" for i in range(65))
+        self.assert_denied(judge(f"rm -rf {{/,{many}}}"), "removal")
+
+
 if __name__ == "__main__":
     unittest.main()

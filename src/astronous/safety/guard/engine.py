@@ -80,6 +80,7 @@ def _judge_action(event: Event, context: Context, walk: Walk) -> None:
     elif event.action in (ACTION_READ, ACTION_SEARCH):
         _judge_read(event.path, context, walk)
     elif event.action == ACTION_WRITE:
+        _judge_read(event.path, context, walk)
         violation = checks.write_violation(event.path, context, walk)
         if violation:
             walk.violations.append(violation)

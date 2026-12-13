@@ -6,6 +6,7 @@ It collects violations; ranking and the final verdict belong to `engine`.
 from __future__ import annotations
 
 import posixpath
+import re
 from collections.abc import Sequence
 from dataclasses import replace
 
@@ -23,7 +24,8 @@ MAX_DEPTH = 10
 _SHELLS = frozenset({"sh", "bash", "rbash", "zsh", "dash", "ash", "ksh", "mksh", "fish"})
 _SHELL_LONG_OPTIONS_WITH_VALUE = ("--rcfile", "--init-file")
 _DECLARATIONS = frozenset({"export", "declare", "typeset", "readonly", "local"})
-_LITERAL_PRINTERS = frozenset({"echo", "printf"})
+_ECHO_FLAGS = re.compile(r"-[neE]+")
+_PRINTF_SPEC = re.compile(r"%(?:%|[+-0 #]*\d*(?:\.\d+)?[a-zA-Z])")
 _SSH_OPTIONS = OptionSyntax("BbcDEeFIiJLlmOopQRSWw")
 _FIND_FILTERS = frozenset(
     [
@@ -40,12 +42,14 @@ def analyze(text: str, context: Context, walk: Walk) -> None:
         return
     previous: SimpleCommand | None = None
     for command in simple_commands(text, walk.environment):
+        input_text = _input_text(command, previous, walk)
         for inner in command.substitutions:
-            analyze(inner, context, walk.fork())
+            sub_walk = replace(walk.fork(), input_text=input_text) if not command.words else walk.fork()
+            analyze(inner, context, sub_walk)
         _judge_redirects(command, context, walk)
         for word in command.words:
             _add(walk, checks.credential_violation(word, context, walk.cwd))
-        _judge_words(command.words, _input_text(command, previous, walk), context, walk)
+        _judge_words(command.words, input_text, context, walk)
         previous = command
 
 
@@ -70,8 +74,49 @@ def _input_text(command: SimpleCommand, previous: SimpleCommand | None, walk: Wa
         return command.input_text
     if command.piped:
         printed = strip_prefixes(previous.words) if previous else []
-        return " ".join(printed[1:]) if printed and printed[0] in _LITERAL_PRINTERS else None
+        return _printed_text(printed)
     return walk.input_text
+
+
+def _printed_text(words: Sequence[str]) -> str | None:
+    if not words:
+        return None
+    name = posixpath.basename(words[0])
+    if name == "echo":
+        index = 1
+        while index < len(words) and _ECHO_FLAGS.fullmatch(words[index]):
+            index += 1
+        return " ".join(words[index:])
+    if name == "printf":
+        return _printf_text(words[1:])
+    return None
+
+
+def _printf_text(args: Sequence[str]) -> str | None:
+    index = 0
+    if index < len(args) and args[index] == "-v":
+        return None
+    if index < len(args) and args[index] == "--":
+        index += 1
+    if index >= len(args):
+        return None
+    fmt, values = args[index].replace("\\n", "\n"), iter(args[index + 1 :])
+    return _PRINTF_SPEC.sub(lambda m: "%" if m.group() == "%%" else next(values, ""), fmt)
+
+
+def _apply_layers(
+    layers: Sequence[tuple[str, ...]],
+    chdirs: Sequence[str | None],
+    context: Context,
+    walk: Walk,
+) -> Walk:
+    current = walk
+    for layer, chdir in zip(layers, chdirs, strict=True):
+        _apply_rules(posixpath.basename(layer[0]), layer[1:], context, current)
+        if chdir is not None:
+            current = current.fork()
+            current.change_directory(change_directory(current.cwd, chdir))
+    return current
 
 
 def _judge_words(words: Sequence[str], input_text: str | None, context: Context, walk: Walk) -> None:
@@ -79,9 +124,8 @@ def _judge_words(words: Sequence[str], input_text: str | None, context: Context,
     if not unwrapped.layers:
         _remember_assignments(words, walk)
         return
-    for layer in unwrapped.layers:
-        _apply_rules(posixpath.basename(layer[0]), layer[1:], context, walk)
-    child = replace(walk.fork(), input_text=input_text)
+    current_walk = _apply_layers(unwrapped.layers, unwrapped.layer_chdirs, context, walk)
+    child = replace(current_walk.fork(), input_text=input_text)
     if unwrapped.script is not None:
         analyze(unwrapped.script, context, child)
         return
@@ -89,17 +133,31 @@ def _judge_words(words: Sequence[str], input_text: str | None, context: Context,
     if name in _SHELLS:
         analyze(_shell_script(args, input_text) or "", context, child)
     elif name == "eval":
-        same_shell = replace(walk, depth=walk.depth + 1)
-        analyze(" ".join(args), context, same_shell)
-        walk.cwd = same_shell.cwd
+        body = args[1:] if args[:1] == ("--",) else args
+        same_shell = replace(current_walk, depth=current_walk.depth + 1)
+        analyze(" ".join(body), context, same_shell)
+        if current_walk is walk:
+            walk.cwd = same_shell.cwd
     elif name == "trap":
-        analyze(args[0] if args else "", context, child)
+        analyze(_trap_action(args), context, child)
     elif name == "ssh":
         analyze(_remote_script(args, input_text) or "", context, replace(child, cwd=None, remote=True))
     elif name == "find":
-        _judge_find(args, context, walk)
-    else:
+        _judge_find(args, context, current_walk)
+    elif current_walk is walk:
         _follow_shell_state(name, args, walk)
+
+
+def _trap_action(args: Sequence[str]) -> str:
+    index = 0
+    while index < len(args) and is_option(args[index]):
+        word = args[index]
+        index += 1
+        if word == "--":
+            break
+        if "l" in word[1:] or "p" in word[1:]:
+            return ""
+    return args[index] if index < len(args) else ""
 
 
 def _follow_shell_state(name: str, args: Sequence[str], walk: Walk) -> None:
@@ -189,7 +247,12 @@ def _apply_rules(name: str, args: Sequence[str], context: Context, walk: Walk) -
 def _judge_find(args: Sequence[str], context: Context, walk: Walk) -> None:
     """Judge the start paths of a `find` that deletes, and every command it runs; one that only lists is fine."""
     rest = list(args)
+    follows_links = False
     while rest and (rest[0] in ("-H", "-L", "-P", "-D") or rest[0].startswith("-O")):
+        if rest[0] in ("-H", "-L"):
+            follows_links = True
+        elif rest[0] == "-P":
+            follows_links = False
         rest = rest[2 if rest[0] == "-D" else 1 :]
     deletes = "-delete" in rest
     for index, word in enumerate(rest):
@@ -208,7 +271,7 @@ def _judge_find(args: Sequence[str], context: Context, walk: Walk) -> None:
     )
     stop = next((i for i, word in enumerate(rest) if word[:1] in ("-", "!", "(")), len(rest))
     for path in rest[:stop] or ["."]:
-        _add(walk, check(path, context, walk))
+        _add(walk, check(path, context, walk, follow_target=follows_links))
 
 
 def _until_terminator(words: Sequence[str]) -> list[str]:

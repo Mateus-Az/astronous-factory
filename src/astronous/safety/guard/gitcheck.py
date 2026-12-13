@@ -28,8 +28,8 @@ _PLACE_OPTIONS = ("--git-dir", "--work-tree")
 _EVERY_BRANCH_OPTIONS = ("--all", "--branches", "--mirror")
 _REWRITING_OPTIONS = ("--delete", "--prune")
 _PUSH_OPTIONS_WITH_VALUE = ("-o", "--push-option", "--repo", "--receive-pack", "--exec")
-_DRY_RUN = re.compile(r"-[a-z]*n[a-z]*")
-_SHORT_FLAGS = re.compile(r"-[a-zA-Z]+")
+_CLEAN_OPTIONS = OptionSyntax("e", valued_long=frozenset({"--exclude"}))
+_SHORT_FLAGS = re.compile(r"-[0-9a-zA-Z]+")
 
 
 def git_violation(args: Sequence[str], context: Context, walk: Walk) -> Violation | None:
@@ -81,8 +81,15 @@ def _worktree_removal_violation(rest: Sequence[str], context: Context, walk: Wal
 
 
 def _is_dry_run(rest: Sequence[str]) -> bool:
-    options = rest[: rest.index("--")] if "--" in rest else rest
-    return any(word == "--dry-run" or _DRY_RUN.fullmatch(word) is not None for word in options)
+    dry = False
+    for option in split_arguments(rest, _CLEAN_OPTIONS).options:
+        if option.name == "--dry-run":
+            dry = True
+        elif option.name == "--no-dry-run":
+            dry = False
+        elif not option.name.startswith("--") and option.name != "-e" and "n" in option.name[1:]:
+            dry = True
+    return dry
 
 
 def _push_violation(rest: Sequence[str], context: Context) -> Violation | None:
@@ -145,8 +152,10 @@ def _push_destinations(refspecs: Sequence[str], current_branch: str) -> list[str
 def _rewrites_history(flag: str) -> bool:
     if flag.startswith("--"):
         return flag.startswith("--force") or _abbreviates(flag, _REWRITING_OPTIONS)
-    is_cluster = _SHORT_FLAGS.fullmatch(flag) is not None and not flag.startswith("-o")
-    return is_cluster and ("f" in flag or "d" in flag)
+    if _SHORT_FLAGS.fullmatch(flag) is None:
+        return False
+    before_push_option = flag[1:].split("o", 1)[0]
+    return "f" in before_push_option or "d" in before_push_option
 
 
 def _abbreviates(flag: str, options: Sequence[str]) -> bool:

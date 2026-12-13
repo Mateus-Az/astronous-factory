@@ -22,7 +22,7 @@ ASSIGNMENT = re.compile(r"([A-Za-z_]\w*)(\[[^]]*\])?(\+?)=")
 
 _NAME = re.compile(r"[A-Za-z_]\w*")
 _TILDE = re.compile(r"~([\w.+-]*)(?=[/\s;&|()<>]|$)")
-_DESCRIPTOR = re.compile(r"[0-9]+-?|-")
+_DESCRIPTOR = re.compile(r"(?:[0-9]+-?|-)(?=$|[\s;&|()<>])")
 _REDIRECT_PREFIX = re.compile(r"[0-9]+|\{\w+\}")
 _HEREDOC = re.compile(r"(-?)[ \t]*((?:\\.|'[^']*'|\"[^\"]*\"|[^\s;&|<>()'\"\\])+)")
 _ANSI_TEXT = re.compile(r"(?:[^'\\]|\\.)*", re.DOTALL)
@@ -47,7 +47,9 @@ _ALWAYS_UNKNOWN = ("_", "OLDPWD")
 
 _BRACES = {"{": "\x01", ",": "\x02", "}": "\x03"}
 _UNMARK_BRACES = str.maketrans({mark: char for char, mark in _BRACES.items()})
-_INNERMOST_BRACES = re.compile("\x01([^\x01\x03]*\x02[^\x01\x03]*)\x03")
+_INNERMOST_BRACES = re.compile("\x01([^\x01\x03]*)\x03")
+_CHAR_RANGE = re.compile(r"([A-Za-z])\.\.([A-Za-z])(?:\.\.(-?\d+))?")
+_INT_RANGE = re.compile(r"(-?\d+)\.\.(-?\d+)(?:\.\.(-?\d+))?")
 _MAX_BRACE_WORDS = 64
 
 _MAX_PREFIX = 200
@@ -460,16 +462,52 @@ def _ansi_character(match: re.Match[str]) -> str:
     return chr(code) if is_character else UNKNOWN
 
 
+def _brace_choices(inner: str) -> list[str] | None:
+    if _BRACES[","] in inner:
+        return inner.split(_BRACES[","])
+    char_match = _CHAR_RANGE.fullmatch(inner)
+    if char_match is not None:
+        start, end = ord(char_match.group(1)), ord(char_match.group(2))
+        step = max(1, abs(int(char_match.group(3)))) if char_match.group(3) else 1
+        direction = 1 if start <= end else -1
+        return [chr(code) for code in range(start, end + direction, direction * step)][:_MAX_BRACE_WORDS]
+    int_match = _INT_RANGE.fullmatch(inner)
+    if int_match is not None:
+        start, end = int(int_match.group(1)), int(int_match.group(2))
+        step = max(1, abs(int(int_match.group(3)))) if int_match.group(3) else 1
+        direction = 1 if start <= end else -1
+        padded = int_match.group(1).lstrip("-").startswith("0") or int_match.group(2).lstrip("-").startswith(
+            "0"
+        )
+        width = max(len(int_match.group(1)), len(int_match.group(2))) if padded else 0
+        seq = range(start, end + direction, direction * step)
+        return [
+            f"{n:0{width}d}" if width else str(n) for _, n in zip(range(_MAX_BRACE_WORDS), seq, strict=False)
+        ]
+    return None
+
+
 def _expand_braces(word: str) -> list[str]:
-    """Turn the marked `{a,b}` of a word into one word for each choice; past the limit the text stays as written."""
+    """Turn marked `{a,b}` and `{a..b}` into words; single groups expand linearly, products cap at `_MAX_BRACE_WORDS`."""
     pending = [word]
     words: list[str] = []
-    while pending and len(pending) + len(words) <= _MAX_BRACE_WORDS:
+    while pending:
         current = pending.pop(0)
         match = _INNERMOST_BRACES.search(current)
         if match is None:
             words.append(current)
             continue
-        choices = match.group(1).split(_BRACES[","])
-        pending[:0] = [current[: match.start()] + choice + current[match.end() :] for choice in choices]
-    return [item.translate(_UNMARK_BRACES) for item in (words if not pending else [word])]
+        choices = _brace_choices(match.group(1))
+        if choices is None:
+            pending.insert(0, f"{current[: match.start()]}{{{match.group(1)}}}{current[match.end() :]}")
+            continue
+        prefix, suffix = current[: match.start()], current[match.end() :]
+        expanded = [prefix + choice + suffix for choice in choices]
+        if _BRACES["{"] not in prefix and _BRACES["{"] not in suffix and not pending and not words:
+            return [item.translate(_UNMARK_BRACES) for item in expanded]
+        room = _MAX_BRACE_WORDS - len(words) - len(pending)
+        if room <= 0:
+            words.append(current)
+            break
+        pending[:0] = expanded[:room]
+    return [item.translate(_UNMARK_BRACES) for item in words + pending]

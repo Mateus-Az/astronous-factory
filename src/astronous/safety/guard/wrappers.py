@@ -24,6 +24,9 @@ class _Wrapper:
     script_options: tuple[str, ...] = ()
     """Options whose value is a command line."""
 
+    chdir_options: tuple[str, ...] = ()
+    """Options whose value changes the working directory for the wrapped command."""
+
 
 @dataclass(frozen=True)
 class Unwrapped:
@@ -32,6 +35,9 @@ class Unwrapped:
 
     script: str | None = None
     """A command line that the innermost layer gives to a shell."""
+
+    layer_chdirs: tuple[str | None, ...] = ()
+    """Directory change applied by each wrapper layer, aligned with `layers`."""
 
 
 def _options(valued: str, *long_names: str) -> OptionSyntax:
@@ -44,10 +50,12 @@ _WRAPPERS: dict[str, _Wrapper] = {
         _options("uCS", "unset", "chdir", "split-string"),
         takes_assignments=True,
         script_options=("-S", "--split-string"),
+        chdir_options=("-C", "--chdir"),
     ),
     "sudo": _Wrapper(
         _options("ughpCDRTUrt", "user", "group", "host", "prompt", "chdir", "chroot", "other-user"),
         takes_assignments=True,
+        chdir_options=("-D", "--chdir"),
     ),
     "doas": _Wrapper(_options("uC")),
     "su": _Wrapper(
@@ -106,25 +114,38 @@ def unwrap(words: Sequence[str]) -> Unwrapped:
     `command -v name` only looks a command up, so it starts nothing.
     """
     layers: list[tuple[str, ...]] = []
+    layer_chdirs: list[str | None] = []
     current = strip_prefixes(words)
     while current:
         name = posixpath.basename(current[0])
-        if name == "command" and ("-v" in current[1:3] or "-V" in current[1:3]):
+        if name == "command" and _is_command_lookup(current):
             break
         layers.append(tuple(current))
         wrapper = _WRAPPERS.get(name)
         if wrapper is None:
+            layer_chdirs.append(None)
             break
-        inner = _wrapped(wrapper, current)
+        inner, chdir = _wrapped(wrapper, current)
+        layer_chdirs.append(chdir)
         if isinstance(inner, str):
-            return Unwrapped(tuple(layers), inner)
+            return Unwrapped(tuple(layers), inner, tuple(layer_chdirs))
         current = strip_prefixes(inner)
-    return Unwrapped(tuple(layers))
+    return Unwrapped(tuple(layers), layer_chdirs=tuple(layer_chdirs))
 
 
-def _wrapped(wrapper: _Wrapper, words: Sequence[str]) -> list[str] | str:
-    """Return the words of the wrapped command, or its command line when the wrapper gives it to a shell."""
+def _is_command_lookup(words: Sequence[str]) -> bool:
+    for word in words[1:]:
+        if word == "--" or not is_option(word):
+            return False
+        if "v" in word[1:] or "V" in word[1:]:
+            return True
+    return False
+
+
+def _wrapped(wrapper: _Wrapper, words: Sequence[str]) -> tuple[list[str] | str, str | None]:
+    """Return the wrapped command (or shell line) and any directory change requested by the wrapper."""
     index, operands, options_ended = 1, wrapper.operands, False
+    chdir: str | None = None
     while index < len(words):
         word = words[index]
         if word == "--" and not options_ended:
@@ -133,8 +154,10 @@ def _wrapped(wrapper: _Wrapper, words: Sequence[str]) -> list[str] | str:
         elif is_option(word) and not options_ended:
             option = read_option(words, index, wrapper.syntax)
             index += option.words
+            if option.name in wrapper.chdir_options and option.value is not None:
+                chdir = option.value
             if option.name in wrapper.script_options and option.value is not None:
-                return " ".join((option.value, shlex.join(words[index:])))
+                return " ".join((option.value, shlex.join(words[index:]))), chdir
         elif wrapper.takes_assignments and ASSIGNMENT.match(word):
             index += 1
         elif operands:
@@ -143,4 +166,4 @@ def _wrapped(wrapper: _Wrapper, words: Sequence[str]) -> list[str] | str:
         else:
             break
     rest = list(words[index:])
-    return " ".join(rest) if wrapper.joins_words else rest
+    return (" ".join(rest) if wrapper.joins_words else rest), chdir
