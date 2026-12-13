@@ -19,6 +19,7 @@ the processes and asks the coordinator over HTTP. It takes no decision about a r
 | `status [REQUEST]`, `status --project P --stage S` | The factory, one request, or a list |
 | `why REQUEST` | Every decision about it: rule, facts and reason |
 | `replay REQUEST` | Decides again from the stored facts and names every decision that would come out differently now |
+| `prompt REQUEST --role ROLE [--provider P] [--sizes]` | Prints the prompt that an agent of this role would get now; `--sizes` prints the bytes of each part instead. Orders nothing, see [worker](worker.md#preview-of-a-prompt) |
 | `questions`, `answer ID ANSWER --basis B` | What waits for a person, and the answer |
 | `pause`, `resume` `account\|machine\|project NAME --reason TEXT` | No new work there; what runs goes on |
 | `reload` | Checks the file again and uses it if nothing is wrong |

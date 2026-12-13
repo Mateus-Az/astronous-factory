@@ -57,6 +57,19 @@ under `unavailable`.
 - A session resumes in the tree where it worked, only for the same account, and reads only
   [what changed](context_pack.md). Elsewhere the work starts again from the pushed commit.
 
+## Preview of a prompt
+
+`astronous prompt REQUEST --role ROLE` asks the coordinator for the job of that role (the stored one when it is ordered, otherwise one built
+the same way and not stored) and writes its prompt here with the code of an agent job. No agent starts. It works in a folder below
+`$ASTRONOUS_HOME/preview` that it removes; only a copy of the repository stays there. Run it on the computer of the worker, with its home:
+rules, roles and sessions are read from it, and `astronous.yaml` there must name the coordinator.
+
+The text is the prompt file of the job, except the random data marker and, while no job is ordered, the name of the job folder.
+`--sizes` splits its bytes into `role`, `request`, `change`, `rules`, `skills`, `lessons`, `messages`, `pack` and `dependencies`.
+
+- A project with `workspace` gets a plain checkout here: the path of the tree differs, and what preparing its copy would report is missing.
+- What changes before the job starts (a note, a lesson, the base, the account that is free) changes the prompt too.
+
 ## Observations
 
 Sent when they change: `project/<project>/base.commit`, with `base.files` when it moved, `<subject>/git.merged` (by Git, never by a claim) and `<subject>/leftovers.proven`.

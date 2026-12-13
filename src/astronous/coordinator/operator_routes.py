@@ -15,6 +15,7 @@ from astronous.coordinator.held_groups import release_groups
 from astronous.coordinator.jobs import UNTIL_A_PERSON
 from astronous.coordinator.nearness import leave_note
 from astronous.coordinator.people import Answer, answer
+from astronous.coordinator.preview import read_preview
 from astronous.coordinator.project_queue import order_queue, set_pause
 from astronous.coordinator.replay import replay
 from astronous.coordinator.reports import read_report
@@ -39,6 +40,7 @@ class OperatorRoutes:
             ("GET", "/v1/requests/{request}", self.show_request),
             ("GET", "/v1/requests/{request}/explain", self.explain),
             ("GET", "/v1/requests/{request}/replay", self.replay),
+            ("GET", "/v1/requests/{request}/prompt", self.preview_prompt),
             ("POST", "/v1/requests/{request}/cancel", self.cancel_request),
             ("POST", "/v1/requests/{request}/edit", self.edit_request),
             ("POST", "/v1/requests/{request}/note", self.note_request),
@@ -78,6 +80,21 @@ class OperatorRoutes:
 
     def replay(self, call: Call, request: str) -> Reply:
         return Reply(200, self._read(replay, request))
+
+    def preview_prompt(self, call: Call, request: str) -> Reply:
+        """Return what a worker needs to write the prompt of a role, without ordering the job."""
+        runtime = self._runtime
+        role, provider = read_text(call.query, "role"), call.query.get("provider", "")
+        found = self._read(
+            read_preview,
+            runtime.active,
+            runtime.memory,
+            runtime.store.clock(),
+            request,
+            role,
+            provider,
+        )
+        return Reply(200, {**found, "settings": runtime.machine_settings(found["machine"])})
 
     def cancel_request(self, call: Call, request: str) -> Reply:
         version, reason = call.body.get("version"), read_text(call.body, "reason")

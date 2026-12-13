@@ -65,7 +65,7 @@ are the coordinator's, so count from its `now`.
 | Secret | Routes |
 |---|---|
 | worker | `POST machines/{id}/join`, `claim`, `sync`; `PUT evidence/{sha256}` |
-| operator | `requests` (create, list, show, `explain`, `replay`, `cancel`, `edit`, `note`); `questions` (list, `answer`); `accounts/{id}/pause`, `resume`; `machines/{id}/drain`, `resume`; `projects/{id}/pause`, `resume`, `order` (the waiting requests start in this order); `config/reload`; `flows/{hash}/activate`; `status`, `board`; `events`; `GET evidence/{sha256}` (the file as it was stored) |
+| operator | `requests` (create, list, show, `explain`, `replay`, `cancel`, `edit`, `note`, `prompt?role=R&provider=P`: the job that this role would get now, the settings of its machine, nothing stored); `questions` (list, `answer`); `accounts/{id}/pause`, `resume`; `machines/{id}/drain`, `resume`; `projects/{id}/pause`, `resume`, `order` (the waiting requests start in this order); `config/reload`; `flows/{hash}/activate`; `status`, `board`; `events`; `GET evidence/{sha256}` (the file as it was stored) |
 
 Neither secret opens a route of the other. `GET /health` needs none. A call with `Origin`, or with a `Host` that is not configured, is
 refused. A refusal is `{"error": {"code", "message", "fix"}}`. A worker may report only facts it can see, such as `git.merged`; an

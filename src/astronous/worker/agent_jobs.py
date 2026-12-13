@@ -58,7 +58,7 @@ def run_agent(context: JobContext) -> Outcome:
     seen = run(
         context,
         context.path,
-        lambda: _prepare(context),
+        lambda: prepare_agent(context),
         on_session=lambda session: tools.sessions.remember(job.account, session, _tree(context)),
     )
     pause = seen.pause.seconds_from(tools.wall_clock()) if seen.pause else None
@@ -83,7 +83,8 @@ def _outcome(context: JobContext, seen: Observation, enforced: Enforced, values:
     return _judge(context, seen, values)
 
 
-def _prepare(context: JobContext) -> Assignment:
+def prepare_agent(context: JobContext) -> Assignment:
+    """Put the tree, the outbox and the prompt of an agent job in place, without starting anything."""
     job, tree = context.job, context.path / "tree"
     commit = job.place.start_commit
     if tree.is_symlink():
