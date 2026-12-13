@@ -125,7 +125,8 @@ def parse_catalog(raw: Mapping[str, Any]) -> Catalog:
     frames = _path_pattern(merged, "frames", DEFAULT_FRAMES, _FRAME_FIELDS, "catalog")
     log = _path_pattern(merged, "log", DEFAULT_LOG, _LOG_FIELDS, "catalog")
     scenes = tuple(
-        _scene(item, frame, frames, log, index) for index, item in enumerate(_list(merged, "scenes", "catalog"))
+        _scene(item, frame, frames, log, index)
+        for index, item in enumerate(_list(merged, "scenes", "catalog"))
     )
     _check_scenes(scenes)
     return Catalog(
@@ -193,7 +194,9 @@ def _stability(raw: Any, where: str) -> Stability | None:
     _only_known(raw, _STABILITY_KEYS, f"stability of {where}")
     count = _integer(raw, "count", 3, f"stability of {where}")
     if count < 2:
-        raise ConfigError(f"stability of {where} needs 'count' of 2 or more: a neighbour comparison needs two frames")
+        raise ConfigError(
+            f"stability of {where} needs 'count' of 2 or more: a neighbour comparison needs two frames"
+        )
     return Stability(
         count=count,
         threshold=_integer(raw, "threshold", 8, f"stability of {where}"),
@@ -311,9 +314,7 @@ def pattern_fields(pattern: str) -> frozenset[str]:
     return frozenset(name for _, name, _, _ in Formatter().parse(pattern) if name is not None)
 
 
-def _path_pattern(
-    raw: Mapping[str, Any], key: str, default: str, allowed: frozenset[str], where: str
-) -> str:
+def _path_pattern(raw: Mapping[str, Any], key: str, default: str, allowed: frozenset[str], where: str) -> str:
     value = raw.get(key, default)
     if not isinstance(value, str) or not value:
         raise ConfigError(f"{where} needs a non-empty text for '{key}', got {value!r}")

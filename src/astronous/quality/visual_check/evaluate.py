@@ -202,9 +202,7 @@ def _check_stability(draft: _Draft) -> None:
                 f"broken_image: frame {item.number} is {item.frame.size}, not {previous.size}"
             )
             return
-        _, percent = difference(
-            previous.pixels, item.frame.pixels, region_indices(None), stability.threshold
-        )
+        _, percent = difference(previous.pixels, item.frame.pixels, region_indices(None), stability.threshold)
         shares.append(percent)
         previous = item.frame
     if not shares:

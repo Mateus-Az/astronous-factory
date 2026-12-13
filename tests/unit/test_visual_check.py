@@ -591,9 +591,7 @@ class EvaluateTest(unittest.TestCase):
 
         still = tuple(evaluate.SequenceFrame(number, healthy(), None) for number in (241, 242, 243))
         noisy = tuple(
-            evaluate.SequenceFrame(
-                number, frame_from(lambda x, y, n=number: moving(x, y, n)), None
-            )
+            evaluate.SequenceFrame(number, frame_from(lambda x, y, n=number: moving(x, y, n)), None)
             for number in (241, 242, 243)
         )
         for label, frames, verdict in (("still", still, "PASS"), ("per-frame noise", noisy, "FAIL")):
@@ -704,9 +702,7 @@ class FilesAndCommandTest(unittest.TestCase):
         self.assertEqual((empty.log, empty.image_path, empty.frame), (None, None, None))
 
     def test_a_flat_layout_is_read_through_configuration_alone(self) -> None:
-        self.catalog_path.write_text(
-            'frames: "{id}.png"\nlog: "{id}.log"\nscenes:\n  - {id: main-view}\n'
-        )
+        self.catalog_path.write_text('frames: "{id}.png"\nlog: "{id}.log"\nscenes:\n  - {id: main-view}\n')
         shots = self.root / "shots"
         shots.mkdir()
         (shots / "main-view.log").write_text(GOOD_LOG)
