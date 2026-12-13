@@ -1,0 +1,241 @@
+# The public flow: queue -> build -> gate -> review -> batch -> tests -> evidence -> approval -> main.
+# Times and limits are starting values, not measurements; calibrate them in observe mode.
+#
+# when: conditions joined by "and": [fact, operator, literal]; operators: ==  "!="  <  ">"  in  absent
+# to: stage to enter      do: action      job: which job, topic of a message or purpose of a question
+# each: list fact; the job is done once per item      returned: list fact; members sent to rework
+version: 1
+
+limits:
+  subjects_per_cycle: 500
+  reworks: 2 # returns caused by the work itself before a person is asked
+  moves_without_person: 40
+  attempts: 3 # of a move, or of a clean-up of something watched
+  retry_first: 60s # doubles after each failure
+  retry_max: 30m
+  lease_grace: 60s
+  recheck: 30m
+
+people: # who may answer; replace `owner` and `maintainer` with your own names
+  approve_batch: [owner]
+  answer_request: [owner, maintainer]
+  enable_account: [owner]
+  spend: [owner]
+
+# bound: what the fact describes; about another commit, round, stay, work or episode it counts as absent
+facts:
+  offers: {type: list, collector: capacity, valid_for: 5m}
+  limit: {type: number, collector: capacity, valid_for: 5m}
+  cancel.requested: {type: flag, collector: requests}
+  dependencies.open: {type: list, collector: requests}
+  dependencies.cancelled: {type: list, collector: requests}
+  git.merged: {type: flag, collector: git, bound: commit}
+  base.current: {type: flag, collector: git, bound: commit}
+  plan.status: {type: text, values: [accepted, refused], collector: plan, bound: round}
+  delivery.status: {type: text, values: [delivered, blocked], collector: delivery, bound: round}
+  agent.advice: {type: text, values: [continue, stop, escalate], collector: loop_guard, bound: work, valid_for: 10m}
+  message.overdue: {type: flag, collector: messaging, bound: work}
+  gate.result: {type: text, values: [passed, failed], collector: job, bound: commit}
+  review.missing: {type: list, collector: verdicts, bound: commit} # roles that still owe a valid verdict
+  review.result: {type: text, values: [approve, changes, unsure], collector: verdicts, bound: commit}
+  answer.choice: {type: text, values: [retry, accept, cancel], collector: answers, bound: entry}
+  leftovers.proven: {type: number, collector: cleanup}
+  leftovers.unproven: {type: number, collector: cleanup}
+  members.changed: {type: flag, collector: batches}
+  assembly.result: {type: text, values: [passed, failed], collector: job, bound: entry}
+  tests.result: {type: text, values: [passed, failed], collector: job, bound: commit}
+  evidence.result: {type: text, values: [passed, failed], collector: job, bound: commit}
+  isolation.result: {type: text, values: [found, base_broken, inconclusive], collector: job, bound: entry}
+  isolation.culprits: {type: list, collector: job, bound: entry}
+  approval.answer: {type: text, values: [approve, reject], collector: answers, bound: commit}
+  approval.rejected: {type: list, collector: answers, bound: commit}
+  batch_plan.ready: {type: list, collector: merge_train, bound: episode}
+  collision.open: {type: list, collector: collision, bound: episode}
+  machine.idle: {type: text, values: [work_waiting, no_work], collector: machines, bound: episode}
+  machine.leftovers: {type: number, collector: cleanup, bound: episode}
+  storage.low: {type: flag, collector: machines, bound: episode}
+  quota.exhausted: {type: flag, collector: usage, bound: episode}
+  flow.problem: {type: text, collector: flow, bound: episode}
+
+request:
+  initial: queue
+  escalation: escalated
+  rework: rework
+  always:
+    - {id: R1, when: [[cancel.requested, ==, true]], to: cancelled}
+    - {id: R2, except: [queue, build, rework], when: [[git.merged, ==, true]], to: main}
+    - {id: R3, except: [queue, build, rework, gate, escalated], when: [[gate.result, absent]], to: gate}
+  stages:
+    queue:
+      deadline: 4h
+      attempts: 3
+      on_exhausted: alert
+      rules:
+        - {id: R4, when: [[plan.status, ==, refused]], to: escalated}
+        - {id: R5, when: [[dependencies.cancelled, "!=", []]], to: escalated}
+        - id: R6
+          when: [[plan.status, ==, accepted], [dependencies.open, ==, []]]
+          do: start_agent
+          job: builder
+          exclusive_areas: true
+          to: build
+    build:
+      deadline: 10h
+      attempts: 3
+      on_exhausted: escalated
+      rules:
+        - {id: R7, when: [[delivery.status, ==, delivered]], to: gate}
+        - {id: R8, when: [[delivery.status, ==, blocked]], to: escalated}
+        - {id: R9, when: [[agent.advice, ==, escalate]], to: escalated}
+        - {id: R10, when: [[agent.advice, ==, stop]], do: stop_work, job: builder}
+        - {id: R11, when: [[message.overdue, ==, true]], do: stop_work, job: builder}
+        - {id: R12, when: [[delivery.status, absent]], do: start_agent, job: builder, exclusive_areas: true}
+      notices:
+        - {id: N1, after: 150m, do: notify, job: deliver_what_is_ready}
+    gate:
+      deadline: 150m
+      attempts: 3
+      on_exhausted: escalated
+      rules:
+        - {id: R13, when: [[gate.result, ==, failed]], to: rework}
+        - {id: R14, when: [[gate.result, ==, passed], [review.missing, ==, []]], to: batch}
+        - {id: R15, when: [[gate.result, ==, passed]], to: review}
+        - {id: R16, when: [[gate.result, absent]], do: run, job: gate}
+    review:
+      deadline: 60m
+      attempts: 2
+      on_exhausted: escalated
+      rules:
+        - {id: R17, when: [[review.missing, "!=", []]], do: start_agent, job: reviewer, each: review.missing}
+        - {id: R18, when: [[review.result, ==, changes]], to: rework}
+        - {id: R19, when: [[review.result, ==, unsure]], to: escalated}
+        - {id: R20, when: [[review.result, ==, approve]], to: batch}
+    batch: {deadline: 60m, on_exhausted: alert} # in no batch yet; W1 takes it from here
+    tests: {follows: batch}
+    evidence: {follows: batch}
+    approval: {follows: batch}
+    rework:
+      deadline: 20m
+      on_exhausted: alert
+      rules:
+        - {id: R21, to: queue}
+    escalated:
+      deadline: 3h
+      on_exhausted: alert
+      rules:
+        - {id: R22, when: [[answer.choice, ==, retry]], to: queue}
+        - {id: R23, when: [[answer.choice, ==, accept], [gate.result, ==, passed]], to: batch}
+        - {id: R24, when: [[answer.choice, ==, cancel]], to: cancelled}
+        - {id: R25, when: [[answer.choice, absent]], do: ask_person, job: answer_request}
+    main:
+      ended: true
+      attempts: 3
+      on_exhausted: alert
+      rules:
+        - {id: R26, when: [[leftovers.proven, ">", 0]], do: clean_up, job: leftovers}
+        - {id: R28, when: [[leftovers.unproven, ">", 0]], do: alert, job: leftovers}
+    cancelled:
+      ended: true
+      attempts: 3
+      on_exhausted: alert
+      rules:
+        - {id: R27, when: [[leftovers.proven, ">", 0]], do: clean_up, job: leftovers}
+        - {id: R29, when: [[leftovers.unproven, ">", 0]], do: alert, job: leftovers}
+
+batch:
+  initial: batch
+  escalation: escalated
+  always:
+    - {id: B1, except: [merge], when: [[members.changed, ==, true]], to: closed}
+    - {id: B2, except: [batch, tests, evidence, isolate], when: [[git.merged, ==, true]], to: main}
+    - {id: B3, except: [batch, isolate, escalated], when: [[base.current, ==, false]], to: batch}
+  stages:
+    batch:
+      members_at: batch
+      deadline: 60m
+      attempts: 3
+      on_exhausted: escalated
+      rules:
+        - {id: B4, when: [[assembly.result, ==, passed]], to: tests}
+        - {id: B5, when: [[assembly.result, ==, failed]], to: isolate}
+        - {id: B6, when: [[assembly.result, absent]], do: run, job: assemble}
+    tests:
+      members_at: tests
+      deadline: 90m
+      attempts: 3
+      on_exhausted: escalated
+      rules:
+        - {id: B7, when: [[tests.result, ==, passed]], to: evidence}
+        - {id: B8, when: [[tests.result, ==, failed]], to: isolate}
+        - {id: B9, when: [[tests.result, absent]], do: run, job: tests}
+    evidence:
+      members_at: evidence
+      deadline: 2h
+      attempts: 3
+      on_exhausted: escalated
+      rules:
+        - {id: B10, when: [[evidence.result, ==, passed]], to: approval}
+        - {id: B11, when: [[evidence.result, ==, failed]], to: isolate}
+        - {id: B12, when: [[evidence.result, absent]], do: run, job: evidence}
+    isolate:
+      deadline: 3h
+      attempts: 3
+      on_exhausted: escalated
+      rules:
+        - id: B13
+          when: [[isolation.result, in, [found, base_broken]]]
+          returned: isolation.culprits
+          to: closed
+        - {id: B14, when: [[isolation.result, ==, inconclusive]], to: escalated}
+        - {id: B15, when: [[isolation.result, absent]], do: run, job: isolate}
+    approval:
+      members_at: approval
+      deadline: 3h
+      on_exhausted: alert
+      rules:
+        - {id: B16, when: [[approval.answer, ==, approve], [base.current, ==, true]], to: merge}
+        - {id: B17, when: [[approval.answer, ==, reject]], returned: approval.rejected, to: closed}
+        - {id: B18, when: [[approval.answer, absent]], do: ask_person, job: approve_batch}
+    merge:
+      deadline: 30m
+      attempts: 3
+      on_exhausted: escalated
+      rules:
+        - {id: B19, when: [[approval.answer, ==, approve], [base.current, ==, true]], do: merge, job: base}
+    escalated:
+      deadline: 3h
+      on_exhausted: alert
+      rules:
+        - {id: B20, when: [[answer.choice, ==, retry]], to: batch}
+        - {id: B21, when: [[answer.choice, ==, cancel]], to: closed}
+        - {id: B22, when: [[answer.choice, absent]], do: ask_person, job: answer_request}
+    main:
+      ended: true
+      attempts: 3
+      on_exhausted: alert
+      rules:
+        - {id: B23, when: [[leftovers.proven, ">", 0]], do: clean_up, job: leftovers}
+        - {id: B25, when: [[leftovers.unproven, ">", 0]], do: alert, job: leftovers}
+    closed:
+      members_at: batch
+      ended: true
+      attempts: 3
+      on_exhausted: alert
+      rules:
+        - {id: B24, when: [[leftovers.proven, ">", 0]], do: clean_up, job: leftovers}
+        - {id: B26, when: [[leftovers.unproven, ">", 0]], do: alert, job: leftovers}
+
+# Every true rule of something watched acts, once per episode.
+watch:
+  repository:
+    - {id: W1, when: [[batch_plan.ready, "!=", []]], do: create_batch, job: merge_train}
+    - {id: W4, when: [[collision.open, "!=", []]], do: notify, job: collision}
+  machine:
+    - {id: W2, when: [[machine.idle, ==, work_waiting]], do: alert, job: idle_machine}
+    - {id: W3, when: [[machine.leftovers, ">", 0]], do: clean_up, job: leftovers}
+    - {id: W5, when: [[storage.low, ==, true]], do: clean_up, job: storage}
+    - {id: W7, when: [[machine.idle, ==, no_work]], do: ask_person, job: spend}
+  account:
+    - {id: W6, when: [[quota.exhausted, ==, true]], do: ask_person, job: enable_account}
+  flow:
+    - {id: W8, when: [[flow.problem, "!=", ""]], do: alert, job: flow}
