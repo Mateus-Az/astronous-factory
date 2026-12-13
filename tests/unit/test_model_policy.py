@@ -549,5 +549,82 @@ class CommandLineTest(unittest.TestCase):
         self.assertEqual(1, self.run_cli("check")[0])
 
 
+class RobustInputTest(ChooserCase):
+    def test_a_result_the_history_cannot_read_back_is_refused_before_it_is_written(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            history = Path(directory) / "history.jsonl"
+            for bad in (
+                Outcome("web", "builder", *STRONG, True, minutes=-1.0),
+                Outcome("web", "builder", *STRONG, True, tokens=float("nan")),
+                Outcome("", "builder", *STRONG, True),
+            ):
+                with self.assertRaises(StateError):
+                    model_policy.append_outcome(history, bad)
+            self.assertEqual([], model_policy.read_history(history))
+
+    def test_record_command_refuses_a_negative_duration_and_keeps_the_history_readable(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            history = Path(directory) / "history.jsonl"
+            args = ["--history", str(history), "record", "--kind", "web", "--role", "builder"]
+            args += ["--provider", "p", "--model", "m", "--effort", "low", "--minutes", "-3"]
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(1, model_policy.main(args))
+            self.assertEqual([], model_policy.read_history(history))
+
+    def test_non_finite_numbers_are_refused_in_history_availability_and_policy(self) -> None:
+        record = {
+            "kind": "k",
+            "role": "r",
+            "provider": "p",
+            "model": "m",
+            "effort": "e",
+            "first_try_ok": True,
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "history.jsonl"
+            path.write_text(json.dumps({**record, "minutes": float("nan")}) + "\n", encoding="utf-8")
+            with self.assertRaises(StateError):
+                model_policy.read_history(path)
+            path.write_text(json.dumps({**record, "tokens": float("inf")}) + "\n", encoding="utf-8")
+            with self.assertRaises(StateError):
+                model_policy.read_history(path)
+            accounts = Path(directory) / "accounts.yaml"
+            accounts.write_text("provider-a:\n  - {account: a1, used: .nan}\n", encoding="utf-8")
+            with self.assertRaises(ConfigError):
+                model_policy.load_availability(accounts)
+            accounts.write_text(
+                "provider-a:\n  - {account: a1, recent: [{project: p, role: r, minutes: .inf}]}\n"
+            )
+            with self.assertRaises(ConfigError):
+                model_policy.load_availability(accounts)
+        for key in ("expected_use_per_task", "affinity_tolerance_pct", "cache_ttl_minutes"):
+            with self.assertRaises(ConfigError):
+                parse_policy({**policy_data(), key: float("inf")})
+            with self.assertRaises(ConfigError):
+                parse_policy({**policy_data(), key: float("nan")})
+
+    def test_an_attempt_below_one_is_refused(self) -> None:
+        with self.assertRaisesRegex(ConfigError, "attempt"):
+            self.decide(build_request(attempt=0))
+
+
+class StickyAccountTest(ChooserCase):
+    history = outcomes(CHEAP, 8, 0, minutes=5.0) + outcomes(OTHER, 8, 0, minutes=1.0)
+    availability = {"provider-a": [Account("a1", used=90)], "provider-b": [Account("b1", used=5)]}
+
+    def test_history_alone_prefers_the_cheaper_provider(self) -> None:
+        decision = self.decide(history=self.history, availability=self.availability)
+        self.assertEqual(("provider-b", "b1"), (decision.provider, decision.account))
+
+    def test_a_resumed_task_stays_on_its_account_even_when_another_provider_is_cheaper(self) -> None:
+        decision = self.decide(build_request(account="a1"), self.history, self.availability)
+        self.assertEqual(("provider-a", "a1", "run"), (decision.provider, decision.account, decision.action))
+
+    def test_a_task_leaves_its_account_when_that_account_has_no_quota(self) -> None:
+        closed = {"provider-a": [Account("a1", available=False)], "provider-b": [Account("b1")]}
+        decision = self.decide(build_request(account="a1"), self.history, closed)
+        self.assertEqual(("provider-b", "b1"), (decision.provider, decision.account))
+
+
 if __name__ == "__main__":
     unittest.main()

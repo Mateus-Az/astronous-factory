@@ -109,8 +109,10 @@ def choose(
     """Decide how to run `request`.
 
     Raises:
-        ConfigError: The risk is unknown, the rules contradict each other, or every model is forbidden.
+        ConfigError: The risk or attempt is invalid, the rules contradict each other, or every model is forbidden.
     """
+    if request.attempt < 1:
+        raise ConfigError(f"attempt must be 1 or more, got {request.attempt}")
     risk = request.risk or policy.default_risk
     if risk not in policy.risk_levels:
         raise ConfigError(f"unknown risk {risk!r}; use one of {', '.join(policy.risk_levels)}")
@@ -141,10 +143,23 @@ def _initial_plan(context: _Context) -> _Plan:
     shown = tuple(discarded[:MAX_DISCARDED])
     if not eligible:
         return _default_plan(context, shown)
+    eligible = _on_own_provider(context, eligible)
     best = min(eligible, key=_cost_order(context, eligible))
     cost = "tokens" if _all_have_tokens(eligible) else "minutes"
     reason = f"lowest median {cost} among {len(eligible)} setting(s) that pass first try"
     return _Plan(Choice(best.provider, best.model, best.effort), "history", (reason,), best, shown)
+
+
+def _on_own_provider(context: _Context, eligible: list[GroupStats]) -> list[GroupStats]:
+    """Keep the task on the provider of its account while that account has quota and a measured setting exists."""
+    name = context.request.account
+    owners = sorted(
+        provider
+        for provider, accounts in context.availability.items()
+        if any(account.name == name and account.available for account in accounts)
+    )
+    own = [stats for stats in eligible if stats.provider in owners]
+    return own or eligible
 
 
 def _why_not_eligible(context: _Context, stats: GroupStats) -> str | None:

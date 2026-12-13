@@ -5,6 +5,7 @@ A provider with no accounts listed is taken as usable, without an account name. 
 has to respect each provider's terms; the owner enables an account, and nothing here enables one.
 """
 
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -121,7 +122,7 @@ def _account(raw: Any, path: Path) -> Account:
 
 
 def _number(value: Any) -> bool:
-    return isinstance(value, int | float) and not isinstance(value, bool)
+    return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
 
 
 def _recent(item: Any, account: str, path: Path) -> tuple[str, str, float]:

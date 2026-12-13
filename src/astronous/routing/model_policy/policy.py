@@ -4,6 +4,7 @@ Parsing only. Choosing lives in `chooser`; nothing here reads history or account
 refused here, so a typo can never turn into silent default behavior later.
 """
 
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -277,8 +278,8 @@ def _count(value: object, where: str, minimum: int) -> int:
 
 def _amount(root: Mapping[str, Any], key: str, default: float) -> float:
     value = root.get(key, default)
-    if isinstance(value, bool) or not isinstance(value, int | float) or value < 0:
-        raise ConfigError(f"{key} must be a number of at least 0")
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value) or value < 0:
+        raise ConfigError(f"{key} must be a finite number of at least 0")
     return float(value)
 
 

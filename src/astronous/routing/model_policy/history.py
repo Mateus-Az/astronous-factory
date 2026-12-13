@@ -6,6 +6,7 @@ file is the only I/O here; the statistics are pure.
 """
 
 import json
+import math
 import statistics
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
@@ -87,7 +88,13 @@ def read_history(path: Path) -> list[Outcome]:
 
 
 def append_outcome(path: Path, outcome: Outcome) -> None:
+    """Append one result.
+
+    Raises:
+        StateError: The result could not be read back; nothing is written, so the history stays readable.
+    """
     record = {key: value for key, value in asdict(outcome).items() if value is not None}
+    outcome_from_mapping(record, "outcome")
     files.append_line(path, json.dumps(record, ensure_ascii=False, sort_keys=True))
 
 
@@ -130,6 +137,6 @@ def _measure(raw: Mapping[str, Any], key: str, where: str) -> float | None:
     value = raw.get(key)
     if value is None:
         return None
-    if isinstance(value, bool) or not isinstance(value, int | float) or value < 0:
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value) or value < 0:
         raise StateError(f"{where}: `{key}` must be a number of at least 0")
     return float(value)

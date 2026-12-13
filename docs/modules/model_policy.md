@@ -19,7 +19,8 @@ Each step may only refine the one before it. Rules are never overridden by data.
 6. **Diff size.** A review with a known diff moves to the top model when it is large or critical, to the bottom one when it is
    small and the risk is not strict.
 7. **Accounts.** Several accounts work at the same time; none is drained before the next.
-   - *Sticky.* A task that names its `account` returns to it while it is available; prompt caches belong to one account.
+   - *Sticky.* A task that names its `account` returns to it while it is available; prompt caches belong to one account. When
+     that account's provider has a qualified measured setting, the task stays on that provider even if another is cheaper.
    - *Spread.* Otherwise the available account with the lowest projected use wins:
      `used + running * expected_use_per_task`, so tasks opened between two readings do not all land on one account.
    - *Warm prefix.* Among accounts within `affinity_tolerance_pct` of the best, one that ran the same project and role
@@ -60,7 +61,8 @@ decision = choose(Request(kind="web", role="builder", task_id="t1", project="web
 
 `model_policy {choose,record,table,check} [--policy FILE] [--history FILE]`; `choose` prints JSON and takes `--project` and
 `--account` (the account the task already used). Exit: 0 run, 1 refused, 2 wait.
-History is one JSON record per line, written by `record` or `append_outcome`.
+History is one JSON record per line, written by `record` or `append_outcome`, which refuse a record the file could not
+read back (empty text, negative or non-finite number). Numbers in the policy, the history and the account file must be finite. `attempt` is 1 or more.
 ## Limits
 
 - The model ladder is one list for all providers; a provider that lacks a ladder model needs its own rule.
