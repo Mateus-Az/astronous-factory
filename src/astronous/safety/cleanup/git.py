@@ -20,7 +20,11 @@ _OPEN_OPERATIONS = (
 
 def _run(path: Path, args: Sequence[str]) -> subprocess.CompletedProcess[str]:
     """Run git on `path` alone: a variable such as `GIT_DIR`, set inside a hook, would answer about another repository."""
-    environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    environment = {
+        name: value
+        for name, value in os.environ.items()
+        if not name.startswith("GIT_") or name.startswith("GIT_CONFIG")
+    }
     return subprocess.run(
         ["git", "-C", str(path), *args],
         capture_output=True,

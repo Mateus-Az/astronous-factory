@@ -28,7 +28,7 @@ class Services:
     user: str = getpass.getuser()
 
 
-@dataclass(frozen=True)
+@dataclass
 class Context:
     config: Config
     facts: Facts
@@ -44,8 +44,9 @@ class Context:
         return bool(self.config.processes.protected_commands.search(command))
 
     def refresh(self) -> None:
-        """Forget what was observed, so the next decision looks again."""
+        """Forget what was observed and read the facts again, so the next decision looks again."""
         self.table.refresh()
+        self.facts = load_facts(self.config.facts.file, self.services.clock())
 
 
 def build_context(config: Config, services: Services | None = None) -> Context:

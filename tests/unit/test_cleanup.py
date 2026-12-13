@@ -734,6 +734,20 @@ class ConfigAndCommandTests(CleanupCase):
         settings.write_text("limits: {nope: 1}")
         self.assertEqual(2, self.run_cli("space")[0])
 
+    def test_missing_explicit_config_exits_two_and_names_path(self) -> None:
+        missing = self.root / "nope.yaml"
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = main(
+                ["--config", str(missing), "space"],
+                environ={"ASTRONOUS_HOME": str(self.home)},
+                stdout=io.StringIO(),
+                services=self.services(),
+            )
+        self.assertEqual(2, code)
+        self.assertIn(str(missing), err.getvalue())
+        self.assertIn("does not exist", err.getvalue())
+
     def test_register_release_and_space_commands(self) -> None:
         self.machines.table["machine-a"] = [self.process(500)]
         self.alive[111] = 1000.0
@@ -748,6 +762,109 @@ class ConfigAndCommandTests(CleanupCase):
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(2, self.run_cli("register", *register[1:7], "--local-pid", "9", "--remote-pid", "500",
                                              "--command-prefix", "r", "--folder", "/a/b/c/d", "--deadline-seconds", "1")[0])  # fmt: skip
+
+
+class ReviewRegressionTests(GitCase):
+    def test_fewer_merged_batches_than_keep_limit_are_all_protected(self) -> None:
+        captures = self.root / "captures"
+        self.configure(captures={"roots": [str(captures)], "keep_merged_batches": 3})
+        for number in ("1", "2"):
+            shot = captures / number / "frame.png"
+            shot.parent.mkdir(parents=True)
+            shot.write_bytes(b"img")
+            os.utime(shot, (self.now - 5 * DAY, self.now - 5 * DAY))
+        batches = {
+            "1": {"merged": True, "sequence": 1, "requests": []},
+            "2": {"merged": True, "sequence": 2, "requests": []},
+        }
+        self.write_facts({}, batches)
+        self.clean()
+        self.assertTrue((captures / "1" / "frame.png").exists())
+        self.assertTrue((captures / "2" / "frame.png").exists())
+
+    def test_folder_with_parent_traversal_is_never_removed(self) -> None:
+        self.write_facts({"web-cart": "main"})
+        self.machines.table["machine-a"] = [self.process(500)]
+        for folder in ("/etc/x/..", "/srv/user/..", "/a/b/c/../../.."):
+            with self.subTest(folder=folder):
+                self.machines.removed.clear()
+                self.machines.table["machine-a"] = [self.process(500)]
+                Register(self.home / "cleanup").add(self.registered(folder=folder))
+                self.clean()
+                self.assertEqual([], self.machines.removed)
+
+    def test_symlink_to_sibling_protected_or_active_worktree_is_protected(self) -> None:
+        target = self.add_worktree("release-1")
+        self.commit(target, "rel")
+        git(target, "push", "-q", "origin", "work/release-1")
+        self.merge_into_main("release-1")
+        (self.trees / "web-cart").symlink_to(target)
+        self.configure(worktrees={"root": str(self.trees), "protected": ["release-*"]})
+        self.write_facts({"web-cart": "main", "release-1": "build"})
+        self.assertEqual(Verdict.PROTECTED, self.verdicts()["worktree:web-cart"])
+        self.clean()
+        self.assertTrue(target.exists())
+
+    def test_symlink_capture_folder_to_sibling_active_folder_is_not_deleted(self) -> None:
+        captures = self.root / "captures"
+        self.configure(captures={"roots": [str(captures)]})
+        active_shot = captures / "web-shop" / "keep.png"
+        active_shot.parent.mkdir(parents=True)
+        active_shot.write_bytes(b"important")
+        os.utime(active_shot, (self.now - 5 * DAY, self.now - 5 * DAY))
+        (captures / "web-cart").symlink_to(captures / "web-shop")
+        git(self.repo, "branch", "work/web-cart", "main")
+        self.write_facts({"web-cart": "main", "web-shop": "build"})
+        self.clean()
+        self.assertTrue(active_shot.exists())
+
+    def test_reopened_request_or_late_citation_after_audit_is_kept(self) -> None:
+        path = self.add_worktree("web-cart")
+        self.commit(path, "done")
+        git(path, "push", "-q", "origin", "work/web-cart")
+        self.merge_into_main("web-cart")
+        captures = self.root / "captures"
+        shot = captures / "web-cart" / "frame.png"
+        shot.parent.mkdir(parents=True)
+        shot.write_bytes(b"img")
+        os.utime(shot, (self.now - 5 * DAY, self.now - 5 * DAY))
+        self.configure(captures={"roots": [str(captures)], "citation_files": ["DELIVERY.md"]})
+        self.write_facts({"web-cart": "main", "web-shop": "review"})
+        ctx = self.context()
+        audit = list_candidates(ctx, Scope())
+        self.write_facts({"web-cart": "build", "web-shop": "review"})
+        delivery = captures / "web-shop" / "DELIVERY.md"
+        delivery.parent.mkdir(parents=True)
+        delivery.write_text("keep: web-cart/frame.png")
+        execute(ctx, audit, wide=False)
+        self.assertTrue(path.exists())
+        self.assertTrue(shot.exists())
+
+    def test_stray_cleanup_protects_open_batch_live_reservation_and_unanchored_paths(self) -> None:
+        self.configure(worktrees={"root": str(self.trees)})
+        self.write_facts(
+            {"web-cart": "main", "web-shop": "main"},
+            {"7": {"merged": False, "sequence": 7, "requests": ["web-cart"]}},
+        )
+        reservations = [
+            {
+                "machine_id": "local",
+                "owner": "web-shop",
+                "pid": 601,
+                "process_started_at": self.now - 3600,
+                "expires_at": self.now + 600,
+            }
+        ]
+        res_file = self.home / "machines" / "reservations.json"
+        res_file.parent.mkdir(parents=True)
+        res_file.write_text(json.dumps(reservations))
+        self.machines.table["local"] = [
+            self.process(600, cwd=str(self.trees / "web-cart"), user="agent"),
+            self.process(601, cwd=str(self.trees / "web-shop"), user="agent"),
+            self.process(602, cwd="/tmp", command=f"tool /other{self.trees}/web-shop/file", user="agent"),
+        ]
+        self.clean(Scope(frozenset({Kind.PROCESS})))
+        self.assertEqual([], self.machines.sent)
 
 
 if __name__ == "__main__":

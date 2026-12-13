@@ -18,19 +18,21 @@ def capture_entries(ctx: Context, owner: str | None) -> list[Entry]:
     for root in ctx.config.captures.roots:
         folders = sorted(root.iterdir()) if root.is_dir() else []
         for folder in (f for f in folders if _is_own_folder(f) and owner in (None, f.name)):
-            assess = partial(assess_capture, ctx, folder, root, citations)
-            candidate = assess()
+            candidate = assess_capture(ctx, folder, root, citations)
             if candidate:
-                entries.append(Entry(candidate, assess))
+                entries.append(Entry(candidate, partial(assess_capture, ctx, folder, root, None)))
     return entries
 
 
-def assess_capture(ctx: Context, folder: Path, root: Path, citations: str) -> Candidate | None:
+def assess_capture(ctx: Context, folder: Path, root: Path, citations: str | None) -> Candidate | None:
+    """Judge one folder. `citations=None` reads them again, as the last look before acting must."""
     if not _is_own_folder(folder):
         return None
     found = Findings()
     _check_facts(ctx, folder.name, found)
-    files = _expired_files(ctx, folder, root, citations) if found.verdict is Verdict.SAFE else ()
+    files: tuple[CaptureFile, ...] = ()
+    if found.verdict is Verdict.SAFE:
+        files = _expired_files(ctx, folder, root, _citations(ctx) if citations is None else citations)
     if found.verdict is Verdict.SAFE and not files:
         return None
     if found.verdict is Verdict.SAFE and folder.name not in ctx.facts.batches:

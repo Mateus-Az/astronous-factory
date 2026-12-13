@@ -11,7 +11,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TextIO
 
-from astronous.common.errors import AstronousError
+from astronous.common.errors import AstronousError, ConfigError
 from astronous.common.paths import config_path, home
 from astronous.safety.cleanup.audit import Scope
 from astronous.safety.cleanup.config import load_config
@@ -112,6 +112,10 @@ def main(
     out = stdout or sys.stdout
     arguments = _parser().parse_args(argv)
     try:
+        if arguments.config and not arguments.config.is_file():
+            raise ConfigError(
+                f"{arguments.config} does not exist; check the --config path or omit it for defaults"
+            )
         user_file = arguments.config or config_path("cleanup", environ)
         config = load_config(home(environ), user_file if user_file.exists() else None)
         return _run(build_context(config, services), arguments, out)

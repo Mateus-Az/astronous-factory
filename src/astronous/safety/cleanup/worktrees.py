@@ -55,11 +55,15 @@ def remove(path: Path) -> str:
 def _check_place(ctx: Context, path: Path, real: Path, found: Findings) -> None:
     settings, repository = ctx.config.worktrees, ctx.config.git.repository
     reserved = (repository is not None and real == repository.resolve()) or any(
-        fnmatch(path.name, pattern) for pattern in settings.protected
+        fnmatch(name, pattern) for name in (path.name, real.name) for pattern in settings.protected
     )
     found.require(not reserved, "not a reserved worktree", "reserved worktree")
     root = settings.root.resolve() if settings.root else None
-    found.require(root in real.parents, "inside the worktrees root", "outside the worktrees root (a link?)")
+    found.require(
+        not path.is_symlink() and root in real.parents,
+        "inside the worktrees root",
+        "outside the worktrees root (a link?)",
+    )
     found.require((path / ".git").exists(), "is a Git working copy", "has no .git")
 
 

@@ -27,9 +27,11 @@ def process_entries(
     for work in works:
         _collect(entries, seen, (work.machine, work.remote_pid), partial(assess_registered, ctx, work), owner)
     for reservation in reservations:
+        key = (reservation.machine, reservation.pid)
         if reservation.expires_at <= ctx.now:
-            assess = partial(assess_reserved, ctx, reservation)
-            _collect(entries, seen, (reservation.machine, reservation.pid), assess, owner)
+            _collect(entries, seen, key, partial(assess_reserved, ctx, reservation), owner)
+        else:
+            seen.add(key)
     machines = sorted({LOCAL, *(w.machine for w in works), *(r.machine for r in reservations)})
     for machine in machines:
         _collect_strays(ctx, machine, entries, seen, owner)
@@ -46,9 +48,10 @@ def _collect(
     if key in seen:
         return
     candidate = assess()
-    if candidate and owner in (None, candidate.owner):
+    if candidate:
         seen.add(key)
-        entries.append(Entry(candidate, assess))
+        if owner in (None, candidate.owner):
+            entries.append(Entry(candidate, assess))
 
 
 def assess_registered(ctx: Context, work: RemoteWork) -> Candidate | None:
@@ -230,10 +233,15 @@ def _collect_strays(
 
 
 def _unfinished_owner(ctx: Context, process: Process) -> str | None:
-    """Return a request that is not proved finished and whose worktree the process uses."""
+    """Return a request that is not proved finished, or sits in an open batch, and whose worktree the process uses."""
     finished = ctx.config.facts.finished_stages
     return next(
-        (item for item in _worktree_owners(ctx, process) if ctx.facts.stage(item) not in finished), None
+        (
+            item
+            for item in _worktree_owners(ctx, process)
+            if ctx.facts.stage(item) not in finished or ctx.facts.in_use(item, finished)
+        ),
+        None,
     )
 
 
