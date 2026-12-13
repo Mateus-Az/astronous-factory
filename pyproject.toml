@@ -27,7 +27,7 @@ astronous = "astronous.cli.main:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-astronous = ["**/*.yaml", "**/*.md"]
+astronous = ["**/*.yaml", "**/*.md", "**/web/*"]
 
 [tool.ruff]
 line-length = 110
