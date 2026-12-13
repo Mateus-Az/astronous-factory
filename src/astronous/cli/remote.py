@@ -44,6 +44,24 @@ def submit(context: Context) -> Answer:
     return Answer(sent, f"{sent.get('id', '-')} is in {sent.get('stage', '-')}")
 
 
+def edit(context: Context) -> Answer:
+    options, client = context.options, _client(context)
+    changes: dict[str, object] = {}
+    if options.text is not None:
+        changes["text"] = sys.stdin.read() if options.text == "-" else options.text
+    if options.done_when is not None:
+        changes["done_when"] = "\n".join(options.done_when)
+    for field, given in (("areas", options.area), ("depends_on", options.after)):
+        if given is not None:
+            changes[field] = [item for item in given if item]
+    if options.risk is not None:
+        changes["risk"] = options.risk
+    version = client.get("requests", options.request).get("version")
+    body = {**changes, "version": version, "by": _author(context)}
+    sent = client.post("requests", options.request, "edit", body=body)
+    return Answer(sent, f"{options.request} is edited")
+
+
 def cancel(context: Context) -> Answer:
     options, client = context.options, _client(context)
     version = client.get("requests", options.request).get("version")

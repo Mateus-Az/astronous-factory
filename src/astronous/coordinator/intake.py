@@ -1,15 +1,15 @@
-"""Creates and cancels requests. Checks what was asked, never whether it is a good idea."""
+"""Creates, edits and cancels requests. Checks what was asked, never whether it is a good idea."""
 
 import fnmatch
 import re
 import sqlite3
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from astronous.config.model import Project
 from astronous.coordinator.errors import RefusalError, invalid, not_found
-from astronous.coordinator.rows import NUMBER, REQUEST, dump, select_subjects, store_fact
+from astronous.coordinator.rows import NUMBER, REQUEST, SubjectRow, dump, select_subjects, store_fact
 from astronous.coordinator.runtime import Runtime
 from astronous.coordinator.store import Change
 from astronous.engine.facts import Fact
@@ -19,6 +19,9 @@ from astronous.engine.state.model import Branch, Request, to_record
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 DEFAULT_PROFILE = "default"
 MAX_PRIORITY = 1000
+EDIT = "edit"
+"""Rule and action under which a change by a person is journaled. The engine did not decide it."""
+_EDITABLE = ("text", "done_when", "areas", "depends_on", "risk")
 
 
 @dataclass(frozen=True)
@@ -79,10 +82,7 @@ def submit(runtime: Runtime, data: Mapping[str, Any]) -> tuple[str, bool]:
     project = active.configuration.projects.get(new.project)
     if not project:
         raise not_found(f"project {new.project}")
-    if new.risk and new.risk not in active.policy.risk_levels:
-        raise invalid(
-            f"the risk {new.risk!r} is not known", f"Use one of {', '.join(active.policy.risk_levels)}"
-        )
+    _require_known_risk(new.risk, active.policy.risk_levels)
     limit = active.configuration.factory.queued_requests
     flow = active.flows[project.name]
     return runtime.store.change_durably(lambda change: create_request(change, project, flow, new, limit))
@@ -148,6 +148,122 @@ def create_request(
     )
     change.due.add(f"{REQUEST}/{name}")
     return name, True
+
+
+def edit(runtime: Runtime, request: str, data: Mapping[str, Any]) -> str:
+    """Change what a request asks for while none of its work has started; return its stage.
+
+    Args:
+        data: `version` as the request showed it, `by`, and the new value of each field to change.
+
+    Raises:
+        RefusalError: A field is wrong, work already started, or it changed since the person looked at it.
+    """
+    changes = {name: data[name] for name in _EDITABLE if name in data}
+    unknown = sorted(set(data) - set(_EDITABLE) - {"version", "by"})
+    if unknown:
+        raise invalid(f"unknown field {', '.join(unknown)}")
+    if not changes:
+        raise invalid(f"nothing to change; give one of {', '.join(_EDITABLE)}")
+    version, by = data.get("version"), data.get("by")
+    if isinstance(version, bool) or not isinstance(version, int):
+        raise invalid("`version` must be the number that the request showed")
+    if not isinstance(by, str) or not by.strip():
+        raise invalid("`by` must say who edits")
+    active = runtime.active
+
+    def store(change: Change) -> str:
+        row = _find_editable(change.connection, request, version, active.flows)
+        new = parse_request({**_asked(row), **changes})
+        if "risk" in changes:
+            _require_known_risk(new.risk, active.policy.risk_levels)
+        _replace(change, row, new, active.configuration.projects[row.project])
+        _journal(change, row, by.strip(), new, sorted(changes))
+        return row.stage
+
+    return runtime.store.change_durably(store)
+
+
+def _find_editable(
+    connection: sqlite3.Connection, request: str, version: int, flows: Mapping[str, Flow]
+) -> SubjectRow:
+    key = f"{REQUEST}/{request}"
+    found = connection.execute("SELECT * FROM subjects WHERE id = ?", (key,)).fetchone()
+    if not found:
+        raise not_found(f"request {request}")
+    if found["ended"]:
+        raise RefusalError(409, "ended", f"{request} already ended in {found['stage']}")
+    row = SubjectRow.read(found)
+    # A job with a specification was ordered with the old fields; dependencies only count in the first stage.
+    ordered = connection.execute("SELECT 1 FROM jobs WHERE subject = ? AND spec <> ''", (key,)).fetchone()
+    if ordered or row.stage != flows[row.project].subjects[REQUEST].initial:
+        raise RefusalError(
+            409,
+            "started",
+            f"work on {request} already started (it is in {row.stage}), so it cannot be edited",
+            "Cancel it and submit a new one",
+        )
+    if row.version != version:
+        raise RefusalError(409, "stale", f"{request} changed since version {version}", "Read it again")
+    return row
+
+
+def _asked(row: SubjectRow) -> dict[str, Any]:
+    """Return a stored request in the form of a new one, so that an edit passes the same checks."""
+    return {
+        "project": row.project,
+        "title": row.state["title"],
+        "text": row.plan["text"],
+        "done_when": row.plan["done_when"],
+        "areas": list(row.state["areas"]),
+        "depends_on": list(row.state["depends_on"]),
+        "risk": row.state["risk"],
+    }
+
+
+def _replace(change: Change, row: SubjectRow, new: NewRequest, project: Project) -> None:
+    dependencies = [f"{REQUEST}/{name}" for name in new.depends_on]
+    _require_dependencies(change.connection, row.id, dependencies)
+    state = {**row.state, "areas": list(new.areas), "depends_on": dependencies, "risk": new.risk}
+    plan = {**row.plan, "text": new.text, "done_when": new.done_when}
+    record = dump({**row.record, "request": state, "plan": plan})
+    profile = f"{project.name}/{choose_profile(project, new.areas)}"
+    # The new version makes a cycle that read the old fields drop what it decided.
+    change.connection.execute(
+        "UPDATE subjects SET version = version + 1, profile = ?, record = ? WHERE id = ?",
+        (profile, record, row.id),
+    )
+    change.due.add(row.id)
+
+
+def _require_dependencies(connection: sqlite3.Connection, subject: str, dependencies: list[str]) -> None:
+    """Refuse dependencies that do not exist, or that wait for the request itself and so would never end."""
+    found = select_subjects(connection, dependencies)
+    if missing := sorted(set(dependencies) - set(found)):
+        raise invalid(f"it depends on {', '.join(missing)}, which do not exist")
+    seen: set[str] = set()
+    while found:
+        if subject in found:
+            raise invalid("it cannot depend on itself or on a request that waits for it")
+        seen |= found.keys()
+        after = {name for row in found.values() for name in row.state["depends_on"]}
+        found = select_subjects(connection, sorted(after - seen))
+
+
+def _journal(change: Change, row: SubjectRow, by: str, new: NewRequest, changed: list[str]) -> None:
+    """Record the edit among the decisions, where `why` and the events read it."""
+    query = "INSERT INTO journal (at, mode) VALUES (?, ?)"
+    number = change.connection.execute(query, (change.now, EDIT)).lastrowid
+    facts = [f"{name} = {getattr(new, name)!r}" for name in changed]
+    change.connection.execute(
+        "INSERT INTO decisions VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (row.id, number, f"{row.id}/{EDIT}", EDIT, f"{by} changed {', '.join(changed)}", "done", dump(facts)),
+    )
+
+
+def _require_known_risk(risk: str, levels: Sequence[str]) -> None:
+    if risk and risk not in levels:
+        raise invalid(f"the risk {risk!r} is not known", f"Use one of {', '.join(levels)}")
 
 
 def choose_profile(project: Project, areas: tuple[str, ...]) -> str:
