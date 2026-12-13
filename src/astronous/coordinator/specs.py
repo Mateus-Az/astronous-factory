@@ -119,9 +119,8 @@ def _input(assignment: Assignment) -> dict[str, Any]:
         "title": subject.state.get("title", ""),
         "text": plan.get("text", ""),
         "done_when": plan.get("done_when", ""),
-        "areas": list(plan.get("areas", ())),
+        "areas": list(subject.state["areas"]),
         "round": subject.round,
-        "reason": subject.state.get("reason", ""),
         "findings": list(subject.record.get("feedback", ())),
     }
 

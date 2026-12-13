@@ -8,9 +8,14 @@ from typing import Any
 from astronous.coordinator.capacity import FACTORY, Fleet, Limit, MachineStatus
 from astronous.coordinator.errors import not_found
 from astronous.coordinator.jobs import UNTIL_A_PERSON
-from astronous.coordinator.rows import REQUEST, SubjectRow
+from astronous.coordinator.rows import BATCH, REQUEST, SubjectRow
 
 PAGE = 100
+_OPEN_QUESTIONS = (
+    "FROM questions LEFT JOIN subjects ON subjects.id = questions.subject WHERE answer IS NULL "
+    "AND (subjects.id IS NULL OR subjects.entry = questions.entry)"
+)
+"""Once its subject moves on, a question can no longer be answered, so nobody is asked it."""
 
 
 def list_requests(connection: sqlite3.Connection, project: str, stage: str, after: str) -> dict[str, Any]:
@@ -43,6 +48,8 @@ def show_request(connection: sqlite3.Connection, name: str) -> dict[str, Any]:
         "batch": row.batch,
         "round": row.round,
         "plan": dict(row.plan),
+        "risk": row.state["risk"],
+        "areas": list(row.state["areas"]),
         "history": list(row.state["history"]),
         "jobs": [dict(job) for job in jobs],
         "evidence": [dict(item) for item in evidence],
@@ -50,12 +57,24 @@ def show_request(connection: sqlite3.Connection, name: str) -> dict[str, Any]:
 
 
 def explain(connection: sqlite3.Connection, name: str) -> dict[str, Any]:
-    """Return every recorded decision about a request, oldest first."""
+    """Return every recorded decision about a request and, apart, about the batches it was in; oldest first."""
+    row = _find(connection, name)
+    # Read from the members, because a request forgets its batch when it leaves it.
+    batches = connection.execute(
+        "SELECT id FROM subjects WHERE project = ? AND kind = ? AND EXISTS (SELECT 1 FROM "
+        "json_each(record, '$.members') WHERE json_extract(value, '$.id') = ?) ORDER BY since, id",
+        (row.project, BATCH, row.id),
+    )
+    found = [_decisions(connection, batch["id"]) for batch in batches.fetchall()]
+    return {"items": _decisions(connection, row.id), "batches": [item for items in found for item in items]}
+
+
+def _decisions(connection: sqlite3.Connection, subject: str) -> list[dict[str, Any]]:
     query = (
         "SELECT journal.at, decisions.* FROM decisions JOIN journal ON journal.id = journal_id "
         "WHERE subject = ? ORDER BY journal_id, action_key"
     )
-    return {"items": [_event(row) for row in connection.execute(query, (_find(connection, name).id,))]}
+    return [_event(row) for row in connection.execute(query, (subject,))]
 
 
 def list_events(connection: sqlite3.Connection, after: int) -> dict[str, Any]:
@@ -74,7 +93,7 @@ def list_events(connection: sqlite3.Connection, after: int) -> dict[str, Any]:
 
 
 def list_questions(connection: sqlite3.Connection) -> dict[str, Any]:
-    rows = connection.execute("SELECT * FROM questions WHERE answer IS NULL ORDER BY asked_at, id")
+    rows = connection.execute(f"SELECT questions.* {_OPEN_QUESTIONS} ORDER BY asked_at, questions.id")
     items = [
         {
             **{name: row[name] for name in ("id", "purpose", "subject", "basis", "text", "asked_at")},
@@ -92,7 +111,7 @@ def show_status(
     stages = connection.execute(
         "SELECT stage, count(*) AS total FROM subjects WHERE kind = ? GROUP BY stage", (REQUEST,)
     )
-    waiting = connection.execute("SELECT count(*) FROM questions WHERE answer IS NULL").fetchone()[0]
+    waiting = connection.execute(f"SELECT count(*) {_OPEN_QUESTIONS}").fetchone()[0]
     pools = [
         {"name": name, "used": used.get(name, 0), "limit": limit.value, "reason": limit.reason}
         for name, limit in sorted(limits.items())

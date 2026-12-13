@@ -47,7 +47,7 @@ def describe_task(row: SubjectRow, role: str, jobs: Iterable[sqlite3.Row]) -> Ta
         project=row.project,
         profile=row.profile.partition("/")[2],
         role=role,
-        risk=str(row.plan.get("risk", "")),
+        risk=str(row.state.get("risk", "")),
         attempt=row.round,
         account=place["account"] if place else "",
         machine=place["machine"] if place else "",

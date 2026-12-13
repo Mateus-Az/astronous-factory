@@ -5,6 +5,7 @@ import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
+from pathlib import Path
 from typing import Any, BinaryIO
 from urllib.parse import unquote
 
@@ -37,7 +38,9 @@ class Call:
 @dataclass(frozen=True)
 class Reply:
     status: int
-    body: Mapping[str, Any]
+    body: Mapping[str, Any] = field(default_factory=dict)
+    file: Path | None = None
+    """Sent as it is instead of `body`."""
 
 
 Operation = Callable[..., Reply]

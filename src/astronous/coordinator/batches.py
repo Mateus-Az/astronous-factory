@@ -105,8 +105,8 @@ def _candidates(connection: sqlite3.Connection, waiting: Mapping[str, SubjectRow
         Candidate(
             id=row.id,
             commit=row.commit,
-            risk=str(row.plan.get("risk", "")),
-            areas=tuple(row.plan.get("areas", ())),
+            risk=row.state["risk"],
+            areas=tuple(row.state["areas"]),
             depends_on=tuple(name for name in row.state["depends_on"] if name not in ended),
             ready_since=row.since,
         )
@@ -118,7 +118,7 @@ def _member(row: SubjectRow) -> dict[str, Any]:
     return {
         "id": row.id,
         "commit": row.commit,
-        "areas": list(row.plan.get("areas", ())),
+        "areas": list(row.state["areas"]),
         "depends_on": list(row.state["depends_on"]),
     }
 

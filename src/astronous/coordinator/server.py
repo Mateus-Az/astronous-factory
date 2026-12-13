@@ -6,6 +6,8 @@ What a route does is in `api`. Only two secrets exist, and they are compared wit
 import hmac
 import json
 import logging
+import os
+import shutil
 import socket
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
@@ -151,14 +153,22 @@ class _Handler(BaseHTTPRequestHandler):
         return body
 
     def _send(self, reply: Reply) -> None:
-        content = json.dumps(reply.body, ensure_ascii=False).encode()
-        self.send_response(reply.status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(content)))
+        if reply.file:
+            with reply.file.open("rb") as content:
+                self._send_head(reply.status, "application/octet-stream", os.fstat(content.fileno()).st_size)
+                shutil.copyfileobj(content, self.wfile)
+            return
+        text = json.dumps(reply.body, ensure_ascii=False).encode()
+        self._send_head(reply.status, "application/json; charset=utf-8", len(text))
+        self.wfile.write(text)
+
+    def _send_head(self, status: int, media_type: str, size: int) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", media_type)
+        self.send_header("Content-Length", str(size))
         if self.close_connection:
             self.send_header("Connection", "close")
         self.end_headers()
-        self.wfile.write(content)
 
     def version_string(self) -> str:
         return "astronous"

@@ -1,5 +1,6 @@
 """The running coordinator over a real connection on the loopback address: who may call, and what stops and restarts."""
 
+import hashlib
 import http.client
 import json
 import threading
@@ -107,6 +108,17 @@ class ServerTest(WorldTest):
         self.assertEqual(self.open("worker").call("PUT", "/v1/evidence/..%2Fstate.db", b"test")[0], 400)
         names = [path.name for path in (self.folder / "home" / "evidence").iterdir()]
         self.assertEqual(names, [sha256])
+
+    def test_a_person_gets_the_evidence_as_it_was_stored(self) -> None:
+        content = bytes(range(256))
+        path = f"/v1/evidence/{hashlib.sha256(content).hexdigest()}"
+        self.assertEqual(self.operator.call("GET", path)[0], 404)
+        self.open("worker").call("PUT", path, content)
+        self.assertEqual(self.open("worker").call("GET", path)[0], 405)
+        connection = self.open("operator").connection
+        connection.request("GET", path, headers={"Authorization": "Bearer secret-of-the-operator"})
+        self.assertEqual(connection.getresponse().read(), content)
+        self.assertEqual(self.open("operator").call("GET", "/v1/evidence/..%2Fstate.db")[0], 400)
 
     def test_waiting_claim_receives_a_job_as_soon_as_it_is_decided(self) -> None:
         worker_session = self.join()

@@ -40,6 +40,7 @@ class OperatorRoutes:
             ("POST", "/v1/machines/{machine}/resume", self.resume_machine),
             ("POST", "/v1/config/reload", self.reload),
             ("POST", "/v1/flows/{flow_hash}/activate", self.activate_flow),
+            ("GET", "/v1/evidence/{sha256}", self.show_evidence),
             ("GET", "/v1/status", self.show_status),
             ("GET", "/v1/events", self.list_events),
         ]
@@ -84,6 +85,9 @@ class OperatorRoutes:
 
     def list_questions(self, call: Call) -> Reply:
         return Reply(200, self._read(queries.list_questions))
+
+    def show_evidence(self, call: Call, sha256: str) -> Reply:
+        return Reply(200, file=self._runtime.blobs.find(sha256))
 
     def answer(self, call: Call, question: str) -> Reply:
         members = call.body.get("members") or []

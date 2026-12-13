@@ -104,10 +104,12 @@ def create_request(
         title=new.title,
         since=change.now,
         depends_on=tuple(dependencies),
+        risk=new.risk,
+        areas=new.areas,
         repository=project.repository,
         base_ref=project.base,
     )
-    plan = {"text": new.text, "done_when": new.done_when, "areas": list(new.areas), "risk": new.risk}
+    plan = {"text": new.text, "done_when": new.done_when}
     record = {"request": to_record(request), "plan": plan}
     profile = f"{project.name}/{choose_profile(project, new.areas)}"
     connection.execute(

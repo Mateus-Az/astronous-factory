@@ -80,7 +80,7 @@ class SubjectRow:
 
     @property
     def plan(self) -> Mapping[str, Any]:
-        """What was asked: text, done_when, areas, risk."""
+        """What was asked: `text` and `done_when`. Its risk and areas are in `state`."""
         found: Mapping[str, Any] = self.record.get("plan", {})
         return found
 
@@ -111,7 +111,7 @@ class SubjectRow:
             priority=-position,
             profile=self.profile,
             repository=self.project,
-            areas=tuple(self.plan.get("areas", ())),
+            areas=tuple(self.state.get("areas", ())),
             work=read_work(jobs),
             issued=frozenset(job["key"] for job in jobs),
         )

@@ -11,6 +11,10 @@ from astronous.coordinator.runtime import Runtime
 from astronous.coordinator.sync import apply_heartbeat, parse_amounts, parse_heartbeat
 
 LONGEST_WAIT_S = 20.0
+_UNPROVED_MERGES = (
+    "SELECT DISTINCT subjects.project FROM subjects JOIN jobs ON jobs.subject = subjects.id WHERE jobs.machine = ? "
+    "AND jobs.kind = 'merge' AND jobs.status = 'finished' AND subjects.kind = ? AND subjects.ended = 0"
+)
 
 
 class WorkerRoutes:
@@ -132,7 +136,13 @@ class WorkerRoutes:
             if machine not in live:
                 return []
             projects = sorted(active.configuration.projects)
-            mine = [name for place, name in enumerate(projects) if live[place % len(live)] == machine]
+            # Whoever just moved a target branch looks too, so that the merge is proved now and not at the next round.
+            merged = {row["project"] for row in connection.execute(_UNPROVED_MERGES, (machine, BATCH))}
+            mine = [
+                name
+                for place, name in enumerate(projects)
+                if live[place % len(live)] == machine or name in merged
+            ]
             watched = []
             for name in mine:
                 project = active.configuration.projects[name]

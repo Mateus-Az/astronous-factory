@@ -82,8 +82,8 @@ class WholePathTest(WorldTest):
         self.world.run()
         return str(assemble["spec"]["subject"])
 
-    def answer(self, value: str, **changes: Any) -> Any:
-        question = self.world.ask("GET", "questions")["items"][0]
+    def answer(self, value: str, question: Any = None, **changes: Any) -> Any:
+        question = question or self.world.ask("GET", "questions")["items"][0]
         path = f"questions/{question['id'].replace('/', '%2F')}/answer"
         body = {"answer": value, "by": "owner", "basis": question["basis"], **changes}
         return self.world.call(Role.OPERATOR, "POST", path, body)
@@ -137,6 +137,23 @@ class WholePathTest(WorldTest):
         self.assertEqual((reply.status, reply.body["error"]["code"]), (409, "stale_question"))
         self.assertEqual(self.world.rows("SELECT 1 FROM jobs WHERE kind = 'merge'"), [])
 
+    def test_the_machine_that_merged_proves_it_though_another_one_watches(self) -> None:
+        self.world.ask("POST", "machines/machine-a/drain", {"by": "owner"})
+        self.worker = self.world.join("machine-b")
+        self.reach_approval()
+        self.answer("approve")
+        self.world.run()
+        self.world.reach_disk()
+        self.assertEqual(self.worker.sync()["watch"], [])
+        merged = self.worker.finish(only_job(self, self.world, self.worker))
+        self.assertEqual([item["project"] for item in merged["watch"]], ["web-shop"])
+        for item in merged["watch"][0]["commits"]:
+            fact = {"key": f"{item['subject']}/git.merged", "value": True, "basis": item["commit"]}
+            self.worker.sync(facts=[fact])
+        self.world.run()
+        self.assertEqual(self.world.stage(self.request), "main")
+        self.assertEqual(self.worker.sync()["watch"], [])
+
     def test_only_the_named_people_approve(self) -> None:
         self.reach_approval()
         self.assertEqual(self.answer("approve", by="somebody").status, 403)
@@ -149,13 +166,21 @@ class WholePathTest(WorldTest):
         self.assertEqual(self.world.stage(batch), "closed")
         self.assertEqual(build["spec"]["role"], "builder")
         self.assertIn("the button is hidden", str(build["spec"]["input"]["findings"]))
+        # The batch decided it, not the request, and whoever asks why must find it all the same.
+        told = self.world.ask("GET", "requests/cart/explain")
+        self.assertNotIn("the button is hidden", str(told["items"]))
+        self.assertIn("approval.answer is reject (the button is hidden)", str(told["batches"]))
 
     def test_moved_base_voids_the_approval(self) -> None:
         batch = self.reach_approval()
+        question = self.world.ask("GET", "questions")["items"][0]
         observe_base(self.worker, "c" * 40)
         self.world.run()
         self.assertEqual((self.world.stage(batch), self.world.stage(self.request)), ("batch", "batch"))
-        self.assertEqual(self.answer("approve").status, 409)
+        self.assertEqual(self.answer("approve", question).status, 409)
+        # Nobody can answer it any more, so nobody is asked.
+        self.assertEqual(self.world.ask("GET", "questions")["items"], [])
+        self.assertEqual(self.world.ask("GET", "status")["questions"], 0)
 
     def test_missing_variant_is_a_failed_try_and_not_a_pass(self) -> None:
         self.world.request("cart")

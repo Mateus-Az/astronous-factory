@@ -41,7 +41,7 @@ it, and Git, builds and captures are jobs.
 | Secret | Routes |
 |---|---|
 | worker | `POST machines/{id}/join`, `claim`, `sync`; `PUT evidence/{sha256}` |
-| operator | `requests` (create, list, show, `explain`, `cancel`); `questions` (list, `answer`); `accounts/{id}/pause`, `resume`; `machines/{id}/drain`, `resume`; `config/reload`; `flows/{hash}/activate`; `status`; `events` |
+| operator | `requests` (create, list, show, `explain`, `cancel`); `questions` (list, `answer`); `accounts/{id}/pause`, `resume`; `machines/{id}/drain`, `resume`; `config/reload`; `flows/{hash}/activate`; `status`; `events`; `GET evidence/{sha256}` (the file as it was stored) |
 
 Neither secret opens a route of the other. `GET /health` needs none. A call with `Origin`, or with a `Host` that is not configured, is
 refused. A refusal is `{"error": {"code", "message", "fix"}}`. A worker may report only facts it can see, such as `git.merged`; an

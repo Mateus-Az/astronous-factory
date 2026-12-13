@@ -8,7 +8,7 @@ from collections.abc import Collection
 from pathlib import Path
 from typing import BinaryIO
 
-from astronous.coordinator.errors import RefusalError, StorageError, invalid
+from astronous.coordinator.errors import RefusalError, StorageError, invalid, not_found
 
 MAX_BYTES = 64 * 1024 * 1024
 _HASH = re.compile(r"[0-9a-f]{64}")
@@ -46,6 +46,17 @@ class BlobStore:
             raise StorageError(f"evidence cannot be stored: {error}") from error
         finally:
             Path(temporary).unlink(missing_ok=True)
+
+    def find(self, sha256: str) -> Path:
+        """Return the file of a hash.
+
+        Raises:
+            RefusalError: It was never stored, or it was removed with its work.
+        """
+        path = self._path(sha256)
+        if not path.exists():
+            raise not_found(f"evidence {sha256}")
+        return path
 
     def remove(self, hashes: Collection[str]) -> None:
         for sha256 in hashes:
