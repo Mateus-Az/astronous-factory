@@ -28,6 +28,8 @@ it, and Git, builds and captures are jobs.
    runs of it in a row end with the same cause (`exit`, `crash`, `invalid_output`, `launch`), each in under `limits.fast_failure`
    (60 s). One question of `enable_account` is opened, and those runs no longer count as tries, so the requests are placed elsewhere.
    A success, a slower or a different failure starts the count again, and so does a resume. A person resumes the account.
+   **A machine without room** ends a run as `launch` with a wait. The coordinator keeps the wait, as for a refused quota: the run is not
+   a try, the request does not go to that offer until then, and no account is paused.
    **Requests without areas** share one area with a limit of 1. While one is refused it, `status <id>` and `why` name the request that
    holds it. A project with `areas: required` refuses a submit or edit by a person that names none; issues and signals cannot name
    areas and are still taken.

@@ -98,7 +98,9 @@ def accept_result(change: Change, flows: Mapping[str, Flow], machine: str, resul
         _apply_ending(change, flows[job["project"]], job, ending)
     if ending.cause in (QUOTA, LOGIN):
         pause_account(change, job["account"], ending.cause, result.not_before_s)
-    not_before = change.now + result.not_before_s if ending.cause == QUOTA else 0.0
+    # A launch carries a wait only when the machine had no room: not now, and so not a try.
+    is_turned_away = ending.cause == QUOTA or (ending.cause == "launch" and result.not_before_s > 0)
+    not_before = change.now + result.not_before_s if is_turned_away else 0.0
     change.connection.execute(
         "UPDATE jobs SET result = ?, session = ?, not_before = ? WHERE key = ?",
         (dump(result.raw), result.session, not_before, job["key"]),

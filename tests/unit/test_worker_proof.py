@@ -5,8 +5,10 @@ import os
 import shlex
 from dataclasses import replace
 from typing import Any
+from unittest import mock
 
 from astronous.adapters import Cause
+from astronous.execution.workspaces import NoRoomError
 from astronous.quality.findings import Settler, build_settings
 from astronous.worker.model import Outcome
 from tests.unit import test_worker_jobs as jobs
@@ -82,3 +84,9 @@ class SettleReviewTest(jobs.JobCase):
         (self.root / "home" / "findings").write_text("in the way")
         outcome = self.review(finding())
         self.assertEqual((outcome.cause, outcome.finished), (Cause.LAUNCH, False))
+        self.assertIsNone(outcome.not_before_s)
+
+    def test_no_room_to_check_the_findings_asks_to_wait(self) -> None:
+        with mock.patch("astronous.worker.agent_jobs.settle_review", side_effect=NoRoomError("full")):
+            outcome = self.review(finding())
+        self.assertEqual((outcome.cause, bool(outcome.not_before_s)), (Cause.LAUNCH, True))

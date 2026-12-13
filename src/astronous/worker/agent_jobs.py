@@ -35,6 +35,7 @@ from astronous.worker.prompt import (
     message_command,
 )
 from astronous.worker.proof import settle_review
+from astronous.worker.room import wait_for_room
 from astronous.worker.workspace import retried
 
 LOG = logging.getLogger(__name__)
@@ -83,7 +84,8 @@ def _outcome(context: JobContext, seen: Observation, enforced: Enforced, values:
     if enforced.cause is Cause.INVALID_OUTPUT:
         return failed(enforced.cause, enforced.reason, **values | {"session": ""})
     if enforced.cause:
-        seen = replace(seen, cause=enforced.cause)
+        # A sandbox that failed is a failure like any other, whatever the provider also said.
+        seen, values = replace(seen, cause=enforced.cause), values | {"not_before_s": None}
     if seen.cause is not Cause.OK:
         return _unfinished(context, seen, values)
     return _judge(context, seen, values)
@@ -320,7 +322,8 @@ def _judge(context: JobContext, seen: Observation, values: dict[str, Any]) -> Ou
         try:
             verdict = settle_review(context, raw, checked.normalized)
         except AstronousError as error:
-            return failed(Cause.LAUNCH, f"this machine could not check the findings: {error}", **values)
+            reason = f"this machine could not check the findings: {error}"
+            return failed(Cause.LAUNCH, reason, **values | {"not_before_s": wait_for_room(error)})
         return answered(Cause.OK, _review(verdict), **values)
     return _judge_build(context, seen, checked.normalized, values)
 
