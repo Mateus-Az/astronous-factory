@@ -59,6 +59,10 @@ def _add_choose(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--role", required=True)
     parser.add_argument("--risk")
     parser.add_argument("--task-id")
+    parser.add_argument("--project", help="lets an account that ran this project recently win a near tie")
+    parser.add_argument(
+        "--account", help="the account the task already ran on; it keeps it while it has quota"
+    )
     parser.add_argument("--attempt", type=int, default=1)
     parser.add_argument("--owner-requested", action="store_true")
     parser.add_argument("--diff-lines", type=int)
@@ -79,7 +83,17 @@ def _add_record(parser: argparse.ArgumentParser) -> None:
 
 def _choose(args: argparse.Namespace) -> int:
     diff = None if args.diff_lines is None else DiffSummary(args.diff_lines, args.diff_files, args.critical)
-    request = Request(args.kind, args.role, args.risk, args.task_id, args.attempt, args.owner_requested, diff)
+    request = Request(
+        args.kind,
+        args.role,
+        args.risk,
+        args.task_id,
+        args.attempt,
+        args.owner_requested,
+        diff,
+        args.project,
+        args.account,
+    )
     availability = load_availability(args.availability) if args.availability else {}
     decision = choose(request, _policy(args), read_history(_history_path(args)), availability)
     print(json.dumps(decision.as_dict(), indent=2, sort_keys=True))

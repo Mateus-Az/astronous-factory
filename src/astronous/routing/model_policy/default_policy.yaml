@@ -16,6 +16,9 @@ min_samples: 5                        # fewer measured tasks than this: the hist
 quality_floor: 0.75                   # share of tasks that must pass on the first try
 strict_quality_floor: 0.85            # the same, for the strict risk level
 exploration_every: 5                  # 1 task in N tries one effort step lower to measure it; 0 turns it off
+expected_use_per_task: 2              # quota points one running task is expected to use; spreads tasks opened between readings
+affinity_tolerance_pct: 5             # accounts this close to the best may be chosen for a warm prompt cache
+cache_ttl_minutes: 60                 # how long an account keeps a project and role warm
 diff_review:                          # reviewer model follows the real size of the change
   role: code-reviewer
   large_lines: 350

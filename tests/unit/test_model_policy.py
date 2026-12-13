@@ -281,6 +281,95 @@ class AvailabilityTest(ChooserCase):
         accounts = [Account("a1", used=60), Account("a2", used=10), Account("a3", available=False, used=0)]
         self.assertEqual("a2", self.decide(availability={"provider-a": accounts}).account)
 
+    def spread(self, accounts: list[Account], tasks: int) -> list[str | None]:
+        running = {account.name: 0 for account in accounts}
+        chosen = []
+        for number in range(tasks):
+            current = [Account(a.name, a.available, a.used, running[a.name], a.recent) for a in accounts]
+            account = self.decide(
+                build_request(task_id=f"t{number}"), availability={"provider-a": current}
+            ).account
+            running[account or ""] += 1
+            chosen.append(account)
+        return chosen
+
+    def test_ten_tasks_opened_between_readings_split_four_three_three(self) -> None:
+        chosen = self.spread([Account("a1"), Account("a2"), Account("a3")], 10)
+        self.assertEqual([4, 3, 3], [chosen.count(name) for name in ("a1", "a2", "a3")])
+
+    def test_running_agents_count_as_use_before_the_next_reading(self) -> None:
+        accounts = [Account("a1", used=10, running=5), Account("a2", used=15)]
+        self.assertEqual("a2", self.decide(availability={"provider-a": accounts}).account)
+
+    def test_a_resumed_task_returns_to_its_account_even_when_another_has_less_use(self) -> None:
+        accounts = [Account("a1", used=80), Account("a2", used=10)]
+        request = build_request(account="a1")
+        decision = self.decide(request, availability={"provider-a": accounts})
+        self.assertEqual("a1", decision.account)
+
+    def test_an_exhausted_account_moves_only_its_own_tasks(self) -> None:
+        accounts = [Account("a1", available=False, used=99), Account("a2", used=50), Account("a3", used=10)]
+        availability = {"provider-a": accounts}
+        moved = self.decide(build_request(account="a1"), availability=availability)
+        stayed = self.decide(build_request(account="a2"), availability=availability)
+        self.assertEqual(("a3", "a2"), (moved.account, stayed.account))
+        self.assertIn("a1 cannot take the task", moved.reason)
+
+    def test_the_account_of_another_provider_is_not_reported_as_lost(self) -> None:
+        decision = self.decide(build_request(account="b1"), availability={"provider-a": [Account("a1")]})
+        self.assertEqual("a1", decision.account)
+        self.assertNotIn("cannot take", decision.reason)
+
+    def warm(self, minutes: float) -> Account:
+        return Account("a2", used=13, recent=(("web-shop", "builder", minutes),))
+
+    def test_a_warm_account_wins_a_near_tie(self) -> None:
+        availability = {"provider-a": [Account("a1", used=10), self.warm(20)]}
+        decision = self.decide(build_request(project="web-shop"), availability=availability)
+        self.assertEqual("a2", decision.account)
+        self.assertIn("ran this project and role recently", decision.reason)
+
+    def test_a_warm_account_loses_a_large_gap(self) -> None:
+        availability = {
+            "provider-a": [Account("a1", used=10), Account("a2", used=40, recent=self.warm(5).recent)]
+        }
+        self.assertEqual(
+            "a1", self.decide(build_request(project="web-shop"), availability=availability).account
+        )
+
+    def test_a_cold_or_other_role_account_gets_no_preference(self) -> None:
+        for recent in (self.warm(61).recent, (("web-shop", "reviewer", 1.0),), (("other", "builder", 1.0),)):
+            availability = {"provider-a": [Account("a1", used=10), Account("a2", used=13, recent=recent)]}
+            decision = self.decide(build_request(project="web-shop"), availability=availability)
+            self.assertEqual("a1", decision.account)
+
+    def test_same_facts_in_any_order_give_the_same_account(self) -> None:
+        accounts = [
+            Account("a1", used=10),
+            Account("a2", used=10),
+            Account("a3", used=30, running=1),
+            self.warm(3),
+        ]
+        expected = self.decide(
+            build_request(project="web-shop"), availability={"provider-a": accounts}
+        ).account
+        generator = random.Random(7)
+        for _ in range(20):
+            generator.shuffle(accounts)
+            decision = self.decide(build_request(project="web-shop"), availability={"provider-a": accounts})
+            self.assertEqual(expected, decision.account)
+
+    def test_equal_accounts_are_chosen_by_name_in_any_order(self) -> None:
+        accounts = [Account("a3", used=5), Account("a1", used=5), Account("a2", used=5)]
+        generator = random.Random(3)
+        for _ in range(10):
+            generator.shuffle(accounts)
+            self.assertEqual("a1", self.decide(availability={"provider-a": accounts}).account)
+
+    def test_the_policy_names_must_be_valid_numbers(self) -> None:
+        with self.assertRaises(ConfigError):
+            parse_policy({**policy_data(), "affinity_tolerance_pct": -1})
+
     def test_provider_without_a_free_account_is_skipped_by_history(self) -> None:
         history = outcomes(CHEAP, 8, 0, minutes=1.0) + outcomes(OTHER, 8, 0, minutes=5.0)
         availability = {"provider-a": [Account("a1", available=False)], "provider-b": [Account("b1")]}

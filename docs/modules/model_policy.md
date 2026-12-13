@@ -18,8 +18,17 @@ Each step may only refine the one before it. Rules are never overridden by data.
 5. **Retry.** From attempt 2, effort climbs one step on `ladders.effort`; at the top, the model climbs on `ladders.model`.
 6. **Diff size.** A review with a known diff moves to the top model when it is large or critical, to the bottom one when it is
    small and the risk is not strict.
-7. **Accounts.** The available account with the lowest use is picked. If the provider has none, a measured alternative is used
-   unless an owner rule blocks the switch; otherwise the decision is `wait`.
+7. **Accounts.** Several accounts work at the same time; none is drained before the next.
+   - *Sticky.* A task that names its `account` returns to it while it is available; prompt caches belong to one account.
+   - *Spread.* Otherwise the available account with the lowest projected use wins:
+     `used + running * expected_use_per_task`, so tasks opened between two readings do not all land on one account.
+   - *Warm prefix.* Among accounts within `affinity_tolerance_pct` of the best, one that ran the same project and role
+     within `cache_ttl_minutes` is preferred.
+   - *Same facts, same choice.* Ties go to the account name, whatever the order of the input.
+   - If the provider has no available account, a measured alternative is used unless an owner rule blocks the switch;
+     otherwise the decision is `wait`.
+
+   Using several accounts must respect each provider's terms. Only a person enables an account; this module never does.
 
 ## Configuration
 
@@ -33,18 +42,28 @@ ladders: {effort: [low, medium, high], model: [model-small, model-large]}
 required: [{id: payments-strong, when: {kind: [payments]}, force: {model: model-large, effort: max}}]
 forbidden: [{id: no-tiny-reviewers, when: {role: [code-reviewer]}, models: [model-tiny]}]
 ```
-Account state is a file, `{provider-a: [{account: account-a, available: true, used: 40}]}`; a provider not listed is usable.
+Account state is a file; a provider not listed is usable. `running` is the agents not yet in `used`, and `recent` says how many
+minutes ago the account ran a project and role:
+
+```yaml
+provider-a:
+  - {account: account-a, available: true, used: 40, running: 2, recent: [{project: web-shop, role: builder, minutes: 12}]}
+```
+
+`expected_use_per_task`, `affinity_tolerance_pct` and `cache_ttl_minutes` are policy keys (defaults 2, 5 and 60).
 
 ## API and command line
 
 ```python
-decision = choose(Request(kind="web", role="builder", task_id="t1"), load_policy(path), read_history(path), availability)
+decision = choose(Request(kind="web", role="builder", task_id="t1", project="web-shop"), load_policy(path), read_history(path), availability)
 ```
 
-`model_policy {choose,record,table,check} [--policy FILE] [--history FILE]`; `choose` prints JSON. Exit: 0 run, 1 refused, 2 wait.
+`model_policy {choose,record,table,check} [--policy FILE] [--history FILE]`; `choose` prints JSON and takes `--project` and
+`--account` (the account the task already used). Exit: 0 run, 1 refused, 2 wait.
 History is one JSON record per line, written by `record` or `append_outcome`.
 ## Limits
 
 - The model ladder is one list for all providers; a provider that lacks a ladder model needs its own rule.
 - Switching provider uses only settings measured for the same kind and role.
+- The caller keeps `running` and `recent` up to date; two requests decided in the same instant without it still tie.
 - Quality is a plain rate with a minimum sample size, not a confidence interval.

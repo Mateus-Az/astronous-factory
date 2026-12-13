@@ -13,7 +13,7 @@ from dataclasses import asdict, dataclass, replace
 from typing import Any
 
 from astronous.common.errors import ConfigError
-from astronous.routing.model_policy.availability import Availability, best_account, is_usable
+from astronous.routing.model_policy.availability import Availability, Pick, Want, is_usable, pick_account
 from astronous.routing.model_policy.history import GroupStats, Outcome, group_outcomes
 from astronous.routing.model_policy.policy import ANY_ROLE, Choice, Policy
 from astronous.routing.model_policy.rules import Constraints, resolve_constraints
@@ -32,7 +32,10 @@ class DiffSummary:
 
 @dataclass(frozen=True)
 class Request:
-    """`attempt` is 1 for the first run and 2 or more for rework; `risk` defaults to the policy's."""
+    """`attempt` is 1 for the first run and 2 or more for rework; `risk` defaults to the policy's.
+
+    `account` is the one the task already ran on, if any; `project` lets a warm prompt cache count.
+    """
 
     kind: str
     role: str
@@ -41,6 +44,8 @@ class Request:
     attempt: int = 1
     owner_requested: bool = False
     diff: DiffSummary | None = None
+    project: str | None = None
+    account: str | None = None
 
 
 @dataclass(frozen=True)
@@ -293,7 +298,7 @@ def _adjust_to_diff(context: _Context, plan: _Plan) -> _Plan:
 def _settle(context: _Context, plan: _Plan) -> Decision:
     provider = plan.choice.provider
     if is_usable(provider, context.availability):
-        return _decision(context, plan, RUN, best_account(provider, context.availability))
+        return _run(context, plan, provider)
     alternative = None if context.constraints.blocks_fallback else _alternative(context)
     if alternative is None:
         note = f"{provider} has no usable account and no alternative is allowed"
@@ -301,7 +306,15 @@ def _settle(context: _Context, plan: _Plan) -> Decision:
     choice = Choice(alternative.provider, alternative.model, alternative.effort)
     note = f"{provider} has no usable account: switched to measured {alternative.provider}"
     switched = replace(plan, choice=choice, origin="fallback", notes=(*plan.notes, note), basis=alternative)
-    return _decision(context, switched, RUN, best_account(choice.provider, context.availability))
+    return _run(context, switched, choice.provider)
+
+
+def _run(context: _Context, plan: _Plan, provider: str) -> Decision:
+    request = context.request
+    want = Want(request.project, request.role, request.account)
+    pick: Pick = pick_account(provider, context.availability, context.policy, want)
+    notes = (*plan.notes, pick.note) if pick.note else plan.notes
+    return _decision(context, replace(plan, notes=notes), RUN, pick.account)
 
 
 def _alternative(context: _Context) -> GroupStats | None:

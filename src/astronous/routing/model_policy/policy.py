@@ -77,6 +77,9 @@ class Policy:
     strict_quality_floor: float
     exploration_every: int
     diff_review: DiffReview | None
+    expected_use_per_task: float = 2.0
+    affinity_tolerance_pct: float = 5.0
+    cache_ttl_minutes: float = 60.0
 
     @property
     def strict_risk(self) -> str:
@@ -134,6 +137,9 @@ def parse_policy(data: object) -> Policy:
         strict_quality_floor=strict_floor,
         exploration_every=_count(root.get("exploration_every"), "exploration_every", minimum=0),
         diff_review=_parse_diff_review(root.get("diff_review")),
+        expected_use_per_task=_amount(root, "expected_use_per_task", Policy.expected_use_per_task),
+        affinity_tolerance_pct=_amount(root, "affinity_tolerance_pct", Policy.affinity_tolerance_pct),
+        cache_ttl_minutes=_amount(root, "cache_ttl_minutes", Policy.cache_ttl_minutes),
     )
 
 
@@ -267,6 +273,13 @@ def _count(value: object, where: str, minimum: int) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
         raise ConfigError(f"{where} must be a whole number of at least {minimum}")
     return value
+
+
+def _amount(root: Mapping[str, Any], key: str, default: float) -> float:
+    value = root.get(key, default)
+    if isinstance(value, bool) or not isinstance(value, int | float) or value < 0:
+        raise ConfigError(f"{key} must be a number of at least 0")
+    return float(value)
 
 
 def _fraction(value: object, where: str) -> float:
