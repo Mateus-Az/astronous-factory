@@ -78,6 +78,7 @@ def _request(job: Job, config: RolesConfig, material: Material) -> PromptRequest
         diff_from=material.diff_from,
         pack_text=material.pack,
         previous_round=previous,
+        notes=_texts(given.get("notes")),
         batch_summary=given.get("batch"),
         result_file=str(folder / OUTPUT_FILE),
     )

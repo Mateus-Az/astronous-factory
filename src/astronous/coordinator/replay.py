@@ -6,6 +6,7 @@ from typing import Any
 from astronous.coordinator.activation import read_flow
 from astronous.coordinator.intake import EDIT
 from astronous.coordinator.ledger import read_record
+from astronous.coordinator.nearness import NOTE
 from astronous.coordinator.queries import explain
 from astronous.engine.decide import decide
 from astronous.engine.records import decode_facts, decode_state, encode
@@ -18,7 +19,7 @@ def replay(connection: sqlite3.Connection, request: str) -> dict[str, Any]:
         (item["id"], item["subject"])
         for items in explained.values()
         for item in items
-        if item["action"] != EDIT  # A person made it, so there is nothing to decide again.
+        if item["action"] not in (EDIT, NOTE)  # A person made it, so there is nothing to decide again.
     }
     return {"items": [_decide_again(connection, number, subject) for number, subject in sorted(wanted)]}
 

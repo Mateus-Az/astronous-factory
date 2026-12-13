@@ -78,7 +78,7 @@ def assemble_next(
 
 
 def _what_is_known(request: PromptRequest, warnings: list[str]) -> list[tuple[str, str]]:
-    blocks = [("PACK", request.pack_text)]
+    blocks = [("PACK", request.pack_text), ("NOTES", _numbered(request.notes) if request.notes else "")]
     if request.round_number >= 2:
         blocks.append(("PREVIOUS_ROUND", _previous_round_text(request, warnings)))
     return blocks
@@ -104,6 +104,11 @@ def _tools(config: RolesConfig, role: Role, request: PromptRequest) -> tuple[str
 
 def _instructions(role: Role, request: PromptRequest, limit: int, warnings: list[str]) -> list[str]:
     parts: list[str] = []
+    if request.notes:
+        parts.append(
+            "## Notes from a person\n[[NOTES]] holds what a person, not an agent, added about this work after "
+            "asking for it, each with its author. Take it into account like the request."
+        )
     if request.round_number >= 2:
         parts.append(
             "## Next round\nCheck only the diff since the reviewed commit and whether the open findings "

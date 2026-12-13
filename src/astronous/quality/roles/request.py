@@ -50,6 +50,8 @@ class PromptRequest:
     pack_text: str = ""
     """What else is known about this work, within its own size limit."""
     previous_round: PreviousRound | None = None
+    notes: tuple[str, ...] = ()
+    """What people added about this work after it was asked, each with its author."""
     batch_summary: Mapping[str, Any] | None = None
     required_scenes: tuple[str, ...] = ()
     result_file: str = ""
@@ -92,6 +94,7 @@ def request_from_mapping(data: Mapping[str, Any]) -> PromptRequest:
         diff_path=_text(data, "diff_path"),
         diff_from=_text(data, "diff_from"),
         pack_text=_text(data, "pack_text"),
+        notes=_strings(data, "notes"),
         images=tuple(_image(item) for item in _list(data, "images")),
         previous_round=_previous_round(previous) if previous else None,
         batch_summary=_optional_mapping(data, "batch_summary"),
