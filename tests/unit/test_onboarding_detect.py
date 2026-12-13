@@ -82,7 +82,9 @@ class StackTest(unittest.TestCase):
             ("./mvnw", "-B", "-q", "-f", "./pom.xml", "-DskipTests", "package"),
         )
         self.assertEqual(argv_of(maven, "java", "test"), ("./mvnw", "-B", "-f", "./pom.xml", "test"))
-        self.assertIn("Maven wrapper", maven.components[0].commands[0].reason)
+        self.assertIn("ships mvnw", maven.components[0].commands[0].reason)
+        gradle = findings_of(world.JAVA_GRADLE)
+        self.assertIn("ships gradlew", gradle.components[0].commands[0].reason)
         without_wrapper = {name: text for name, text in world.JAVA_MAVEN.items() if name != "mvnw"}
         self.assertEqual(argv_of(findings_of(without_wrapper), "java", "build")[:1], ("mvn",))
 
