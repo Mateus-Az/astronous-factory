@@ -1,5 +1,6 @@
 """Where requests go. The coordinator reads the outbox, or an owner wires a sink that calls its API."""
 
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Protocol
 
@@ -25,10 +26,13 @@ class OutboxSink:
             return 0
         return sum(1 for entry in self._directory.iterdir() if entry.suffix == ".json")
 
-    def check_room(self, wanted: int) -> None:
-        if self.pending() + wanted > self._max_files:
+    def check_room(self, operations: Sequence[Operation]) -> None:
+        pending = self.pending()
+        wanted = {operation.id for operation in operations}
+        new = sum(not (self._directory / f"{name}.json").exists() for name in wanted)
+        if pending + new > self._max_files:
             raise StateError(
-                f"outbox {self._directory} holds {self.pending()} operations the coordinator has not taken; "
+                f"outbox {self._directory} holds {pending} operations the coordinator has not taken; "
                 "start the consumer or delete the handled files"
             )
 

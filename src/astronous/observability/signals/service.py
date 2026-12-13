@@ -72,7 +72,7 @@ def close(
 
 def _send(sink: RequestSink, operations: Sequence[Operation]) -> None:
     if isinstance(sink, OutboxSink):
-        sink.check_room(len(operations))
+        sink.check_room(operations)
     for operation in operations:
         sink.send(operation)
 
