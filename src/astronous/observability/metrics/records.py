@@ -97,24 +97,33 @@ def _read_json_files(root: Path, pattern: str, warnings: list[str]) -> list[tupl
         name = path.relative_to(root).as_posix()
         try:
             found.append((name, json.loads(path.read_text(encoding="utf-8"))))
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError, RecursionError) as error:
             warnings.append(f"{name}: unreadable ({type(error).__name__})")
     return found
 
 
 def _clean_history(raw: Any) -> tuple[tuple[Transition, ...], int]:
     """Keep valid stays, one per (stage, start); an invalid clock reading is counted, not trusted."""
-    seen: set[tuple[str, float]] = set()
-    kept: list[Transition] = []
+    valid: list[Transition] = []
     dropped = 0
     for entry in raw if isinstance(raw, list) else []:
         transition = _transition(entry)
         if transition is None:
             dropped += 1
-        elif (transition.stage, transition.start) not in seen:
+        else:
+            valid.append(transition)
+    seen: set[tuple[str, float]] = set()
+    kept: list[Transition] = []
+    for transition in sorted(valid, key=_chronology):
+        if (transition.stage, transition.start) not in seen:
             seen.add((transition.stage, transition.start))
             kept.append(transition)
-    return tuple(sorted(kept, key=lambda t: t.start)), dropped
+    return tuple(kept), dropped
+
+
+def _chronology(transition: Transition) -> tuple[float, float, str, str]:
+    """Order stays by time, then by every other field, so the input order never changes the result."""
+    return transition.start, transition.end, transition.stage, transition.outcome or ""
 
 
 def _transition(entry: Any) -> Transition | None:

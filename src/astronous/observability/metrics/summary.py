@@ -1,15 +1,24 @@
 """Builds the summary document: where time goes, quality, the current bottleneck and outliers."""
 
+import math
 from collections.abc import Sequence
 from typing import Any
 
 from astronous.observability.metrics.bottleneck import rank_stages, worst
-from astronous.observability.metrics.model import SECONDS_PER_HOUR, SECONDS_PER_MINUTE, Cycle, Item, Records
+from astronous.observability.metrics.model import (
+    SECONDS_PER_HOUR,
+    SECONDS_PER_MINUTE,
+    Cycle,
+    Item,
+    MetricsError,
+    Records,
+)
 from astronous.observability.metrics.outliers import slow_cycles, stuck_items
 from astronous.observability.metrics.settings import Settings
 from astronous.observability.metrics.stats import median, spread
 from astronous.observability.metrics.timeline import TIME_KINDS, came_back, finished_cycle, time_split
 
+SPLIT_TENTHS = 1000
 Finished = Sequence[tuple[Item, Cycle]]
 StageMinutes = dict[str, list[float]]
 
@@ -21,6 +30,8 @@ def build_summary(
 
     Failed and returned items stay in every rate: leaving them out would make the factory look faster.
     """
+    if window_hours is not None and not (math.isfinite(window_hours) and window_hours >= 0):
+        raise MetricsError(f"the window must be a number of hours of at least 0, got {window_hours}")
     cutoff = now - window_hours * SECONDS_PER_HOUR if window_hours else 0.0
     items = records.items
     finished = [(i, c) for i in items if (c := finished_cycle(i, settings)) and c.end >= cutoff]
@@ -81,7 +92,7 @@ def _by_stage(history: StageMinutes, ages: StageMinutes, settings: Settings) -> 
 
 
 def _time_split_pct(finished: Finished, settings: Settings) -> dict[str, float]:
-    """Percent of finished cycles' time per kind; the last is the remainder so the sum is exactly 100."""
+    """Percent of finished cycles' time per kind, in tenths, by largest remainder so no share is negative and the sum is 100."""
     totals = dict.fromkeys(TIME_KINDS, 0.0)
     for item, cycle in finished:
         for kind, minutes in time_split(item, cycle, settings).items():
@@ -89,9 +100,12 @@ def _time_split_pct(finished: Finished, settings: Settings) -> dict[str, float]:
     whole = sum(totals.values())
     if not whole:
         return {}
-    split = {kind: round(100 * minutes / whole, 1) for kind, minutes in totals.items()}
-    split[TIME_KINDS[-1]] = round(100 - sum(split[kind] for kind in TIME_KINDS[:-1]), 1)
-    return split
+    exact = {kind: SPLIT_TENTHS * minutes / whole for kind, minutes in totals.items()}
+    tenths = {kind: math.floor(value) for kind, value in exact.items()}
+    by_fraction = sorted(TIME_KINDS, key=lambda kind: (tenths[kind] - exact[kind], TIME_KINDS.index(kind)))
+    for kind in by_fraction[: SPLIT_TENTHS - sum(tenths.values())]:
+        tenths[kind] += 1
+    return {kind: tenths[kind] / 10 for kind in TIME_KINDS}
 
 
 def _integration_waits(records: Records, cutoff: float, settings: Settings) -> list[float]:

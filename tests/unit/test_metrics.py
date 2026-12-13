@@ -4,6 +4,7 @@ import json
 import os
 import random
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from typing import Any
@@ -15,9 +16,11 @@ from astronous.observability.metrics import (
     ForecastQuery,
     Selection,
     build_summary,
+    cli,
     load_records,
     load_settings,
 )
+from astronous.observability.metrics.outliers import stuck_items
 from astronous.observability.metrics.records import select
 
 NOW = 1_800_000_000.0
@@ -366,6 +369,65 @@ class DirtyDataTest(Workspace):
         self.assertEqual(cycle["raw"], [30.0, 31.0, 32.0])
 
 
+class HostileDataTest(Workspace):
+    def test_file_nested_too_deep_is_a_warning_and_never_stops_the_run(self) -> None:
+        self.write("items/deep.json", "[" * 200_000)
+        self.add_quick("fine", 30)
+        records = self.records()
+        self.assertEqual(len(records.items), 1)
+        self.assertEqual(len(records.warnings), 1)
+
+    def test_same_stays_in_another_order_give_the_same_item(self) -> None:
+        stays = [
+            stay("rework", 100, 100, "build"),
+            stay("build", 100, 50, "gate"),
+            stay("gate", 50, 0, "merged"),
+        ]
+        self.add_item("forward", stays)
+        self.add_item("backward", list(reversed(stays)))
+        by_id = {item.id: item for item in self.records().items}
+        self.assertEqual(by_id["forward"].transitions, by_id["backward"].transitions)
+
+    def test_stays_that_repeat_a_start_keep_the_same_one_in_any_order(self) -> None:
+        first, second = stay("build", 100, 80, "gate"), stay("build", 100, 60, "gate")
+        self.add_item("forward", [first, second])
+        self.add_item("backward", [second, first])
+        by_id = {item.id: item for item in self.records().items}
+        self.assertEqual(by_id["forward"].transitions, by_id["backward"].transitions)
+
+    def test_time_split_never_shows_a_negative_share(self) -> None:
+        for number in range(2):
+            self.add_item(
+                f"item-{number}", [stay("build", 20000, 13330, "ready"), stay("queue", 13330, 0, "merged")]
+            )
+        split = self.summary()["time_split_pct"]
+        self.assertGreaterEqual(min(split.values()), 0)
+        self.assertEqual(round(sum(split.values()), 1), 100.0)
+
+    def test_stuck_items_sort_each_stage_history_once(self) -> None:
+        sorted_calls = []
+
+        class Counting(list[float]):
+            def __iter__(self) -> Any:
+                sorted_calls.append(1)
+                return super().__iter__()
+
+        items = [metrics.Item(f"i{n}", "gate", at(500), 1, {}, False, None, ()) for n in range(20)]
+        history = {"gate": Counting([float(n) for n in range(10)])}
+        stuck_items(items, history, NOW, 5)
+        self.assertEqual(len(sorted_calls), 1)
+
+    def test_window_must_be_a_positive_number_of_hours(self) -> None:
+        for window in (float("nan"), float("inf"), -3.0):
+            with self.subTest(window=window), self.assertRaises(metrics.MetricsError):
+                build_summary(self.records(), SETTINGS, NOW, window)
+
+    def test_slots_must_be_at_least_one(self) -> None:
+        for slots in (0, -1):
+            with self.subTest(slots=slots), self.assertRaises(metrics.MetricsError):
+                ForecastQuery(queue_size=3, slots=slots)
+
+
 class SettingsTest(Workspace):
     def load(self, text: str) -> metrics.Settings:
         self.write("metrics.yaml", text)
@@ -441,6 +503,23 @@ class CommandLineTest(Workspace):
     def test_compare_accepts_an_iso_date(self) -> None:
         code, text = self.run_command("compare", "--root", str(self.root), "--cut", "2027-01-01T00:00:00")
         self.assertEqual((code, json.loads(text)["verdict"]), (0, "inconclusive"))
+
+    def test_cut_that_is_not_a_date_exits_1_with_a_message(self) -> None:
+        for cut in ("yesterday", "nan", "inf"):
+            with self.subTest(cut=cut):
+                self.assertEqual(self.run_command("compare", "--root", str(self.root), "--cut", cut)[0], 1)
+
+    def test_cut_without_a_zone_does_not_depend_on_the_machine(self) -> None:
+        results = set()
+        for zone in ("UTC-9", "UTC+5"):
+            with mock.patch.dict(os.environ, {"TZ": zone}):
+                time.tzset()
+                results.add(cli._parse_time("2027-01-01T00:00:00"))
+        time.tzset()
+        self.assertEqual(results, {1798761600.0})
+
+    def test_replay_moment_must_be_a_real_number(self) -> None:
+        self.assertEqual(self.run_command("summary", "--root", str(self.root), "--now", "nan")[0], 1)
 
 
 if __name__ == "__main__":

@@ -33,6 +33,8 @@ class ForecastQuery:
             raise MetricsError("ask for exactly one of: an item id, a stage, or a queue size")
         if self.queue_size is not None and self.queue_size < 1:
             raise MetricsError("the queue size must be at least 1")
+        if self.slots is not None and self.slots < 1:
+            raise MetricsError("the number of slots must be at least 1")
 
 
 def forecast(

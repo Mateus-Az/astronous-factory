@@ -2,11 +2,12 @@
 
 import argparse
 import json
+import math
 import random
 import sys
 import time
 from collections.abc import Callable, Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +33,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
         settings = load_settings(config_path("metrics"))
+        if args.now is not None and not math.isfinite(args.now):
+            raise ConfigError(f"--now must be a number of seconds since the epoch, got {args.now}")
         clock: Clock = (lambda: args.now) if args.now is not None else time.time
         root = Path(args.root) if args.root else home() / "metrics"
         records = select(load_records(root, settings), _selection(args))
@@ -88,10 +91,22 @@ def _label(text: str) -> tuple[str, str]:
 
 
 def _parse_time(text: str) -> float:
+    """Read epoch seconds or an ISO 8601 date; a date without a zone is UTC, whatever the machine's zone."""
     try:
-        return float(text)
+        moment = float(text)
     except ValueError:
-        return datetime.fromisoformat(text).timestamp()
+        moment = _iso_seconds(text)
+    if not math.isfinite(moment):
+        raise ConfigError(f"--cut must be epoch seconds or an ISO 8601 date, got {text!r}")
+    return moment
+
+
+def _iso_seconds(text: str) -> float:
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError as error:
+        raise ConfigError(f"--cut must be epoch seconds or an ISO 8601 date, got {text!r}") from error
+    return (parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)).timestamp()
 
 
 def _window(text: str) -> float | None:

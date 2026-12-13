@@ -32,11 +32,15 @@ def stuck_items(
 ) -> list[dict[str, Any]]:
     """Return open items that have stayed in a stage longer than p90 of finished stays there."""
     stuck: list[dict[str, Any]] = []
+    limits = {
+        stage: percentile(sorted(stays), STUCK_PERCENTILE)
+        for stage, stays in history.items()
+        if len(stays) >= min_samples
+    }
     for item in items:
-        stays = sorted(history.get(item.stage, ()))
-        if len(stays) < min_samples or item.since is None or item.since > now:
+        if item.stage not in limits or item.since is None or item.since > now:
             continue
         waited = (now - item.since) / SECONDS_PER_MINUTE
-        if waited > percentile(stays, STUCK_PERCENTILE):
+        if waited > limits[item.stage]:
             stuck.append({"id": item.id, "kind": "stuck", "stage": item.stage, "minutes": round(waited)})
     return sorted(stuck, key=lambda entry: (-entry["minutes"], entry["id"]))

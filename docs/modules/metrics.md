@@ -6,7 +6,7 @@ Shows where time goes, which stage holds work back now, and how long the rest wi
 ## How it decides
 1. **Records.** One JSON file per work item (`items_glob`) and, optionally, per integration batch (`batches_glob`). An unreadable
    file, a record without id or an impossible stay goes to `warnings` or `discarded`; the run goes on. A repeated stay counts
-   once. Rehearsal records are left out unless asked for.
+   once, and the order of the stays in a file never changes the result. A file nested too deep is a warning like any bad file. Rehearsal records are left out unless asked for.
 2. **Where time goes.** A cycle runs from the first entry into `start_stage` to `done_stage`. Its time is split into
    `work_first_round`, `waiting` (`waiting_stages`) and `rework` (everything after the first return); the split adds to 100%.
 3. **Failures stay in.** Returned and stuck items count in `first_pass_pct`, `rework_pct`, `mean_rounds` and the stage table.
@@ -42,7 +42,7 @@ summary = build_summary(select(load_records(root, settings), Selection()), setti
 
 `python -m astronous.observability.metrics {summary,bottleneck,forecast,compare} [--root DIR] [--now EPOCH] [--window-hours H|all]
 [--label KEY=VALUE] [--include-rehearsal] [--json]`. `summary` also writes `summary.json` (atomic) unless `--no-write`;
-`forecast` takes one of `--item ID`, `--stage NAME`, `--queue N [--slots K]`; `compare` needs `--cut EPOCH|ISO`. Exit: 0 done, 1 refused.
+`forecast` takes one of `--item ID`, `--stage NAME`, `--queue N [--slots K]`; `compare` needs `--cut EPOCH|ISO` (a date without a zone is UTC). The window, `--now` and `--cut` must be finite numbers or dates, and `--slots` at least 1. Exit: 0 done, 1 refused.
 
 ## Limits
 - Every run reads every record: 10,000 items take about 0.5 s and 56 MB. Lift it with an incremental index if records pass
