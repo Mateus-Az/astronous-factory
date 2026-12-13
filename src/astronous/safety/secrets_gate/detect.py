@@ -47,6 +47,7 @@ class Detector:
         self._rules = tuple(
             _CompiledRule(spec, re.compile(spec.pattern), checks.named(spec.check)) for spec in settings.rules
         )
+        self._rank = {spec.name: order for order, spec in enumerate(settings.rules)}
         needs = sorted({word for spec in settings.rules for word in spec.needs})
         every_rule_has_needs = all(spec.needs for spec in settings.rules)
         self._any_need = (
@@ -54,12 +55,15 @@ class Detector:
         )
 
     def find(self, line: str) -> list[Match]:
-        """Return the matches of a line that do not overlap; the earlier rule wins an overlap."""
+        """Return the blocking matches of a line that do not overlap; the earlier rule wins an overlap.
+
+        A rule that only masks is left out, so the text it covers cannot hide a secret inside it.
+        """
         kept: list[Match] = []
-        for match in self.all_matches(line):
-            if not kept or match.start >= kept[-1].end:
+        for match in sorted(self.all_matches(line), key=lambda found: self._rank[found.rule.name]):
+            if not match.rule.mask_only and all(match.end <= m.start or match.start >= m.end for m in kept):
                 kept.append(match)
-        return kept
+        return sorted(kept, key=lambda found: found.start)
 
     def scan(self, lines: Iterable[tuple[Place, str]]) -> Iterator[tuple[Place, Match]]:
         """Yield the matches of many lines, in order.

@@ -72,11 +72,11 @@ class PatchReader:
             if line.startswith(COMMIT_MARK):
                 self._commit = line[1:].strip()[:COMMIT_DIGITS]
             elif line.startswith(("diff --git ", "diff --cc ", "diff --combined ")):
-                self._start_file(line)
+                self._start_file(line.removesuffix("\r"))
             elif line.startswith("@@"):
                 self._start_hunk(line)
             elif self._in_header:
-                self._read_header(line)
+                self._read_header(line.removesuffix("\r"))
             else:
                 yield from self._read_content(line)
 

@@ -155,9 +155,19 @@ def _git_output(worktree: Path, *arguments: str) -> Iterator[IO[bytes]]:
         AdapterError: git could not be started or failed; what was read so far must not be trusted.
     """
     command = ["git", "-C", str(worktree), "-c", "core.quotepath=off", *arguments]
+    # A variable such as GIT_DIR, set inside a hook, would answer about another repository.
+    environment = {
+        name: value
+        for name, value in os.environ.items()
+        if not name.startswith("GIT_") or name.startswith("GIT_CONFIG")
+    }
     try:
         process = subprocess.Popen(
-            command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env=environment,
         )
     except OSError as error:
         raise AdapterError(f"git could not be started ({error}); install git and try again") from error

@@ -61,8 +61,11 @@ class Checks:
         )
 
     def url_password(self, value: str, line: str) -> bool:
-        """The password of `scheme://user:<password>@host` is not a placeholder and not read from the environment."""
-        return self._is_written_out(value, line)
+        """The password of `scheme://user:<password>@host` is not a placeholder and not a reference to the environment.
+
+        An environment read elsewhere on the line does not count: `getenv("DB", "scheme://u:secret@h")` hardcodes a fallback.
+        """
+        return self.live_value(value, line) and not self._policy.environment_reference.search(value)
 
     def _is_written_out(self, value: str, line: str) -> bool:
         return (

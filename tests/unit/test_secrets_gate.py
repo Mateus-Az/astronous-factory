@@ -699,5 +699,60 @@ class CommandLineTest(RepositoryTestCase):
         self.assertEqual(1, self.run_cli("--config", str(self.root / "none.yaml"), "patch", str(patch))[0])
 
 
+class ReviewRegressionTest(TemporaryDirectoryTestCase):
+    def test_mask_only_or_later_rule_never_hides_an_earlier_blocking_secret(self) -> None:
+        embedded = f"data:text/plain;base64,{'A' * 100}/{AWS_KEY}/{'A' * 100}"
+        report = self.gate().check_patch(added("a.txt", embedded))
+        self.assertEqual({("a.txt", 1, "aws-access-key")}, found(report))
+        email_with_key = f"alice+{AWS_KEY}@mailbox.net"
+        report2 = self.gate().check_patch(added("b.txt", email_with_key))
+        self.assertEqual(["aws-access-key"], [item.rule for item in report2.findings])
+
+    def test_quoted_and_crlf_diff_headers_still_block_sensitive_files(self) -> None:
+        quoted = 'diff --git "a/dir\\t/.env" "b/dir\\t/.env"\n--- "a/dir\\t/.env"\n+++ "b/dir\\t/.env"\n@@ -0,0 +1,1 @@\n+A=1\n'
+        self.assertFalse(self.gate().check_patch(quoted).passed)
+        crlf = "diff --git a/.env b/.env\r\n--- a/.env\r\n+++ b/.env\r\n@@ -0,0 +1,1 @@\r\n+A=1\r\n"
+        self.assertEqual({(".env", 0, "sensitive-file")}, found(self.gate().check_patch(crlf)))
+
+    def test_url_fallback_uppercase_scheme_and_lowercase_bearer_are_blocked(self) -> None:
+        gate = self.gate()
+        cases = [
+            ('URL = os.getenv("DB", "postgres://admin:Sup3rPass@db:5432/app")', "url-credential"),
+            ('URL = "POSTGRES://admin:Sup3rPass@db:5432/app"', "url-credential"),
+            ("Authorization: bearer abc123def456ghi789jkl", "bearer-token"),
+        ]
+        for line, rule in cases:
+            with self.subTest(line=line):
+                self.assertEqual(
+                    [rule], [item.rule for item in gate.check_patch(added("a.py", line)).findings]
+                )
+
+    def test_regular_file_matching_skip_dir_name_and_double_backup_are_blocked(self) -> None:
+        folder = self.root / "project"
+        (folder / "scripts").mkdir(parents=True)
+        (folder / "scripts" / "build").write_text(f'key = "{AWS_KEY}"\n')
+        self.assertEqual({("scripts/build", 1, "aws-access-key")}, found(check_folder(self.gate(), folder)))
+        self.assertTrue(self.gate().is_sensitive_name("auth.json.bak~"))
+        self.assertTrue(self.gate().is_sensitive_name(".env.old.bak"))
+
+    def test_waiver_rejects_a_path_for_every_file_and_a_start_in_the_future(self) -> None:
+        catalog = self.root / "waivers.yaml"
+        base = {
+            "path": "qa/*.py",
+            "rule": "github-token",
+            "fingerprint": fingerprint(GITHUB_TOKEN),
+            "reason": "test vector",
+            "owner": "owner-a",
+            "expires": (TODAY + timedelta(days=30)).isoformat(),
+        }
+        for bad in (
+            {"path": "**"},
+            {"path": "*/*"},
+            {"created": "2099-01-01", "expires": "2099-03-01"},
+        ):
+            with self.subTest(bad=bad), self.assertRaises(ConfigError):
+                add_waiver(catalog, {**base, **bad}, TODAY, 90)
+
+
 if __name__ == "__main__":
     unittest.main()

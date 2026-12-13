@@ -110,11 +110,13 @@ def add_waiver(path: Path, raw: Mapping[str, Any], today: date, max_days: int) -
     """Validate a new waiver and store it atomically; the same path, rule and fingerprint is replaced.
 
     Raises:
-        ConfigError: The waiver is invalid, or it has already expired.
+        ConfigError: The waiver is invalid, has already expired, or starts in the future.
     """
     waiver = parse_waiver({"created": today, **raw}, today, max_days)
     if waiver.expires < today:
         raise ConfigError("waiver expiry is already in the past; choose a date from today on")
+    if waiver.created > today:
+        raise ConfigError("waiver `created` is in the future; a waiver starts today, so omit `created`")
     same = (waiver.path, waiver.rule, waiver.fingerprint)
     with exclusive_lock(path.with_name(f"{path.name}.lock")):
         kept = [

@@ -3,10 +3,12 @@
 import io
 import json
 import os
+import subprocess
 import threading
 import unittest
 from datetime import timedelta
 from pathlib import Path
+from unittest import mock
 
 import yaml
 
@@ -194,6 +196,13 @@ class BranchTest(RepositoryTestCase):
                 self.git("config", setting, "true")
                 self.assert_found(repo, {("a.py", 1, "github-token"), ("x/.env", 0, "sensitive-file")})
                 self.git("config", "--unset", setting)
+
+    def test_a_git_variable_of_the_caller_does_not_answer_for_another_repository(self) -> None:
+        repo = self.commit({"a.py": f'key = "{GITHUB_TOKEN}"\n'.encode()})
+        other = self.root / "other"
+        subprocess.run(["git", "clone", "-q", "-b", "main", str(repo), str(other)], check=True)
+        with mock.patch.dict(os.environ, {"GIT_DIR": str(other / ".git")}):
+            self.assert_found(repo, {("a.py", 1, "github-token")})
 
     def test_a_path_that_git_quotes_is_read(self) -> None:
         repo = self.commit({'odd "name"\t/.env': b"A=1\n"})
