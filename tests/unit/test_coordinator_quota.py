@@ -164,6 +164,45 @@ class QuotaTest(WorldTest):
             world.now += HOUR
         self.assertEqual(self.stored_shares(world), [50.0, 51.0])
 
+    def test_a_flat_stretch_before_a_rise_counts_in_the_pace(self) -> None:
+        world, worker = self.open()
+        resets_at = world.now + 6 * DAY
+        for later, used in ((0.0, 50.0), (23 * HOUR + 1200, 51.0), (2400.0, 53.0)):
+            world.now += later
+            self.note(world, worker, used, (resets_at - world.now) / DAY)
+        self.assertEqual(self.window(world)["pace_percent_per_day"], 12.0)
+
+    def test_a_renewal_that_leaves_the_share_equal_starts_the_series_again(self) -> None:
+        world, worker = self.open()
+        self.note(world, worker, 5.0, 1.0)
+        world.now += 2 * DAY
+        resets_at = world.now + 7 * DAY
+        for used in (5.0, 8.0):
+            self.note(world, worker, used, (resets_at - world.now) / DAY)
+            world.now += HOUR
+        self.assertEqual(self.stored_shares(world), [5.0, 5.0, 8.0])
+        self.assertEqual(self.window(world)["pace_percent_per_day"], 72.0)
+
+    def test_the_share_held_through_a_long_flat_stretch_is_not_forgotten(self) -> None:
+        world, worker = self.open()
+        self.note(world, worker, 50.0, 30.0)
+        world.now += 15 * DAY
+        worker = world.join()
+        self.note(world, worker, 51.0, 15.0)
+        self.assertEqual(self.stored_shares(world), [50.0, 51.0])
+        self.assertEqual(self.window(world)["pace_percent_per_day"], 4.0)
+
+    def test_the_end_is_counted_from_the_moment_of_the_reading(self) -> None:
+        world, worker = self.open_with_week_length()
+        week = {"used_percent": 68.0, "resets_at": world.now + 4.9 * DAY, "age_s": 10 * HOUR}
+        worker.sync(accounts=[{"id": "account-a", "windows": {"week": week}}])
+        ends_at = world.now - 10 * HOUR + 32 / 68 * 40.4 * HOUR
+        for _ in range(2):
+            self.assertAlmostEqual(self.window(world)["ends_at"], ends_at, delta=18)
+            world.now += HOUR
+        world.now += DAY
+        self.assertEqual(self.window(world)["ends_at"], world.now)
+
     def test_series_of_readings_tells_the_pace_without_a_length(self) -> None:
         world, worker = self.open()
         resets_in = 2.0

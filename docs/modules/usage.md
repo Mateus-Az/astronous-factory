@@ -9,7 +9,8 @@ each quota window reaches its ceiling. It only reads logs; it never calls a mode
   those tokens are counted in `unpriced_tokens` and the run is `cost_partial`. The long-context tier applies per call.
 - **Quota share.** The rise between two readings of an account is split among the runs active in between,
   by fresh tokens. Readings from different cycles are never compared.
-- **Forecast.** Pace is the recent series of the current cycle, else the average since the window opened.
+- **Forecast.** Pace is the recent series of the current cycle, else the average since the window opened. The hours to the
+  ceiling and to the renewal both count from now.
   Status: `exhausted` (at the ceiling), `critical` (ceiling within `critical_hours`, or fewer than
   `critical_runs` typical runs left), `watch` (ceiling before renewal), `ok`, `unknown` (no reading, no pace,
   or renewed since the last reading; never read as "spent").
@@ -24,8 +25,9 @@ each quota window reaches its ceiling. It only reads logs; it never calls a mode
 ## In the running factory
 The workers read the quota of each account when its adapter declares
 [`quota_reading`](adapters.md#reading-the-quota). The coordinator keeps the last reading of each window and gives new work to the account with the
-most room below its ceiling (`limits.week: 85%`). For `status` it also keeps a row each time the share changes, for 14 days, and lets
-`forecast` tell the pace from the last 6 hours of rows or, with the `length` of the window, from its average. This needs no file below: the
+most room below its ceiling (`limits.week: 85%`). For `status` it also keeps a row each time the share or the quota cycle
+changes, for 14 days, and lets `forecast` tell the pace from the last 6 hours, where a share without a new row was held, or else,
+with the `length` of the window, from its average. This needs no file below: the
 logs, prices and the stores of this page serve the command and the panel.
 
 ## Configuration
