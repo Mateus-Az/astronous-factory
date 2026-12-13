@@ -25,6 +25,7 @@ _KILLED = (137, -9, None)
 class CommandAdapter:
     silence_s: float | None = None
     """A build may be quiet for long; only its time limit applies."""
+    first_output_s: float | None = None
 
     def __init__(self, environ: Mapping[str, str]) -> None:
         self._environ = allowed(environ)

@@ -126,6 +126,7 @@ def run(
     limits = Limits(
         deadline=context.folder.begun_at(context.tools.clock) + context.job.timeout_s,
         silence_s=adapter.silence_s,
+        first_output_s=adapter.first_output_s,
         memory_is_limited=bool(context.settings.wrap and context.job.uses.get("memory")),
     )
     try:
