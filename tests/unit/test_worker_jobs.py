@@ -1,7 +1,9 @@
 """Every kind of job against a real Git remote in a temporary folder; agents are small shell scripts."""
 
+import errno
 import hashlib
 import json
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -14,6 +16,8 @@ from typing import Any
 from unittest import mock
 
 from astronous.adapters import AdapterDefinition, Cause, parse_definition
+from astronous.execution.workspaces import NoRoomError, WorkspaceError
+from astronous.execution.workspaces.model import GitError
 from astronous.knowledge.rulebook import OwnerRules
 from astronous.observability.output_digest import load_settings as load_digest_settings
 from astronous.quality.findings import Settler, build_settings
@@ -24,6 +28,7 @@ from astronous.worker.context import JobContext, StoppedError, Tools
 from astronous.worker.copies import Copies
 from astronous.worker.facts import RepositoryWatch
 from astronous.worker.folders import JobFolders, SessionTrees
+from astronous.worker.isolation import Enforced
 from astronous.worker.jobs import perform
 from astronous.worker.lease import boot_clock
 from astronous.worker.model import Job, MachineSettings, Outcome
@@ -304,6 +309,20 @@ class AgentJobTest(JobCase):
         self.assertFalse((tree / "pushed").exists())
 
 
+class RefusedSandboxTest(JobCase):
+    def test_a_failed_sandbox_asks_for_no_wait_even_when_the_provider_did(self) -> None:
+        refused = Enforced({"level": "none"}, Cause.LAUNCH, "no sandbox")
+        with mock.patch("astronous.worker.agent_jobs.read_enforced", return_value=refused):
+            outcome = self.perform(
+                "agent",
+                """echo '{"type": "limit"}'""",
+                adapter="agent",
+                role="builder",
+                access="write",
+            )
+        self.assertEqual((outcome.cause, outcome.not_before_s), (Cause.LAUNCH, None), outcome.output)
+
+
 class CommandJobTest(JobCase):
     def check(self, *script: str, **spec: Any) -> Outcome:
         steps = [
@@ -337,6 +356,17 @@ class CommandJobTest(JobCase):
         self.assertEqual((outcome.finished, outcome.cause), (True, Cause.EXIT))
         self.assertIn("red test", outcome.output["reason"])
         self.assertNotIn("no host", outcome.output["reason"])
+
+    def test_a_machine_without_room_asks_to_wait_and_a_git_failure_does_not(self) -> None:
+        full = OSError(errno.ENOSPC, "No space left on device")
+        copying = WorkspaceError("the tree could not be copied")
+        copying.__cause__ = shutil.Error([("a", "b", str(full))])
+        cases = ((NoRoomError("4 copies, 0 of them kept"), True), (full, True), (copying, True))
+        for error, waits in (*cases, (GitError("unknown revision"), False), (OSError("broken"), False)):
+            with self.subTest(error=error), mock.patch.object(self.copies, "check_out", side_effect=error):
+                outcome = self.perform("command", steps=[{"name": "check", "command": ["true"]}])
+                self.assertEqual((outcome.finished, outcome.cause), (False, Cause.LAUNCH), outcome.output)
+                self.assertEqual(bool(outcome.not_before_s), waits)
 
     def test_a_missing_program_is_no_answer(self) -> None:
         outcome = self.perform("command", steps=[{"name": "check", "command": ["no-such-program"]}])

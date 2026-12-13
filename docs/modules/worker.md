@@ -41,6 +41,9 @@ enabled accounts. In code: `astronous.worker.service.run(WorkerSettings(machine,
 also covers a machine that could not do its part, such as a Git remote that is away, or a step that ends with an exit code its gate lists
 under `unavailable`.
 
+A machine without room for a working copy (the pool has no place left, or the disk is full) also answers `launch`, with a `not_before_s`
+of 5 minutes: not now. A failure of Git or of a program carries no wait, also when its message says that the disk is full.
+
 - Text on the screen is never an answer. A builder that says `READY` without a new commit, a verdict about another commit, or a variant
   without new evidence is `invalid_output`. A file that came with the commit is not evidence.
 - The files attached to a request are downloaded into `attachments/` of the folder of each agent job, read-only, checked against their
