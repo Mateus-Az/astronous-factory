@@ -79,6 +79,12 @@ class Connection:
             _read_answer(status, payload)
         return payload
 
+    def get_evidence(self, sha256: str) -> bytes:
+        status, payload = self._exchange("GET", f"evidence/{sha256}", None, {}, _UPLOAD_TIMEOUT_S)
+        if status >= 300:
+            _read_answer(status, payload)
+        return payload
+
     def close(self) -> None:
         if self._http is not None:
             self._http.close()

@@ -23,7 +23,7 @@ from astronous.safety.loop_guard import load_config as load_loop_guard
 from astronous.safety.secrets_gate import Gate
 from astronous.safety.secrets_gate import load_settings as load_secret_rules
 from astronous.worker.client import Address, Connection, RefusedError, UnreachableError
-from astronous.worker.context import Tools, no_attachments
+from astronous.worker.context import Tools, no_attachments, no_evidence
 from astronous.worker.copies import Copies
 from astronous.worker.facts import FactBoard, RepositoryWatch
 from astronous.worker.folders import JobFolders, SessionTrees
@@ -78,7 +78,11 @@ def run(settings: WorkerSettings, stop: threading.Event) -> None:
             with closing(connect()) as link:
                 return link.get_attachment(sha256)
 
-        machine, parts = build(root, fetch_attachment=fetch_attachment)
+        def fetch_evidence(sha256: str) -> bytes:
+            with closing(connect()) as link:
+                return link.get_evidence(sha256)
+
+        machine, parts = build(root, fetch_attachment=fetch_attachment, fetch_evidence=fetch_evidence)
         machine.go_on()
         observer = Observer(
             machine, parts, RepositoryWatch(parts.tools.repositories), _loop_guard(root), _OBSERVE_S
@@ -114,7 +118,10 @@ def _look_after_copies(copies: Copies, stop: threading.Event) -> None:
 
 
 def build(
-    root: Path, clock: Clock = boot_clock, fetch_attachment: Callable[[str], bytes] = no_attachments
+    root: Path,
+    clock: Clock = boot_clock,
+    fetch_attachment: Callable[[str], bytes] = no_attachments,
+    fetch_evidence: Callable[[str], bytes] = no_evidence,
 ) -> tuple[Machine, Parts]:
     """Wire the real parts of one machine whose files live in `root`."""
     root.mkdir(parents=True, exist_ok=True)
@@ -137,6 +144,7 @@ def build(
         clock=clock,
         wall_clock=system_clock,
         fetch_attachment=fetch_attachment,
+        fetch_evidence=fetch_evidence,
     )
     parts = Parts(tools, Spool(root / "spool", clock), Sensors(root), FactBoard(), Mailbox(system_clock))
     return Machine(root, parts), parts

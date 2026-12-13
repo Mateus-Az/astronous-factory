@@ -5,6 +5,7 @@ import io
 import json
 import unittest
 import zlib
+from dataclasses import replace
 from typing import Any
 
 from astronous.coordinator.announcer import read_matters
@@ -322,6 +323,41 @@ class ReturnedWorkTest(WorldTest):
         )
         self.world.run()
         self.assertEqual(self.world.stage(second), "build")
+
+
+class PreviewTest(WorldTest):
+    """A project that names a gate for `preview` takes pictures of each request before its review."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        project = make_configuration(self.folder).projects["web-shop"]
+        gates = {**project.gates, "preview": "shots"}
+        self.world = self.make_world(projects={"web-shop": replace(project, gates=gates)})
+        self.worker = self.world.join()
+        observe_base(self.worker)
+        self.subject = self.world.request("cart")
+        build = only_job(self, self.world, self.worker)
+        self.worker.finish(build, commit=commit(1), output={"status": "delivered"})
+        self.worker.finish(only_job(self, self.world, self.worker))
+        self.preview = only_job(self, self.world, self.worker)
+
+    def test_reviewer_receives_the_pictures_of_the_request(self) -> None:
+        self.assertEqual(self.preview["spec"]["job"], "preview")
+        self.assertEqual(self.preview["spec"]["workspace"]["start_commit"], commit(1))
+        shots = store_shots(self.world)
+        self.worker.finish(self.preview, evidence=shots)
+        review = only_job(self, self.world, self.worker)["spec"]
+        self.assertEqual(review["role"], "code")
+        given = sorted(item["sha256"] for item in review["input"]["evidence"])
+        self.assertEqual(given, sorted(item["sha256"] for item in shots))
+
+    def test_failed_preview_returns_the_request_to_its_builder(self) -> None:
+        self.worker.finish(self.preview, "exit", output={"reason": "the button is cut off"})
+        again = only_job(self, self.world, self.worker)["spec"]
+        self.assertEqual((again["role"], again["input"]["round"]), ("builder", 2))
+        self.assertIn("the button is cut off", str(again["input"]["findings"]))
+        self.assertEqual(self.world.stage(self.subject), "build")
+        self.assertEqual(self.world.rows("SELECT id FROM subjects WHERE kind = 'batch'"), [])
 
 
 class UnknownBaseTest(WorldTest):

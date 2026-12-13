@@ -31,6 +31,10 @@ def no_attachments(sha256: str) -> bytes:
     raise AdapterError("this worker cannot fetch attachments")
 
 
+def no_evidence(sha256: str) -> bytes:
+    raise AdapterError("this worker cannot fetch evidence")
+
+
 class StoppedError(AdapterError):
     """The job was told to end before it had started anything."""
 
@@ -55,6 +59,8 @@ class Tools:
     wall_clock: Clock
     fetch_attachment: Callable[[str], bytes] = no_attachments
     """Content of a file attached to a request, by its SHA-256."""
+    fetch_evidence: Callable[[str], bytes] = no_evidence
+    """Content of a file of evidence, by its SHA-256."""
 
 
 @dataclass(frozen=True)

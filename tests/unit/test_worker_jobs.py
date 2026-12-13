@@ -1,11 +1,13 @@
 """Every kind of job against a real Git remote in a temporary folder; agents are small shell scripts."""
 
+import hashlib
 import json
 import subprocess
 import tempfile
 import threading
 import time
 import unittest
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -254,6 +256,33 @@ class AgentJobTest(JobCase):
         self.assertEqual(outcome.output.get("verdict"), "approve", outcome.output)
         old = self.perform("agent", self.answer({**verdict, "reviewed_sha": self.base}), **spec)
         self.assertIs(old.cause, Cause.INVALID_OUTPUT)
+
+    def test_a_reviewer_of_pictures_sees_those_taken_of_its_commit(self) -> None:
+        tip = self.commit("work", {"b.txt": "b\n"}, self.base)
+        sha256, fetched = hashlib.sha256(b"picture").hexdigest(), []
+
+        def fetch(digest: str) -> bytes:
+            fetched.append(digest)
+            return b"picture"
+
+        self.tools = replace(self.tools, fetch_evidence=fetch)
+        picture = {"name": "shots/wide.png", "variant": "wide", "sha256": sha256}
+        spec = {
+            "adapter": "agent",
+            "role": "image",
+            "access": "read",
+            "input": {"title": "Add b", "done_when": ["b exists"], "evidence": [picture]},
+            "workspace": {"start_commit": tip, "expected_base": self.base},
+        }
+        self.perform("agent", "cat >prompt; exit 3", **spec)
+        prompt = next(self.root.glob("work/*/tree/prompt")).read_text()
+        (stored,) = self.root.glob(f"work/*/outbox/evidence/{sha256}.png")
+        self.assertEqual((fetched, stored.read_bytes()), ([sha256], b"picture"))
+        self.assertIn(f'{stored.name} | label "shots/wide.png (wide)"', prompt)
+        self.tools = replace(self.tools, fetch_evidence=lambda digest: b"another picture")
+        damaged = self.perform("agent", "touch started-anyway; exit 3", **spec)
+        self.assertEqual((damaged.finished, damaged.cause), (False, Cause.LAUNCH), damaged.output)
+        self.assertIn("arrived damaged", damaged.output["reason"])
 
     def test_the_agent_cannot_push_and_knows_no_remote_address(self) -> None:
         self.build(

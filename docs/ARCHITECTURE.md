@@ -33,6 +33,9 @@ flowchart TD
     queue -->|"R6 plan accepted, no open dependency"| build
     build -->|"R7 delivered"| gate
     gate -->|"R15 passed"| review
+    gate -.->|"R39 passed, preview declared"| preview
+    preview -.->|"R41 passed"| review
+    preview -.->|"R40 failed"| rework
     gate -->|"R14 passed, no review missing"| batch
     review -->|"R20 approve"| batch
     gate -->|"R13 failed"| rework
@@ -119,7 +122,8 @@ sorts its input, so shuffled input gives the same actions. Any recorded decision
 | `queue` | R4 plan refused or R5 dependency cancelled, to `escalated`. R6 plan accepted and no open dependency: start the builder, to `build`. R34 a broad request, only where `rules.decomposer` says what is broad: start the planner, to `plan` |
 | `plan` | R35 the planner finds one piece enough, to `queue`. R37 it proposes slices: ask a person. R36 accepted or refused, to `queue`; an accepted plan created the other slices first. R38 no plan yet: start the planner again |
 | `build` | R7 delivered, to `gate`. R8 blocked, R9 loop guard says escalate: to `escalated`. R10 loop guard says stop, R11 message overdue: stop the builder. R12 no delivery: start the builder |
-| `gate` | R13 failed, to `rework`. When the same commit was judged before, its verdict still counts: R30 changes, to `rework`; R31 unsure, to `escalated`. R14 passed with no review missing, to `batch`. R15 passed, to `review`. R16 no result: run the gate |
+| `gate` | R13 failed, to `rework`. When the same commit was judged before, its verdict still counts: R30 changes, to `rework`; R31 unsure, to `escalated`. R14 passed with no review missing, to `batch`. R39 passed, where the project names a gate for `preview`, to `preview`. R15 passed, to `review`. R16 no result: run the gate |
+| `preview` | R40 failed, to `rework`. R41 passed, to `review`; its files go to the reviewers. R42 no result: run the gate of `preview` on the request's commit |
 | `review` | R32 the gate failed meanwhile, to `rework`. R17 start one reviewer per missing role. R18 changes, to `rework`. R19 unsure, to `escalated`. R20 approve, to `batch` |
 | `rework` | R21 to `queue`; past `reworks` (2) the move goes to `escalated` instead |
 | `escalated` | R33 retry of a delivery whose gate gave no answer, to `gate`. R22 any other retry, to `queue`. R23 accept (only if the gate passed), R24 cancel. R25 no answer yet: ask a person |
