@@ -39,6 +39,8 @@ Git = Callable[[Path, Sequence[str]], str | None]
 _TASK_ID = re.compile(r"[A-Za-z0-9][\w.-]*")
 _SAFE_GIT = ("-c", "core.quotepath=false", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false")
 _RECENT_REPORTS = 3
+_MOST_AREA_FILES = 40
+"""A longer list costs more than the search it saves."""
 
 
 class UnknownTaskError(ConfigError):
@@ -140,6 +142,7 @@ class _Reader:
             targets=_targets(overrides.get("target_files"), workspace, settings),
             logs=_logs(overrides.get("logs")),
             warnings=tuple(self.warnings),
+            area_files=_area_files(workspace, task.areas, settings, self.runtime.git),
         )
 
     def _path(self, template: str, task_id: str = "") -> Path:
@@ -365,6 +368,15 @@ def _changed_files(workspace: Path, git: Git, ref: str) -> tuple[str, ...] | Non
     if ref:
         changed.update((git(workspace, ("diff", "--name-only", f"{ref}...HEAD")) or "").split("\n"))
     return tuple(sorted(name for name in changed if name))
+
+
+def _area_files(workspace: Path, areas: Sequence[str], settings: Settings, git: Git) -> tuple[str, ...]:
+    """Tracked files in the areas of a task; none when the areas already name them or there are too many to list."""
+    if not areas or not workspace.is_dir():
+        return ()
+    found = git(workspace, ("ls-files", "--", *(f":(glob){area}" for area in areas))) or ""
+    names = [name for name in found.splitlines() if not is_denied(name, settings.denied_paths)]
+    return tuple(names) if len(names) <= _MOST_AREA_FILES and not set(names) <= set(areas) else ()
 
 
 def _base_ref(workspace: Path, settings: Settings, git: Git) -> tuple[str, str]:

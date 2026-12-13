@@ -14,6 +14,9 @@ Sections fill strictly in this order until the budget ends; 12.5% of it is kept 
 5. **State**: last commit, changed files, logs, notes, target files. `review` and `resume` add earlier findings and the last gate
    report; `resume` adds one line per earlier attempt.
 
+A state without changed files is left out. `build` lists the tracked files behind areas that are folders or patterns, when there are at
+most 40 of them: a longer list costs more than the search it saves.
+
 An item that does not fit is cut (logs, notes and reports keep their end, other text its start) or listed under "Omitted items" with
 size, lines and reason: `budget`, `truncated`, `denied_path`, `missing`. The pack never exceeds the budget in UTF-8 bytes. Text from
 other tasks, logs and reports is quoted and marked as data. Secrets, private keys, long base64 blocks and denied paths (`.env*`,
@@ -21,6 +24,24 @@ other tasks, logs and reports is quoted and marked as data. Secrets, private key
 file a link really points to, and a notes file or report that links outside its notes directory is not read. Git runs with
 `core.fsmonitor`, `log.showSignature` and path quoting set off, so a workspace's own configuration cannot start a program. `status` compares the manifest with the facts of now
 (base commit, messages, lessons, neighbor files, rule digests); `delta` prints only what is new and marks it seen.
+
+## In the running factory
+
+Every agent prompt carries the pack of its task, in a block of its own after the criteria; `worker/pack.py` builds it in the folder of the
+job. The prompt already states the task and marks data, so the pack is built with `embedded` and repeats neither. When nothing is known
+beside the task there is no block. The coordinator sends what only it knows (`coordinator/briefing.py`): confirmed lessons, how the last
+tries ended, what the builder claims, and what the same reviewer said before. The worker adds the state of its own tree.
+
+A retry reads only what changed:
+
+| Retry | What the agent reads |
+|---|---|
+| A builder whose conversation goes on | Findings, failed tries, new lessons and the new places of its answer and messages. The whole text is in a file it may open |
+| A builder in a new conversation | Everything, plus the files already changed |
+| A reviewer that judged an earlier commit | The diff since that commit and its own open findings; the whole diff is in a file. The whole diff again when the new commit was not built on the old one, or when that text is shorter |
+
+Settings: the keys below under `rules.context_pack`, or in the file on each machine. `budget_bytes` limits the pack, not the task text or the
+diff. `rules_files` is part of the goal, so it has no effect in an embedded pack; use the [rulebook](rulebook.md).
 
 ## Configuration
 Defaults are in `defaults.yaml`; override keys in `$ASTRONOUS_HOME/config/context_pack.yaml`. Path templates take `{home}` and `{id}`.
@@ -56,4 +77,5 @@ match; both commands then refuse and say to run `build` again.
 ## Limits
 - Two git calls per running neighbor on each build; lift with a shared index of changed files once neighbors number in the hundreds.
 - The tasks file is parsed whole on each call; lift with a queue index at tens of thousands of tasks.
+- A second reviewer that reads only the new part relies on the first review for the rest.
 - Secret masking is pattern based, so it cannot catch every possible secret.

@@ -127,7 +127,7 @@ def _lesson(lesson: Lesson) -> Item:
 
 
 def _state_items(facts: Facts, mode: str) -> list[Item]:
-    items = [_workspace_item(facts.state)] if facts.state else []
+    items = [_workspace_item(facts.state)] if facts.state and facts.state.touched else []
     if mode != "build":
         items.append(
             Item(
@@ -142,6 +142,10 @@ def _state_items(facts: Facts, mode: str) -> list[Item]:
         Item(STATE, f"log {log.name} (exit {log.exit_code})", log.text, "tail", f"log {log.name}")
         for log in facts.logs
     ]
+    if mode == "build":
+        # Later the changed files say where the work is.
+        names = "\n".join(facts.area_files)
+        items.append(Item(STATE, "files in these areas", names, source="the repository"))
     if mode == "resume":
         items.append(Item(STATE, "earlier attempts", _attempt_lines(facts), source="attempt record"))
     items.append(Item(STATE, "notes (tail)", facts.notes, "tail", "notes of this task"))

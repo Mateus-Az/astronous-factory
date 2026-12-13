@@ -18,7 +18,7 @@ from astronous.knowledge.lessons.service import note_given
 from astronous.knowledge.lessons.store import Store as LessonStore
 from astronous.planning.context_pack.compose import compose, effective_budget
 from astronous.planning.context_pack.freshness import LESSON_NEW, MESSAGE_NEW, Change, Snapshot, differences
-from astronous.planning.context_pack.items import build_items
+from astronous.planning.context_pack.items import GOAL, build_items
 from astronous.planning.context_pack.model import MODES, Facts, Item, Lesson, Message
 from astronous.planning.context_pack.select import (
     RelatedNeighbor,
@@ -45,6 +45,8 @@ class PackRequest:
     neutralize_slash: bool = False
     mask_paths: bool = False
     input_path: str | None = None
+    embedded: bool = False
+    """The pack goes into a prompt that states the task and marks data by itself, so it repeats neither."""
 
 
 @dataclass(frozen=True)
@@ -69,6 +71,8 @@ def build_pack(request: PackRequest, settings: Settings, runtime: Runtime) -> di
     items, omitted = build_items(
         facts, request.mode, selection.messages, selection.lessons, selection.related, settings
     )
+    if request.embedded:
+        items = [replace(item, source=None) for item in items if item.section != GOAL]
     prefixes = _private_prefixes(facts, runtime) if request.mask_paths or settings.mask_paths else {}
     scrub = _scrubber(prefixes)
     neutralize = request.neutralize_slash or settings.neutralize_slash

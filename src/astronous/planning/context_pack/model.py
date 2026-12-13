@@ -203,6 +203,8 @@ class Facts:
     targets: tuple[TargetFile, ...]
     logs: tuple[LogTail, ...]
     warnings: tuple[str, ...]
+    area_files: tuple[str, ...] = ()
+    """What the areas of the task stand for, when they are folders or patterns and it is a short list."""
 
 
 @dataclass(frozen=True)

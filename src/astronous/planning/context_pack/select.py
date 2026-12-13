@@ -97,4 +97,9 @@ def _overlaps_any(path: str, others: Iterable[str]) -> bool:
 
 
 def _matches(candidate: str, pattern: str) -> bool:
-    return fnmatch.fnmatch(candidate, pattern) or paths_overlap(candidate, pattern.rstrip("/*"))
+    """Compare a file or an area with the scope of a lesson; either side may be a pattern or a folder."""
+    return (
+        fnmatch.fnmatch(candidate, pattern)
+        or fnmatch.fnmatch(pattern, candidate)
+        or paths_overlap(candidate.rstrip("/*"), pattern.rstrip("/*"))
+    )

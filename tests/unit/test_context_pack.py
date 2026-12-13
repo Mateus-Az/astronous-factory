@@ -81,6 +81,10 @@ class PackCase(unittest.TestCase):
     def pack_text(self, task_id: str = "task-a") -> str:
         return (self.home / "context" / f"{task_id}.md").read_text(encoding="utf-8")
 
+    def text(self, **options: Any) -> str:
+        self.build(**options)
+        return self.pack_text()
+
     def message(self, message_id: str, **fields: Any) -> dict[str, Any]:
         message = {
             "id": message_id,
@@ -251,6 +255,43 @@ class SelectionTest(PackCase):
         self.write("input.yaml", yaml.safe_dump({"lessons": lessons}))
         manifest = self.build(environment="machine-a", input_path=str(self.home / "input.yaml"))
         self.assertEqual(manifest["snapshot"]["lesson_ids"], ["this-machine", "by-area", "by-topic"])
+
+    def test_an_area_that_is_a_pattern_finds_the_lessons_about_the_files_in_it(self) -> None:
+        self.add_tasks({"id": "task-a", "title": "x", "areas": ["shop/**"]})
+        lessons = [{"id": "L1", "rule": "Round once.", "files": ["shop/cart.py"]}]
+        self.write("lessons/lessons.yaml", yaml.safe_dump({"lessons": lessons}))
+        self.assertIn("Round once.", self.text())
+
+    def test_files_behind_the_areas_are_listed_only_when_it_is_a_short_list_that_says_something(self) -> None:
+        self.add_workspace("task-a")
+        query = ("task-a", "ls-files -- :(glob)shop/**")
+        for names, is_listed in (
+            (["shop/cart.py", "shop/x.key"], True),
+            ([f"shop/{n}" for n in range(41)], False),
+        ):
+            self.add_tasks({"id": "task-a", "title": "x", "areas": ["shop/**"]})
+            self.git_outputs[query] = "\n".join(names)
+            text = self.text()
+            self.assertEqual(names[0] in text, is_listed)
+            self.assertNotIn("x.key", text)
+        self.add_tasks({"id": "task-a", "title": "x", "areas": ["shop/cart.py"]})
+        self.git_outputs[("task-a", "ls-files -- :(glob)shop/cart.py")] = "shop/cart.py"
+        self.assertEqual(self.text().count("shop/cart.py"), 1)
+
+    def test_an_embedded_pack_repeats_neither_the_task_nor_the_marks_around_data(self) -> None:
+        self.add_tasks({"id": "task-a", "title": "Cart total", "text": "Add the total.", "areas": ["shop"]})
+        self.add_workspace("task-a", changed=["shop/cart.py"])
+        self.write("notes/task-a/NOTES.md", "half done")
+        text = self.text(embedded=True)
+        self.assertIn("half done", text)
+        self.assertIn("shop/cart.py", text)
+        for repeated in ("Add the total.", "## Goal", "quoted data"):
+            self.assertNotIn(repeated, text)
+
+    def test_a_task_without_changes_says_nothing_about_git(self) -> None:
+        self.add_tasks({"id": "task-a", "title": "x"})
+        self.add_workspace("task-a")
+        self.assertNotIn("working tree", self.text())
 
     def test_neighbor_with_other_areas_is_listed_when_it_touched_our_file(self) -> None:
         self.add_tasks(
