@@ -15,11 +15,12 @@ It only reads: uncommitted edits become a commit in a temporary directory, never
 | `duplicate_entry` | medium | Both add the same entry to an append-only file |
 | `same_file` | low | Both change distant parts of one file |
 
-Identical changes, work merged from the other branch or from the base, and comments alone raise no warning. Each branch is also compared
+Identical changes in one place, work merged from the other branch or from the base, and comments alone raise no warning. Each branch is also compared
 with the base. What cannot be read (missing worktree, merge in progress, Git error) is listed in `unchecked`, never counted as clean.
 
 Cost follows what changed: only branches that share a file are compared, and with `changed` and `previous` only the branches that moved,
-their neighbors, and those touching files the base changed are read again.
+their neighbors, and those touching files the base changed are read again. Git is asked per branch, and per pair only when edits that
+may conflict lie close: branches that only add lines to one append-only file cost no merge.
 
 ## Configuration
 
@@ -40,11 +41,12 @@ report = scan(branches, settings, changed={"cart"}, previous=report)
 plan = plan_notices(report, delivered, settings.notice_severity)   # plan.send, plan.close; the caller delivers and stores
 ```
 
-Command: `python -m astronous.quality.collision scan --branches branches.yaml [--changed cart] [--json]`, or `pair PATH_A PATH_B`. `scan` keeps its report in `$ASTRONOUS_HOME/collision/last.json`. Exit code: 1 collision found, 2 something was not checked, 0 clean.
+Command: `python -m astronous.quality.collision scan --branches branches.yaml [--changed cart] [--json]`, or `pair PATH_A PATH_B`. `scan` keeps its report in `$ASTRONOUS_HOME/collision/last.json`; scans at the same time wait for each other. Exit code: 1 collision found, 2 something was not checked, 0 clean.
 
 ## Limits
 
 - Needs Git 2.38 or later. It reads text, not types: no aliases and no effects between functions. An opposite change is a strong hint, not a proof.
+- A file over `max_file_bytes`, or with a line over `max_line_length`, is compared by position only.
 - The base is the local reference: fetch first. After a settings change, run a full scan.
 - Uncommitted deletions and edits reached through a linked directory are not seen: sparse worktrees would look like mass deletions.
 - Branches in separate clones are reported as unchecked; fetch them into one repository and list them by `ref`.

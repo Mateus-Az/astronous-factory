@@ -64,6 +64,7 @@ class Settings:
     near_lines: int
     conflict_lines: int
     max_file_bytes: int
+    max_line_length: int
     git_timeout_seconds: int
     append_only: tuple[AppendOnly, ...]
     languages: tuple[Language, ...]
@@ -102,6 +103,7 @@ def build_settings(overrides: Mapping[str, Any] | None = None) -> Settings:
         near_lines=_count(values, "near_lines"),
         conflict_lines=_count(values, "conflict_lines"),
         max_file_bytes=_count(values, "max_file_bytes"),
+        max_line_length=_count(values, "max_line_length"),
         git_timeout_seconds=_count(values, "git_timeout_seconds"),
         append_only=tuple(_append_only(item) for item in _mappings(values, "append_only")),
         languages=tuple(_language(item) for item in _mappings(values, "languages")),

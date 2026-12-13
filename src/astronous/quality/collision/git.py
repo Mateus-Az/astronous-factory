@@ -8,9 +8,23 @@ from pathlib import Path
 
 from astronous.common.errors import AdapterError
 
-# Inherited from a hook, these would point every command at the wrong repository.
-_PLACE_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")
+# Inherited from a hook, these would point every command at the wrong repository; the last one resizes hunks.
+_PLACE_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_DIFF_OPTS")
 _STORAGE_VARIABLES = ("GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES")
+
+# A split index would leave a shared half in the repository. A file system monitor is a program, and an agent can
+# write to the settings that name it.
+_SAFE_SETTINGS = ("-c", "core.splitIndex=false", "-c", "core.fsmonitor=false")
+_GLOBAL_OPTIONS = ("--no-optional-locks", "--literal-pathspecs", *_SAFE_SETTINGS)
+
+
+@dataclass(frozen=True)
+class Place:
+    """Where a path sits: the root of its worktree, or the path itself in a bare repository."""
+
+    top: Path
+    git_dir: Path
+    common_dir: Path
 
 
 @dataclass(frozen=True)
@@ -34,7 +48,7 @@ class Git:
         Raises:
             AdapterError: Git could not start, took too long, or exited with a code outside `accept`.
         """
-        command = ["git", "--no-optional-locks", "--literal-pathspecs", "-C", str(self.path), *arguments]
+        command = ["git", *_GLOBAL_OPTIONS, "-C", str(self.path), *arguments]
         try:
             result = subprocess.run(
                 command,
@@ -60,6 +74,14 @@ class Git:
         """Run a command that lists paths separated by null bytes."""
         return frozenset(self.run(*arguments).split("\0")) - {""}
 
+    def locate(self) -> Place:
+        found = self.run(
+            "rev-parse", "--path-format=absolute", "--git-common-dir", "--absolute-git-dir", "--show-cdup"
+        )
+        common_dir, git_dir, *up = found.removesuffix("\n").split("\n")
+        top = (self.path / up[0]).resolve() if up and up[0] else self.path
+        return Place(top, Path(git_dir), Path(common_dir))
+
     def resolve(self, reference: str) -> str | None:
         """Return the commit a reference points to, or None when it does not exist here."""
         found = self.run("rev-parse", "-q", "--verify", f"{reference}^{{commit}}", accept=(0, 1, 128))
@@ -73,5 +95,10 @@ class Git:
         }
         if self.common_dir and self.objects:
             environment["GIT_OBJECT_DIRECTORY"] = str(self.objects)
-            environment["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = str(self.common_dir / "objects")
+            environment["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = _quoted(self.common_dir / "objects")
         return environment
+
+
+def _quoted(path: Path) -> str:
+    """Quote a path for a list separated by colons, as the path may hold one."""
+    return '"' + str(path).replace("\\", "\\\\").replace('"', '\\"') + '"'

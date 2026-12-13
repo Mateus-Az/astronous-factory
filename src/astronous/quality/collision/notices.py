@@ -40,7 +40,7 @@ def plan_notices(report: Report, delivered: Iterable[Notice], severity: str) -> 
     """
     current = {notice.topic: notice for notice in _notices(report.at_least(severity))}
     earlier = {notice.topic: notice for notice in delivered}
-    in_doubt = {side for item in report.unchecked for side in item.sides}
+    in_doubt = [set(item.sides) for item in report.unchecked]
     send = [
         notice
         for topic, notice in current.items()
@@ -49,7 +49,7 @@ def plan_notices(report: Report, delivered: Iterable[Notice], severity: str) -> 
     close = [
         notice
         for topic, notice in earlier.items()
-        if topic not in current and in_doubt.isdisjoint(notice.sides)
+        if topic not in current and not any(sides <= set(notice.sides) for sides in in_doubt)
     ]
     return NoticePlan(tuple(send), tuple(close))
 
@@ -57,7 +57,7 @@ def plan_notices(report: Report, delivered: Iterable[Notice], severity: str) -> 
 def _notices(collisions: Iterable[Collision]) -> list[Notice]:
     topics: dict[str, list[Collision]] = {}
     for collision in collisions:
-        topics.setdefault(f"collision:{'+'.join(collision.sides)}:{collision.path}", []).append(collision)
+        topics.setdefault(f"collision:{'..'.join(collision.sides)}:{collision.path}", []).append(collision)
     return [
         Notice(
             topic=topic,

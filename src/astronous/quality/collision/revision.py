@@ -52,6 +52,19 @@ class Revision:
         )
 
 
+def common_ancestor(ours: Revision, theirs: Revision) -> str:
+    """Return the best common ancestor of two sides, asking Git once per branch and not once per pair."""
+    repository = ours.repository
+    if theirs.is_base:
+        return ours.fork_points[0]
+    commits = ours.commit, theirs.commit
+    is_simple = len(ours.fork_points) == len(theirs.fork_points) == 1
+    if is_simple and repository.own_commits(commits[0]).isdisjoint(repository.own_commits(commits[1])):
+        # With no work in common outside the base, all they share is what their fork points share.
+        commits = ours.fork_points[0], theirs.fork_points[0]
+    return repository.fork_points(*commits)[0]
+
+
 class _OwnLines:
     """Leaves out lines a branch only received from the base through a merge."""
 

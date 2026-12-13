@@ -2,7 +2,7 @@
 
 import hashlib
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 
 from astronous.quality.collision import model
@@ -33,19 +33,14 @@ class SharedFile:
 
     def without_identical_changes(self) -> "SharedFile":
         """Drop changes both sides made alike, such as the same fix or work one received from the other."""
-        same = {piece.content for piece in self.first} & {piece.content for piece in self.second}
+        same = {piece.change for piece in self.first} & {piece.change for piece in self.second}
         return SharedFile(
             self.path,
             self.sides,
-            tuple(piece for piece in self.first if piece.content not in same),
-            tuple(piece for piece in self.second if piece.content not in same),
+            tuple(piece for piece in self.first if piece.change not in same),
+            tuple(piece for piece in self.second if piece.change not in same),
             self.opaque,
         )
-
-    def may_conflict(self, conflict_lines: int) -> bool:
-        """Tell whether simulating the merge can add anything; most shared files are edited far apart."""
-        index = PieceIndex.of(self.second)
-        return self.opaque or any(index.within(piece, conflict_lines) for piece in self.first)
 
 
 @dataclass(frozen=True)
@@ -65,6 +60,21 @@ class Classifier:
         self._settings = settings
         self._reader = LineReader(settings.symbols)
 
+    def may_conflict(self, file: SharedFile) -> bool:
+        """Tell whether simulating the merge can add anything; most shared files are edited far apart."""
+        if file.opaque:
+            return True
+        close = self._pairs_in_conflict_range(file)
+        if self._settings.append_only_rule(file.path):
+            return any(piece.removed or other.removed for piece, other in close)
+        return any(True for _ in close)
+
+    def _pairs_in_conflict_range(self, file: SharedFile) -> Iterator[tuple[Piece, Piece]]:
+        index = PieceIndex.of(file.second)
+        for piece in file.first:
+            for other in index.within(piece, self._settings.conflict_lines):
+                yield piece, other
+
     def classify(self, file: SharedFile, git_conflict: bool) -> list[Collision]:
         """Return the collisions in a file that `git_conflict` says Git can or cannot merge."""
         if file.opaque:
@@ -80,17 +90,14 @@ class Classifier:
 
     def _places(self, file: SharedFile, git_conflict: bool) -> list[_Place]:
         index = PieceIndex.of(file.second)
-        by_scope: dict[str, list[Piece]] = {}
-        for other in index.pieces:
-            by_scope.setdefault(other.scope, []).append(other)
-        pairs: dict[str, tuple[dict[int, Piece], dict[int, Piece]]] = {}
+        ours, theirs = _by_scope(file.first), _by_scope(index.pieces)
+        pairs = {scope: (ours[scope], theirs[scope]) for scope in ours.keys() & theirs.keys() if scope}
         for piece in file.first:
-            same_scope = by_scope.get(piece.scope, []) if piece.scope else []
-            for other in (*same_scope, *self._close_by(piece, index, git_conflict)):
-                scope = piece.scope if piece.scope == other.scope else ""
-                first, second = pairs.setdefault(scope, ({}, {}))
-                first[id(piece)] = piece
-                second[id(other)] = other
+            for other in self._close_by(piece, index, git_conflict):
+                if piece.scope != other.scope or not piece.scope:
+                    first, second = pairs.setdefault("", ({}, {}))
+                    first[id(piece)] = piece
+                    second[id(other)] = other
         return [
             _Place(file, scope, tuple(first.values()), tuple(second.values()))
             for scope, (first, second) in sorted(pairs.items())
@@ -129,15 +136,16 @@ class Classifier:
             )
             place = _Place(file, "", first, second)
             return [_collision(model.DUPLICATE_ENTRY, place, tuple(sorted(repeated)))]
-        index = PieceIndex.of(file.second)
-        rewritten = any(
-            piece.removed or other.removed
-            for piece in file.first
-            for other in index.within(piece, self._settings.conflict_lines)
-        )
-        if git_conflict and rewritten:
+        if git_conflict and self.may_conflict(file):
             return [_collision(model.GIT_CONFLICT, _Place(file, "", file.first, file.second))]
         return []
+
+
+def _by_scope(pieces: Iterable[Piece]) -> dict[str, dict[int, Piece]]:
+    groups: dict[str, dict[int, Piece]] = {}
+    for piece in pieces:
+        groups.setdefault(piece.scope, {})[id(piece)] = piece
+    return groups
 
 
 def _any_within(place: _Place, lines: int) -> bool:
@@ -174,8 +182,8 @@ def _collision(
     ours, theirs = _nearest_first(place.first, place.second)
     shown = evidence or {first: _evidence(ours), second: _evidence(theirs)}
     shown = {name: printable(shown[name])[:_EVIDENCE_LENGTH] for name in (first, second)}
-    path = printable(place.file.path)
-    identity = "\0".join((first, second, path, place.scope, kind, *symbols, *shown.values()))
+    path, names = printable(place.file.path), tuple(map(printable, symbols))
+    identity = "\0".join((first, second, path, place.scope, kind, *names, *shown.values()))
     return Collision(
         key=hashlib.sha256(identity.encode()).hexdigest()[:16],
         kind=kind,
@@ -183,7 +191,7 @@ def _collision(
         sides=(first, second),
         path=path,
         scope=place.scope,
-        symbols=symbols,
+        symbols=names,
         lines={first: ours[0].lines if ours else None, second: theirs[0].lines if theirs else None},
         evidence=shown,
         summary=printable(summary or _summary(kind, place, symbols)),

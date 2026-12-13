@@ -37,11 +37,16 @@ class Source:
 
 
 def read_source(text: str, path: str, settings: Settings) -> Source:
-    """Return the file without comments or literal text, and the enclosing function of every line."""
+    """Return the file without comments or literal text, and the enclosing function of every line.
+
+    A file over the limits is generated or data: its lines are all opaque text, so only their position counts.
+    """
     language = settings.language_of(path)
+    lines = text.split("\n")
+    if len(text) > settings.max_file_bytes or max(map(len, lines)) > settings.max_line_length:
+        return Source(tuple(_TEXT if line.strip() else "" for line in lines), ("",) * len(lines))
     if language is None:
-        lines = tuple(line.strip() for line in text.split("\n"))
-        return Source(lines, ("",) * len(lines))
+        return Source(tuple(line.strip() for line in lines), ("",) * len(lines))
     plain = _without_text(text, language)
     if language.blocks == "indent":
         return Source(tuple(line.strip() for line in plain.split("\n")), _indented_scopes(plain))
@@ -53,19 +58,31 @@ def read_source(text: str, path: str, settings: Settings) -> Source:
 def _without_text(text: str, language: Language) -> str:
     """Drop comments and reduce literals to `""` or `"s"`, keeping every line break so numbers stay valid."""
     pattern = re.compile(
-        rf'(?P<comment>/\*[\s\S]*?\*/|{re.escape(language.line_comment)}.*)|\bR"(?P<tag>\w*)\([\s\S]*?\)(?P=tag)"'
+        rf'(?P<block>/\*)|(?P<comment>{re.escape(language.line_comment)}.*)|\bR"(?P<tag>\w*)\([\s\S]*?\)(?P=tag)"'
         r"|\"\"\"[\s\S]*?\"\"\"|'''[\s\S]*?'''|\"(?:\\.|[^\"\\\n])*\"|`(?:\\.|[^`\\])*`"
         # A quote after a digit, `<` or `&` is a digit separator or a lifetime, not the start of a literal.
         r"|(?<![0-9A-Fa-f<&])'(?:\\.|[^'\\\n])*'"
     )
 
-    def reduce(match: re.Match[str]) -> str:
-        breaks = match[0].count("\n")
-        if match["comment"] is not None:
-            return "\n" * breaks
-        return '""' if len(match[0]) == 2 else "\n".join([_TEXT] * (breaks + 1))
+    kept: list[str] = []
+    position = copied = 0
+    last_close = text.rfind("*/")
+    while match := pattern.search(text, position):
+        start, position = match.span()
+        if match["block"]:
+            if last_close < position:
+                continue
+            position = text.index("*/", position) + 2
+        kept += [text[copied:start], _reduced(text[start:position], bool(match["block"] or match["comment"]))]
+        copied = position
+    return "".join([*kept, text[copied:]])
 
-    return pattern.sub(reduce, text)
+
+def _reduced(token: str, is_comment: bool) -> str:
+    breaks = token.count("\n")
+    if is_comment:
+        return "\n" * breaks
+    return '""' if len(token) == 2 else "\n".join([_TEXT] * (breaks + 1))
 
 
 def _indented_scopes(plain: str) -> tuple[str, ...]:

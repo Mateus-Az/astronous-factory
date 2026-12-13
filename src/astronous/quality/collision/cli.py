@@ -8,7 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from astronous.common.errors import AstronousError, ConfigError
-from astronous.common.files import read_json, read_yaml, write_json
+from astronous.common.files import exclusive_lock, read_json, read_yaml, write_json
 from astronous.common.paths import home
 from astronous.quality.collision.model import SEVERITIES, Branch, Report
 from astronous.quality.collision.scan import scan
@@ -59,12 +59,14 @@ def report_file() -> Path:
 
 def _scan_all(options: argparse.Namespace, settings: Settings) -> Report:
     branches = parse_branches(read_yaml(options.branches))
-    previous = None
-    if options.changed is not None and (stored := read_json(report_file())) is not None:
-        previous = Report.from_dict(stored)
-    changed = [name for name in (options.changed or "").split(",") if name] if previous else None
-    report = scan(branches, settings, changed, previous)
-    write_json(report_file(), report.to_dict())
+    # Each incremental scan builds on the last report, so two at once would drop what one of them found.
+    with exclusive_lock(report_file().with_suffix(".lock")):
+        previous = None
+        if options.changed is not None and (stored := read_json(report_file())) is not None:
+            previous = Report.from_dict(stored)
+        changed = [name for name in (options.changed or "").split(",") if name] if previous else None
+        report = scan(branches, settings, changed, previous)
+        write_json(report_file(), report.to_dict())
     return report
 
 

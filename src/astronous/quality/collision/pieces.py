@@ -29,8 +29,10 @@ class Piece:
     end: int
 
     @property
-    def content(self) -> tuple[str, tuple[str, ...], tuple[str, ...]]:
-        return self.scope, tuple(line.raw for line in self.removed), tuple(line.raw for line in self.added)
+    def change(self) -> tuple[object, ...]:
+        """Identify the change. The same text added in another place is another change: a merge keeps both."""
+        removed, added = (tuple(line.raw for line in lines) for lines in (self.removed, self.added))
+        return self.scope, self.start, self.end, removed, added
 
     @property
     def changes_code(self) -> bool:

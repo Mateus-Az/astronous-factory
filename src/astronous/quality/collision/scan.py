@@ -11,7 +11,7 @@ from pathlib import Path
 
 from astronous.common.errors import AstronousError, ConfigError
 from astronous.quality.collision.compare import Classifier, SharedFile, printable
-from astronous.quality.collision.git import Git
+from astronous.quality.collision.git import Git, Place
 from astronous.quality.collision.model import (
     BASE,
     SEVERITY_OF,
@@ -23,7 +23,7 @@ from astronous.quality.collision.model import (
     UnreadableBranchError,
 )
 from astronous.quality.collision.repository import Repository
-from astronous.quality.collision.revision import Revision
+from astronous.quality.collision.revision import Revision, common_ancestor
 from astronous.quality.collision.settings import Settings
 from astronous.quality.collision.snapshot import commit_worktree, require_settled
 
@@ -105,7 +105,7 @@ class _Scan:
             try:
                 # One Git call per repository, not per branch.
                 repository = self._repositories.get(Path(record.repository)) or self._repository(
-                    Git(self._branches[name].path, self._settings.git_timeout_seconds)
+                    self._locate(self._branches[name])
                 )
                 base = repository.base()
                 moved = repository.changed_files(record.base, base) if base != record.base else frozenset()
@@ -129,22 +129,25 @@ class _Scan:
     def _read(self, branch: Branch) -> Revision:
         if not branch.path.is_dir():
             raise UnreadableBranchError(f"{branch.path} does not exist")
-        repository = self._repository(Git(branch.path, self._settings.git_timeout_seconds))
-        git = repository.git_at(branch.path)
+        place = self._locate(branch)
+        repository = self._repository(place)
+        git = repository.git_at(place.top)
         commit = git.resolve(branch.ref or "HEAD")
         if commit is None:
             raise UnreadableBranchError(f"{branch.ref or 'HEAD'} does not point to a commit in {branch.path}")
         if branch.ref is None and self._settings.include_uncommitted:
-            require_settled(git)
+            require_settled(place.git_dir)
             index_file = repository.objects / "snapshot-index"
             commit = commit_worktree(git, commit, index_file, self._settings.max_file_bytes)
         return Revision(branch.name, repository, commit, repository.fork_points(repository.base(), commit))
 
-    def _repository(self, git: Git) -> Repository:
-        common_dir = Path(git.run("rev-parse", "--path-format=absolute", "--git-common-dir").rstrip("\n"))
-        if common_dir not in self._repositories:
-            self._repositories[common_dir] = Repository(git, common_dir, self._scratch, self._settings)
-        return self._repositories[common_dir]
+    def _locate(self, branch: Branch) -> Place:
+        return Git(branch.path, self._settings.git_timeout_seconds).locate()
+
+    def _repository(self, place: Place) -> Repository:
+        if place.common_dir not in self._repositories:
+            self._repositories[place.common_dir] = Repository(place, self._scratch, self._settings)
+        return self._repositories[place.common_dir]
 
     def _record(self, revision: Revision) -> BranchRecord:
         repository = revision.repository
@@ -177,7 +180,7 @@ class _Scan:
 
     def _compare(self, ours: Revision, theirs: Revision) -> None:
         repository = ours.repository
-        ancestor = repository.fork_points(ours.commit, theirs.commit)[0]
+        ancestor = common_ancestor(ours, theirs)
         shared = [
             SharedFile(
                 path,
@@ -189,7 +192,7 @@ class _Scan:
             for path in sorted(ours.files_since(ancestor) & theirs.files_since(ancestor))
         ]
         conflicts: frozenset[str] = frozenset()
-        if any(file.may_conflict(self._settings.conflict_lines) for file in shared):
+        if any(map(self._classifier.may_conflict, shared)):
             conflicts = repository.conflicting_files(ours.commit, theirs.commit)
         for file in shared:
             self._collisions += self._classifier.classify(file, file.path in conflicts)

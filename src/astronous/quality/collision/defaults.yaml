@@ -10,6 +10,7 @@ notice_severity: high            # what interrupts an agent; at medium, every ed
 near_lines: 15                   # outside a known function, edits this close count as the same place
 conflict_lines: 3                # how far apart two edits may be and still belong to one Git conflict
 max_file_bytes: 2000000          # larger files are compared by position only
+max_line_length: 1000            # so are files with a longer line: they are generated
 git_timeout_seconds: 120
 
 # Files where every branch adds entries and the merge keeps both additions. Two branches adding different entries
