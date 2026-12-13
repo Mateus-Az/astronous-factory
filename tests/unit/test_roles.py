@@ -260,6 +260,19 @@ class PromptTest(TemporaryDirectoryTest):
     def test_later_round_without_previous_round_is_warned(self) -> None:
         self.assertIn("without previous_round", " ".join(self.build(round=2).warnings))
 
+    def test_the_builder_learns_where_its_commit_goes(self) -> None:
+        """Its copy is on no branch, and an agent that was not told so stopped to ask which one to use."""
+        text = self.build(role="builder", commit_mode="direct").prompt
+        self.assertIn(
+            "commit on the detached HEAD of this folder; do not create a branch and do not push", text
+        )
+
+    def test_the_builder_learns_what_to_do_with_a_named_file_outside_its_areas(self) -> None:
+        text = self.build(role="builder").prompt
+        self.assertIn(
+            "A file that the request itself names may be changed although it is outside `areas`", text
+        )
+
     def test_only_the_builder_may_edit(self) -> None:
         builder = self.build(role="builder")
         reviewer = self.build(role="code")
