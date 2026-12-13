@@ -28,6 +28,15 @@ _PRESENCE_CODES = {
 
 
 @dataclass(frozen=True)
+class SequenceFrame:
+    """One frame of a stability run: `frame` is None when the file is missing (`error` is None) or unreadable."""
+
+    number: int
+    frame: Frame | None
+    error: str | None
+
+
+@dataclass(frozen=True)
 class SceneFacts:
     """What was found on disk for one scene. A missing log or frame is None, never an empty value."""
 
@@ -37,6 +46,7 @@ class SceneFacts:
     frame_error: str | None = None
     reference: Frame | None = None
     reference_error: str | None = None
+    sequence: tuple[SequenceFrame, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -44,6 +54,15 @@ class Comparison:
     mean_difference: float
     percent_changed: float
     triage: str
+
+
+@dataclass(frozen=True)
+class StabilityResult:
+    """`share` is the highest percent of points that change between neighbours; `baseline` is the stored limit."""
+
+    share: float
+    baseline: float
+    pairs: int
 
 
 @dataclass(frozen=True)
@@ -59,6 +78,7 @@ class SceneResult:
     image: str | None
     radiometry: Radiometry | None
     comparison: Comparison | None
+    stability: StabilityResult | None
     presences: tuple[PresenceResult, ...]
     problems: tuple[str, ...]
     warnings: tuple[str, ...]
@@ -98,6 +118,7 @@ class _Draft:
     validation_warnings: int | None = None
     radiometry: Radiometry | None = None
     comparison: Comparison | None = None
+    stability: StabilityResult | None = None
     presences: list[PresenceResult] = field(default_factory=list)
 
 
@@ -107,6 +128,7 @@ def evaluate(catalog: Catalog, batch: str, facts: Mapping[str, SceneFacts]) -> B
     for draft in drafts:
         _check_log(catalog, draft)
         _check_frame(catalog, draft)
+        _check_stability(draft)
     frames = {draft.scene.id: draft.facts.frame for draft in drafts if draft.facts.frame is not None}
     for draft in drafts:
         _check_presences(catalog, draft, frames)
@@ -163,6 +185,40 @@ def _compare_with_reference(catalog: Catalog, draft: _Draft, frame: Frame) -> No
     draft.comparison = Comparison(round(mean, 3), round(percent, 3), "same" if same else "changed")
 
 
+def _check_stability(draft: _Draft) -> None:
+    stability, previous = draft.scene.stability, draft.facts.frame
+    if stability is None or previous is None:
+        return
+    shares: list[float] = []
+    for item in draft.facts.sequence:
+        if item.frame is None:
+            if item.error:
+                draft.failures.append(f"broken_image: cannot read frame {item.number} ({item.error})")
+            else:
+                draft.gaps.append(f"missing_image: no frame {item.number} for this capture")
+            return
+        if item.frame.size != previous.size:
+            draft.failures.append(
+                f"broken_image: frame {item.number} is {item.frame.size}, not {previous.size}"
+            )
+            return
+        _, percent = difference(
+            previous.pixels, item.frame.pixels, region_indices(None), stability.threshold
+        )
+        shares.append(percent)
+        previous = item.frame
+    if not shares:
+        draft.gaps.append(f"missing_image: no frames after frame {draft.scene.frame} for the stability check")
+        return
+    share = max(shares)
+    draft.stability = StabilityResult(round(share, 3), stability.baseline, len(shares))
+    if share > stability.baseline:
+        draft.failures.append(
+            f"unstable_sequence: {round(share, 3)}% of points change between neighbours, "
+            f"above the stored baseline {stability.baseline}%"
+        )
+
+
 def _check_presences(catalog: Catalog, draft: _Draft, frames: Mapping[str, Frame]) -> None:
     frame = draft.facts.frame
     if frame is None:
@@ -194,6 +250,7 @@ def _finish(draft: _Draft) -> SceneResult:
         image=draft.facts.image_path,
         radiometry=draft.radiometry,
         comparison=draft.comparison,
+        stability=draft.stability,
         presences=tuple(draft.presences),
         problems=tuple(failures + gaps),
         warnings=tuple(warnings),
