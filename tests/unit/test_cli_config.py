@@ -36,7 +36,7 @@ adapters:
     usage: {event: {type: result}, field: usage}
     silence: 20m
   agent-text:
-    start: [other-agent, --model, "{model}", --prompt-file, "{input_file}"]
+    start: [other-agent, --model, "{model}", --effort, "{effort}", --prompt-file, "{input_file}"]
     input: file
     events: none
     quota: {exit: [75], error_output: usage limit reached, pause: 1h}

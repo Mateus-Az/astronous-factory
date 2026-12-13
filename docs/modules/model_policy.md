@@ -38,7 +38,15 @@ The coordinator asks for every agent it starts. The attempt is the round of the 
 rejected batch or a `retry` of a person begins the next one; a crash or a lost machine does not. So a request that came back gets the
 stronger effort or model by itself, and `astronous why` shows the change. The conversation goes on when the `resume` of the adapter names
 what changed; otherwise the stronger builder starts a new one from the commit and the findings. Put the models of your providers in
-`defaults` and `ladders`: a model no provider has falls back to the first one its provider lists.
+`defaults` and `ladders`: a model no provider has falls back to the first one its provider lists that no `forbidden` rule vetoes. The
+work waits, and says why, when the rules veto every listed model, or veto the model of the matrix and every one of the ladder. It also waits, without falling back, when the matrix names a provider that is not
+configured and any `forbidden` rule matches the work.
+
+`validate` and `reload` warn, with the line, about what would be dropped in silence: an adapter that names `{model}` or `{effort}`
+neither in `start` nor in `environment` while the policy can choose more than one; a cell, rule or ladder naming a provider or model
+that is not configured; a ladder that climbs from a cell into a model its provider does not list; a role of the flow with no cell that
+resolves. For the bundled matrix the line is that of `providers`. `astronous why` shows, on each agent started, what the policy decided
+and what the command receives: of `resume` when a conversation goes on, and of `start` if the machine cannot go on with it.
 
 ## Configuration
 

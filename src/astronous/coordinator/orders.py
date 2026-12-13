@@ -146,6 +146,34 @@ def _fixed_by_session(adapter: Adapter | None) -> list[str]:
     return [name for name in ("model", "effort") if f"{{{name}}}" in start and f"{{{name}}}" not in resume]
 
 
+def describe_command(offer: object, spec: Mapping[str, object], adapter: Adapter | None) -> str:
+    """Say what the policy decided and what the command receives of it.
+
+    A conversation that goes on runs `resume`; the machine runs `start` instead when it cannot go on with it.
+    """
+    if not isinstance(offer, Mapping) or not offer.get("policy"):
+        return ""
+    settings = adapter.settings if adapter else {}
+    received = {
+        key: ", ".join(
+            f"{name} {spec[name]}" if _receives(settings, key, name) else f"no {name}"
+            for name in ("model", "effort")
+        )
+        for key in ("start", "resume")
+    }
+    told = received["start"]
+    if spec["session"] and settings.get("resume"):
+        told = f"{received['resume']} (resume)"
+        if received["start"] != received["resume"]:
+            told += f", or {received['start']} if the machine has to start a new conversation"
+    return f"; policy decided {offer['policy']}; the command of {spec['provider']} receives {told}"
+
+
+def _receives(settings: Mapping[str, object], command: str, name: str) -> bool:
+    given = f"{settings.get(command, '')} {settings.get('environment', '')}"
+    return f"{{{name}}}" in given
+
+
 def describe_switch(connection: sqlite3.Connection, action: Action) -> str:
     """Say what is not as it was the last time: a stronger model or effort, or another account and why.
 

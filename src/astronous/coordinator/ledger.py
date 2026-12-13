@@ -22,6 +22,7 @@ from astronous.coordinator.orders import (
     HELD,
     Order,
     choose_machine,
+    describe_command,
     describe_switch,
     exists,
     find_session,
@@ -152,6 +153,8 @@ class Ledger:
             action, order.row, project, self.flows[order.project], base, session, briefing
         )
         spec = build_spec(self.configuration, assignment)
+        adapter = self.configuration.adapters.get(str(spec.get("adapter", "")))
+        command = describe_command(offer, spec, adapter)
         is_merge = action.kind is ActionKind.MERGE
         insert_job(order, "queued", spec=dump(spec), machine=machine, not_before=HELD if is_merge else 0.0)
         uses = action.arguments.get("uses")
@@ -159,7 +162,7 @@ class Ledger:
         order.change.machines.add(machine)
         order.change.has_held_jobs |= is_merge
         order.change.due.add(action.subject)
-        return f"queued on {machine}{switch}"
+        return f"queued on {machine}{switch}{command}"
 
     def _messages_for(self, order: Order) -> list[str]:
         """Return what the factory itself has to say to an agent; a reviewer judges the change and nothing else."""

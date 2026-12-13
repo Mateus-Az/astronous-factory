@@ -4,6 +4,7 @@ import unittest
 from typing import Any
 
 from astronous.config.model import Adapter, Provider
+from astronous.coordinator.orders import describe_command
 from tests.unit.test_coordinator_flow import commit, observe_base, only_job
 from tests.unit.test_coordinator_world import WorldTest, complete_stages
 
@@ -43,6 +44,26 @@ class EscalationTest(WorldTest):
         self.assertEqual([spec["session"] for spec in found], ["", "talk-1", "talk-2"])
         told = " ".join(item["outcome"] for item in self.world.ask("GET", "requests/cart/explain")["items"])
         self.assertIn("model-large at high effort, after model-small at high", told)
+        self.assertIn(
+            "policy decided provider-a model-large at high (escalation); "
+            "the command of provider-a receives model model-large, effort high",
+            told,
+        )
+
+    def test_what_a_resumed_conversation_receives_is_read_from_resume(self) -> None:
+        found = self.rounds(
+            ["agent-cli", "--resume", "{session}", "--model", "{model}", "--effort", "medium"]
+        )
+        self.assertEqual(found[2]["session"], "talk-2")
+        items = self.world.ask("GET", "requests/cart/explain")["items"]
+        told = [item["outcome"] for item in items if "policy decided" in item["outcome"]]
+        self.assertTrue(
+            told[2].endswith(
+                "the command of provider-a receives model model-large, no effort (resume), or model "
+                "model-large, effort high if the machine has to start a new conversation"
+            ),
+            told[2],
+        )
 
     def test_conversation_that_cannot_change_its_model_is_left_behind(self) -> None:
         found = self.rounds(["agent-cli", "--resume", "{session}"])
@@ -53,6 +74,14 @@ class EscalationTest(WorldTest):
         found = self.rounds(["agent-cli", "--resume", "{session}"], escalate_after=2)
         self.assertEqual([spec["effort"] for spec in found], ["medium", "medium", "high"])
         self.assertEqual([spec["session"] for spec in found], ["", "talk-1", ""])
+
+
+class DescribeCommandTest(unittest.TestCase):
+    def test_value_given_through_the_environment_is_received(self) -> None:
+        adapter = Adapter("events", {"start": ["agent-cli"], "environment": {"EFFORT": "{effort}"}})
+        spec = {"provider": "provider-a", "model": "model-small", "effort": "high", "session": ""}
+        told = describe_command({"policy": "it"}, spec, adapter)
+        self.assertTrue(told.endswith("receives no model, effort high"), told)
 
 
 if __name__ == "__main__":
