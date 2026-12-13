@@ -9,8 +9,8 @@ retry_delay_s: 60 # doubles after each failure
 retry_delay_max_s: 1800
 max_parallel: 20 # requests with a running agent
 
-accepted_verdicts: [APPROVE]
-accepted_with_reason: [CHANGES] # minor findings: accepted only when the move carries a reason
+accepted_verdicts: [APPROVE, approved, PASS] # the words of roles, precheck and visual_check
+accepted_with_reason: [] # verdicts that pass only when the move carries a reason
 
 roles:
   initial: queue

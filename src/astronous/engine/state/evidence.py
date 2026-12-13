@@ -28,8 +28,9 @@ def require_accepted_verdict(
 ) -> None:
     """Refuse a verdict that is malformed, about other work, or not favorable.
 
-    A verdict on one request carries `commit` and `round`; a verdict on a batch carries `commits`, a mapping of
-    request id to commit. Both carry `passed` or `verdict`, or both.
+    It names the work: `commit` for one request, or `commits`, a mapping of request id to commit, for a batch.
+    It answers with `passed`, `verdict` or both, and a file that contradicts itself does not pass.
+    `round` is optional, since the commit already names the work, but a wrong one is refused.
     """
     verdict = _parse(evidence)
     _require_same_work(request, evidence.name, verdict)
@@ -52,9 +53,9 @@ def _require_same_work(request: Request, name: str, verdict: Mapping[str, Any]) 
     else:
         commit = verdict.get("commit")
         # `True == 1` in Python, and a flag is not a round.
-        if type(verdict.get("round")) is not int or verdict["round"] != request.round:
+        if "round" in verdict and (type(verdict["round"]) is not int or verdict["round"] != request.round):
             raise StateError(
-                f"{name} is about round {verdict.get('round')}; {request.id} is in round {request.round}"
+                f"{name} is about round {verdict['round']}; {request.id} is in round {request.round}"
             )
     if not commit or commit != request.branch.commit:
         raise StateError(

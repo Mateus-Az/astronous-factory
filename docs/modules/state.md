@@ -8,7 +8,7 @@ move (the flow does), does not start or stop agents, and only reads Git.
 1. **Moves.** A request goes only to a stage listed in `next`. A return or a cancellation needs a reason.
 2. **Merged is proved.** No `next` can list the `done` stage. The branch must have no commit missing from the base, and work of its own:
    a branch that was never used, that only moved forward to the base, or that only merged the base into itself, is not merged.
-3. **Evidence.** The moves in `verdict_for` need a JSON verdict written after the stage began, about the current commit and round. Every
+3. **Evidence.** The moves in `verdict_for` need a JSON verdict written after the stage began, about the current commit. Every
    execution of the stage must have finished. A new commit after the check sends the request back to `verification`.
 4. **Rework and machine failure are counted apart.** Past `max_reworks` returns, or `max_infrastructure_failures` failures in a row in one
    role, the request waits for a person. A machine failure counts no return; the wait before the next try doubles.
@@ -18,8 +18,16 @@ move (the flow does), does not start or stop agents, and only reads Git.
 6. **Open work.** Merged commits do not close a request that is still being built, or that was returned and not fixed. The commit that
    was returned counts for nothing in the next round, even when it is merged later: the fix needs a new commit.
 
-A verdict is `{"commit": "…", "round": 1, "verdict": "APPROVE"}`; `"passed": true` may replace `verdict`. A batch result has
-`"commits": {"request-id": "…"}` instead of `commit` and `round`.
+This is the one evidence format of the factory. Every producer names the work it judged, `"commit": "…"` for one request or
+`"commits": {"request-id": "…"}` for a batch, and gives an answer:
+
+| Producer | Answer |
+|---|---|
+| A check: `precheck`, `visual_check`, a tested batch | `"passed": true`, and its own word for it when it has one |
+| A reviewer, in the words of `quality/roles` | `"verdict": "APPROVE"`. `CHANGES` is a blocking defect, so no reason makes it pass |
+
+`"round": 1` is optional; a wrong one is refused. `accepted_verdicts` lists the favorable words; a file whose `passed` and `verdict`
+contradict each other is refused.
 
 ## Configuration
 

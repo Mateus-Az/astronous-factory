@@ -30,6 +30,8 @@ class NewRequest:
     title: str = ""
     branch: str = ""
     depends_on: tuple[str, ...] = ()
+    risk: str = ""
+    areas: tuple[str, ...] = ()
     repository: str = ""
     base_ref: str = ""
 
@@ -80,6 +82,8 @@ class Tracker:
             since=now,
             evidence_after=now,
             depends_on=new.depends_on,
+            risk=new.risk,
+            areas=new.areas,
             repository=new.repository,
             base_ref=new.base_ref,
         )

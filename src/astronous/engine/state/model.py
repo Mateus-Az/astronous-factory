@@ -73,6 +73,9 @@ class Request:
     """Files written before this moment are leftovers or drafts, not evidence."""
     reason: str = ""
     depends_on: tuple[str, ...] = ()
+    risk: str = ""
+    areas: tuple[str, ...] = ()
+    """Paths it may change. Kept here because the batch and the reports choose by risk and areas."""
     repository: str = ""
     base_ref: str = ""
     executions: Mapping[str, Execution] = field(default_factory=dict)
@@ -114,6 +117,7 @@ def from_record(record: Any) -> Request:
                 **record,
                 "branch": Branch(**record["branch"]),
                 "depends_on": tuple(record["depends_on"]),
+                "areas": tuple(record.get("areas", ())),
                 "executions": executions,
                 "history": tuple(Move(**item) for item in record["history"]),
             }

@@ -167,6 +167,12 @@ class EvidenceTest(unittest.TestCase):
     def test_verdict_on_another_commit_or_round_is_refused(self) -> None:
         self.refuse("about commit", verdict(commit="c" * 40))
         self.refuse("about round 2", verdict(round=2))
+        self.refuse("about round None", verdict(round=None))
+
+    def test_verdict_that_names_only_the_commit_counts_while_it_is_recent(self) -> None:
+        content = json.dumps({"commit": COMMIT, "verdict": "APPROVE"})
+        self.assertEqual(move(request_in("gate"), "review", Evidence("v", NOW + 1, content)).stage, "review")
+        self.refuse("older than this stage", Evidence("v", NOW - 1, content))
 
     def test_leftover_of_an_earlier_stage_is_refused(self) -> None:
         self.refuse("older than this stage", verdict(written_at=NOW - 1))
@@ -181,6 +187,7 @@ class EvidenceTest(unittest.TestCase):
         self.refuse("did not pass", verdict(passed=False))
         self.refuse("did not pass", verdict(passed=None))
         self.refuse("does not allow", verdict(verdict="DOUBT"))
+        self.refuse("does not allow", verdict(verdict="CHANGES"), reason="minor")
         self.refuse("cut short", Evidence("v", NOW + 1, '{"commit":'))
         unclear = {"commit": COMMIT, "round": 1}
         self.refuse("neither", Evidence("v", NOW + 1, json.dumps(unclear)))
@@ -188,10 +195,19 @@ class EvidenceTest(unittest.TestCase):
     def test_one_bad_verdict_among_good_ones_is_enough_to_refuse(self) -> None:
         self.refuse("does not allow", verdict(), verdict(verdict="DOUBT"))
 
-    def test_minor_findings_pass_only_with_a_reason(self) -> None:
-        self.refuse("give a reason", verdict(verdict="CHANGES"))
-        moved = move(request_in("gate"), "review", verdict(verdict="CHANGES"), reason="only names")
+    def test_configured_verdict_passes_only_with_a_reason(self) -> None:
+        settings = replace(SETTINGS, accepted_with_reason=("MINOR",))
+        evidence = (verdict(verdict="MINOR"),)
+        with self.assertRaisesRegex(StateError, "give a reason"):
+            transition(settings, request_in("gate"), Order("review", "", evidence), Facts(NOW + 2))
+        moved = transition(
+            settings, request_in("gate"), Order("review", "only names", evidence), Facts(NOW + 2)
+        )
         self.assertEqual(moved.reason, "only names")
+
+    def test_file_that_contradicts_itself_is_refused(self) -> None:
+        self.refuse("does not allow", verdict(passed=True, verdict="CHANGES"))
+        self.refuse("did not pass", verdict(passed=False, verdict="APPROVE"))
 
     def test_batch_verdict_covers_each_listed_request(self) -> None:
         batch = Evidence("batch.json", NOW + 1, json.dumps({"passed": True, "commits": {"one": COMMIT}}))
