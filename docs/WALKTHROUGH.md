@@ -54,9 +54,9 @@ $ cat > ~/.astronous/astronous.yaml <<EOF
 version: 1
 people: {approve_batch: [owner], answer_request: [owner], enable_account: [owner], spend: [owner]}
 adapters:
-  demo: {start: [bash, $HOME/demo/agent.sh]}
+  demo: {start: [bash, $HOME/demo/agent.sh, "{model}", "{effort}"]}
 providers:
-  provider-a: {adapter: demo, models: [model-a], limits: {agents: 2}}
+  provider-a: {adapter: demo, models: [model-small, model-large], limits: {agents: 2}}
 accounts:
   account-a: {provider: provider-a, enabled: true, home: ~/demo, machines: [machine-a], limits: {agents: 2}}
 machines:
@@ -74,6 +74,9 @@ warning: astronous.yaml:7: providers.provider-a: has 1 account; its work stops w
 /your/home/.astronous/astronous.yaml is valid: 1 projects, 1 providers, 1 accounts, 1 machines, 2 gates, 1 flows
 ```
 
+The model policy picks a model and an effort for each job, so the command of the adapter names them (`{model}`, `{effort}`) and the provider lists
+the models the policy may choose; this script ignores both. `validate` warns about whichever of them is missing.
+
 Start the two processes. Use two terminals if you want to watch them.
 
 ```console
@@ -85,9 +88,11 @@ $ astronous worker machine-a > ~/demo/worker.log 2>&1 &
 ## 4. A request
 
 ```console
-$ astronous submit web-shop 'Add a contact page' --done-when 'contact.html has a heading' --id r-contact
+$ astronous submit web-shop 'Add a contact page' --done-when 'contact.html has a heading' --area contact.html --id r-contact
 r-contact is in queue
 ```
+
+`--area` names the files the request may change, so the factory can build requests with other areas at the same time.
 
 Nobody has to do anything now. The factory starts the builder, runs the check, asks for a review, stacks the work on `main`, tests that
 stack and collects the evidence. Then it stops, because only a person may go on:
