@@ -12,7 +12,9 @@ GIT_TIMEOUT_SECONDS = 60
 
 
 def _git(path: Path, *arguments: str) -> str | None:
-    command = ["git", "--no-optional-locks", "-C", str(path), *arguments]
+    # A setting in the watched copy, which the agent writes, may name a program: never let git run one.
+    command = ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"]
+    command += ["-C", str(path), *arguments]
     # A variable such as GIT_DIR, set inside a hook, would answer about another repository.
     environment = {
         name: value

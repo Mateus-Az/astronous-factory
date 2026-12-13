@@ -62,7 +62,7 @@ def _count(minimum: int) -> Callable[[Any, str], int]:
 
 
 def _positive(value: Any, name: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, int | float) or value <= 0:
+    if isinstance(value, bool) or not isinstance(value, int | float) or not value > 0:  # NaN fails
         raise ConfigError(f"loop_guard: `{name}` must be a number above zero")
     return float(value)
 

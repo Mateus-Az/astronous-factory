@@ -141,6 +141,14 @@ class SameCallTest(GuardTestCase):
             self.step(command="queue status", result="3 jobs queued")
         self.assertEqual(self.check().action, Action.WARN)
 
+    def test_waiting_by_command_or_by_output_alone_is_not_treated_as_a_loop(self) -> None:
+        for _ in range(5):
+            self.step(command="sleep 5", result="done", session="wait-cmd")
+        self.assertEqual(self.check(session="wait-cmd").action, Action.FOLLOW)
+        for _ in range(5):
+            self.step(command="make remote", result="3 jobs queued", session="wait-out")
+        self.assertEqual(self.check(session="wait-out").action, Action.FOLLOW)
+
     def test_agents_of_the_same_session_keep_separate_histories(self) -> None:
         for _ in range(3):
             self.step(result="same output", agent="builder")
@@ -214,6 +222,17 @@ class SameErrorTest(GuardTestCase):
             self.step(command=f"make -j{number + 1}", exit_code=2)
         self.assertEqual(self.check().kind, Kind.SAME_ERROR)
 
+    def test_checking_again_without_another_failure_does_not_escalate_early(self) -> None:
+        self.fail_with_different_commands(5)
+        self.assertEqual(self.check().action, Action.INTERRUPT)
+        self.assertEqual(self.check().action, Action.INTERRUPT)
+
+    def test_explicit_tool_error_without_exit_code_counts_as_same_error(self) -> None:
+        for number in range(3):
+            self.step("search", f"query-{number}", error="connection refused")
+        verdict = self.check()
+        self.assertEqual((verdict.action, verdict.kind), (Action.WARN, Kind.SAME_ERROR))
+
 
 class ResumptionTest(GuardTestCase):
     def run_that_ends_in_the_same_error(self, session: str) -> Verdict:
@@ -250,6 +269,14 @@ class ResumptionTest(GuardTestCase):
         self.assertEqual(self.run_that_ends_in_the_same_error("session-3").action, Action.WARN)
         self.assertEqual(self.run_that_ends_in_the_same_error("session-4").action, Action.WARN)
 
+    def test_counts_at_the_exact_validity_boundary_still_halt(self) -> None:
+        self.run_that_ends_in_the_same_error("session-1")
+        self.run_that_ends_in_the_same_error("session-2")
+        self.now += self.config.cycle_validity_hours * 3600
+        for number in range(3):
+            self.step(command=f"make -j{number + 1}", result=FAILING, exit_code=2, gap=0, session="session-3")
+        self.assertEqual(self.check(session="session-3").action, Action.HALT)
+
     def test_finishing_a_task_forgets_its_resumptions(self) -> None:
         self.run_that_ends_in_the_same_error("session-1")
         self.run_that_ends_in_the_same_error("session-2")
@@ -285,6 +312,14 @@ class NoChangeTest(GuardTestCase):
         for number in range(3):
             self.step(command=f"echo {number}", result="ok", gap=15 * 60)
         self.assertEqual(self.check().kind, Kind.NO_CHANGE)
+
+    def test_idle_worktree_with_zero_steps_warns_at_stall_minutes_and_interrupts_at_double(self) -> None:
+        self.assertEqual(self.check().action, Action.FOLLOW)
+        self.now += self.config.stall_minutes * 60
+        verdict = self.check()
+        self.assertEqual((verdict.action, verdict.kind), (Action.WARN, Kind.NO_CHANGE))
+        self.now += self.config.stall_minutes * 60
+        self.assertEqual(self.check().action, Action.INTERRUPT)
 
     def test_a_change_in_the_worktree_restarts_the_count(self) -> None:
         self.steps_without_change(20)
@@ -378,6 +413,8 @@ class FailOpenTest(GuardTestCase):
             self.step(result="same output")
         verdict = self.precheck()
         self.assertEqual((verdict.action, verdict.diagnostic), (Action.FOLLOW, "disabled"))
+        self.build_guard(replace(self.config, enabled=True))
+        self.assertEqual(self.precheck().action, Action.FOLLOW)
 
     def test_a_corrupt_state_file_follows_and_starts_over(self) -> None:
         self.step(result="same output")
@@ -536,6 +573,10 @@ class ConfigTest(unittest.TestCase):
         config = load_config(self.write("repeat_limit: 5\nread_tools: [Cat]\n"))
         self.assertEqual((config.repeat_limit, config.error_limit), (5, 3))
         self.assertEqual(config.read_tools, frozenset({"cat"}))
+
+    def test_a_time_limit_that_is_not_a_number_is_refused(self) -> None:
+        with self.assertRaisesRegex(ConfigError, "stall_minutes"):
+            load_config(self.write("stall_minutes: .nan\n"))
 
     def test_a_user_file_may_replace_one_guidance_text(self) -> None:
         config = load_config(self.write("guidance:\n  halt: Open a ticket.\n"))

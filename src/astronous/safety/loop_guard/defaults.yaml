@@ -50,6 +50,9 @@ clean_line: '\b0 (errors?|failed|failures)|errors?[=:] ?0\b|failed[=:] ?0\b|0 te
 # Counts such as "3 failures" stay, because a falling count is progress.
 noise:
   - '\d{4}-\d\d-\d\d[t ]\d\d:\d\d(:\d\d(\.\d+)?)?(z|[+-]\d\d:?\d\d)?'
+  # What output_digest adds to a repeated output: where the whole text is, and how often the error came back.
+  - '\[output_digest\] repeated:[^\n]*'
+  - 'full output: \S+'
   - '\b\d\d:\d\d:\d\d\b'
   - '\b\d+(\.\d+)?\s*(ms|seconds|sec|min|s|m)\b'
   - '\bpid[ =:]*\d+'
