@@ -160,6 +160,25 @@ class DetectionTest(TemporaryDirectoryTestCase):
     def test_two_rules_on_the_same_characters_report_once(self) -> None:
         self.assertEqual(["github-token"], self.rules_in(f"api_key={GITHUB_TOKEN}"))
 
+    def test_user_rule_without_needs_still_detects_matches(self) -> None:
+        gate = self.gate(
+            user_settings="rules:\n  - {name: custom-key, category: secret, pattern: 'CUSTOM_[0-9]{8}'}\n"
+        )
+        self.assertEqual(
+            {("a.txt", 1, "custom-key")}, found(gate.check_patch(added("a.txt", "key = CUSTOM_12345678")))
+        )
+
+    def test_literal_at_exact_minimum_length_is_blocked(self) -> None:
+        exact_16 = "a1b2c3d4e5f6g7h8"
+        self.assertEqual(["credential-assignment"], self.rules_in(f'api_key = "{exact_16}"'))
+
+    def test_adjacent_secrets_without_separator_are_both_found_and_masked(self) -> None:
+        adjacent = f"{PRIVATE_KEY_HEADER}{AWS_KEY}"
+        self.assertEqual(["private-key", "aws-access-key"], self.rules_in(adjacent))
+        self.assertEqual(
+            "[redacted:private-key][redacted:aws-access-key]", self.gate().mask_text(adjacent).text
+        )
+
 
 class SensitiveNameTest(TemporaryDirectoryTestCase):
     def test_credential_files_are_blocked_by_name(self) -> None:
@@ -322,12 +341,35 @@ class WaiverTest(TemporaryDirectoryTestCase):
     def test_no_waiver_file_means_no_waivers(self) -> None:
         self.assertEqual([], load_waivers(self.root / "missing.yaml", TODAY, 90))
 
+    def test_waiver_expiring_today_or_at_exact_max_days_is_valid_and_active(self) -> None:
+        for delta in (0, 90):
+            with self.subTest(days=delta):
+                self.request["expires"] = (TODAY + timedelta(days=delta)).isoformat()
+                report = self.waived_gate(today=TODAY).check_patch(self.patch)
+                self.assertTrue(report.passed)
+                self.assertEqual(1, len(report.waived))
+
+    def test_waiver_max_days_is_measured_from_its_created_date(self) -> None:
+        created = (TODAY - timedelta(days=80)).isoformat()
+        expires = (TODAY + timedelta(days=15)).isoformat()
+        self.catalog.write_text(
+            "waivers:\n"
+            f"  - path: qa/*.py\n    rule: github-token\n    fingerprint: {fingerprint(GITHUB_TOKEN)}\n"
+            f"    reason: r\n    owner: o\n    created: {created}\n    expires: {expires}\n"
+        )
+        with self.assertRaises(ConfigError):
+            load_waivers(self.catalog, TODAY, 90)
+
 
 class SettingsTest(TemporaryDirectoryTestCase):
     def load(self, text: str) -> Any:
         path = self.root / "settings.yaml"
         path.write_text(text)
         return load_settings(path)
+
+    def test_a_limit_that_is_not_a_number_is_refused_so_that_it_cannot_switch_the_check_off(self) -> None:
+        with self.assertRaisesRegex(ConfigError, "max_file_mb"):
+            self.load("max_file_mb: .nan\n")
 
     def test_user_rule_is_added_and_a_rule_with_the_same_name_replaces_the_packaged_one(self) -> None:
         settings = self.load(
@@ -393,6 +435,14 @@ class MaskTest(TemporaryDirectoryTestCase):
         )
         self.assertEqual("[redacted] and [redacted]\n", result.text)
         self.assertEqual(2, result.replacements)
+
+    def test_overlapping_extra_values_never_leak_longer_suffix(self) -> None:
+        pairs = [(f"tok-{i:02d}", f"tok-{i:02d}-tail") for i in range(16)]
+        line = " ".join(longer for _, longer in pairs)
+        values = [value for pair in pairs for value in pair]
+        masked = self.gate().mask_text(line, values)
+        self.assertNotIn("-tail", masked.text)
+        self.assertEqual(len(pairs), masked.replacements)
 
     def test_a_short_token_is_masked_in_a_log_but_not_blocked_in_code(self) -> None:
         gate = self.gate()
@@ -581,8 +631,20 @@ class RunnerTest(RepositoryTestCase):
         self.assertEqual(1, report.files_checked)
 
     def test_a_base_ref_that_looks_like_a_git_option_is_refused(self) -> None:
+        repo = self.make_repo()
         with self.assertRaises(ConfigError):
-            check_diff(self.gate(), self.make_repo(), "--output=stolen")
+            check_diff(self.gate(), repo, "--output=stolen")
+        with self.assertRaises(ConfigError):
+            check_history(self.gate(), repo, "--output=stolen")
+
+    def test_file_at_exact_max_file_bytes_is_still_scanned(self) -> None:
+        folder = self.root / "exact"
+        folder.mkdir()
+        gate = self.gate()
+        exact = folder / "at_limit.txt"
+        payload = GITHUB_TOKEN.encode()
+        exact.write_bytes(payload + b" " * (gate.settings.max_file_bytes - len(payload)))
+        self.assertEqual({("at_limit.txt", 1, "github-token")}, found(check_folder(gate, folder)))
 
     def test_not_a_repository_is_an_adapter_error_that_says_what_to_check(self) -> None:
         with self.assertRaises(AdapterError) as context:

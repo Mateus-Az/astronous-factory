@@ -209,5 +209,5 @@ def _require_texts(value: Any, where: str) -> None:
 
 def _require_positive(values: Mapping[str, Any], key: str) -> None:
     value = values[key]
-    if isinstance(value, bool) or not isinstance(value, int | float) or value <= 0:
+    if isinstance(value, bool) or not isinstance(value, int | float) or not value > 0:  # NaN fails
         raise ConfigError(f"secrets_gate: {key} must be a positive number, got {value!r}")
