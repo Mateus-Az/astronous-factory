@@ -1,7 +1,13 @@
 """What an ordered agent is told besides its request: failed tries, the delivery it judges and its own last verdict."""
 
+import sqlite3
 import unittest
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
+
+from astronous.coordinator.briefing import _evidence_of
+from astronous.coordinator.rows import SubjectRow
+from astronous.coordinator.schema import SCRIPT
 
 from tests.unit.test_coordinator_flow import REJECTED, observe_base, only_job
 from tests.unit.test_coordinator_world import WorldTest, commit, complete_stages
@@ -72,6 +78,23 @@ class BriefingTest(WorldTest):
         self.worker.finish(builder, commit=commit(3), output=DELIVERED)
         self.worker.finish(self.next_job())
         self.assertIn("the total is wrong", str(self.given(self.next_job())["findings"]))
+
+
+class EvidenceOfTest(unittest.TestCase):
+    def test_a_job_without_a_specification_does_not_hide_the_evidence(self) -> None:
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.executescript(SCRIPT)
+        spec = '{"workspace": {"start_commit": "c1"}}'
+        for key, shown in (("asked", ""), ("shot", spec)):  # an answered question leaves a job with no spec
+            connection.execute(
+                "INSERT INTO jobs (key, subject, kind, slot, entry, basis, number, status, spec, created_at) "
+                "VALUES (?, 'r', 'k', 's', 0, '', 0, 'finished', ?, 0)",
+                (key, shown),
+            )
+        connection.execute("INSERT INTO evidence VALUES ('shot', 'page', 'wide', 'abc', 1, 'image/png')")
+        subject = cast(SubjectRow, SimpleNamespace(id="r", commit="c1"))
+        self.assertEqual(_evidence_of(connection, subject)["evidence"][0]["sha256"], "abc")
 
 
 class PackSettingsTest(WorldTest):

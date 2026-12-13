@@ -134,7 +134,7 @@ def _evidence_of(connection: sqlite3.Connection, subject: SubjectRow | None) -> 
     rows = connection.execute(
         "SELECT evidence.name, variant, sha256 FROM evidence JOIN jobs ON jobs.key = job_key "
         "WHERE jobs.subject = ? AND jobs.status = 'finished' "
-        "AND json_extract(jobs.spec, '$.workspace.start_commit') = ? "
+        "AND json_extract(nullif(jobs.spec, ''), '$.workspace.start_commit') = ? "
         "ORDER BY jobs.created_at DESC, evidence.name, variant LIMIT ?",
         (subject.id, subject.commit, _MOST_FILES),
     ).fetchall()
