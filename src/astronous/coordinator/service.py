@@ -13,9 +13,11 @@ from astronous.common.errors import ConfigError, StateError
 from astronous.config.model import Configuration, Loaded
 from astronous.coordinator.announcer import Announcer
 from astronous.coordinator.api import Api, Role
+from astronous.coordinator.cleaner import Cleaner
 from astronous.coordinator.code_host import CodeHosts
 from astronous.coordinator.cycle import Cycles
 from astronous.coordinator.errors import StorageError
+from astronous.coordinator.lesson_keeper import LessonKeeper
 from astronous.coordinator.operator_routes import OperatorRoutes
 from astronous.coordinator.retention import remove_old
 from astronous.coordinator.runtime import Runtime
@@ -58,6 +60,8 @@ class Coordinator:
             try:
                 announcer = Announcer(self.runtime, self._home, self._clock)
                 signals = SignalReader(self.runtime, self._home, self._clock)
+                lessons = LessonKeeper(self.runtime, self._home, self._clock)
+                cleaner = Cleaner(self.runtime, self._home)
                 self._code_hosts = CodeHosts(self.runtime, self._home, self._clock)
                 self._server = self._open_server()
             except BaseException:
@@ -75,7 +79,12 @@ class Coordinator:
         # Daemons, because a slow program of a person must not hold back the end; what is cut short is repeated.
         self._companions = [
             threading.Thread(target=part.run, args=(self.runtime.stopping,), name=name, daemon=True)
-            for name, part in (("notices", announcer), ("signals", signals))
+            for name, part in (
+                ("notices", announcer),
+                ("signals", signals),
+                ("lessons", lessons),
+                ("cleanup", cleaner),
+            )
             if part.is_wanted
         ]
         for thread in self._companions:

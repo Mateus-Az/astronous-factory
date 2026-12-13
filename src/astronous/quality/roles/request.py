@@ -45,6 +45,10 @@ class PromptRequest:
     diff_text: str = ""
     diff_path: str = ""
     images: tuple[Image, ...] = ()
+    diff_from: str = ""
+    """Where `diff_text` starts when it is only what came after an earlier review; empty for the whole change."""
+    pack_text: str = ""
+    """What else is known about this work, within its own size limit."""
     previous_round: PreviousRound | None = None
     batch_summary: Mapping[str, Any] | None = None
     required_scenes: tuple[str, ...] = ()
@@ -86,6 +90,8 @@ def request_from_mapping(data: Mapping[str, Any]) -> PromptRequest:
         delivery_text=_text(data, "delivery_text"),
         diff_text=_text(data, "diff_text"),
         diff_path=_text(data, "diff_path"),
+        diff_from=_text(data, "diff_from"),
+        pack_text=_text(data, "pack_text"),
         images=tuple(_image(item) for item in _list(data, "images")),
         previous_round=_previous_round(previous) if previous else None,
         batch_summary=_optional_mapping(data, "batch_summary"),

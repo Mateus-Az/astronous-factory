@@ -3,6 +3,7 @@
 Repeating the same heartbeat has the same effect as sending it once.
 """
 
+import math
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -10,16 +11,20 @@ from typing import Any
 from astronous.config.model import Machine
 from astronous.coordinator import leases
 from astronous.coordinator.errors import RefusalError, invalid
-from astronous.coordinator.jobs import accept_result, note_usage, pause_account
+from astronous.coordinator.jobs import accept_result, pause_account
 from astronous.coordinator.leases import Terms
+from astronous.coordinator.nearness import tell_about_base
+from astronous.coordinator.quota import WindowNote, note_readings
 from astronous.coordinator.results import LOGIN, MAX_REASON, QUOTA, Result, parse_result
 from astronous.coordinator.rows import BATCH, REQUEST, select_facts, store_fact
 from astronous.coordinator.store import Change
 from astronous.engine.facts import Fact, FactStatus
 from astronous.engine.flow import Flow
 
+BASE_FILES = "base.files"
+"""What changed in the base since the commit the coordinator knew; bound to the new one."""
 _OBSERVED = {
-    "project": frozenset({"base.commit"}),
+    "project": frozenset({"base.commit", BASE_FILES}),
     "repository": frozenset({"collision.open"}),
     "machine": frozenset({"machine.leftovers"}),
     REQUEST: frozenset({"git.merged", "agent.advice", "leftovers.proven", "leftovers.unproven"}),
@@ -36,7 +41,7 @@ class AccountNote:
     is_paused: bool = False
     paused_for_s: float | None = None
     """None while paused means until a person resumes it, as after a lost login."""
-    used_percent: float | None = None
+    windows: tuple[WindowNote, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -118,8 +123,8 @@ def apply_heartbeat(
         if note.is_paused:
             cause = LOGIN if note.paused_for_s is None else QUOTA
             pause_account(change, note.id, cause, note.paused_for_s or 0.0)
-        if note.used_percent is not None:
-            note_usage(change, note.id, note.used_percent)
+        if note.windows:
+            note_readings(change, note.id, note.windows)
     _store_receipts(change, machine.name, heartbeat.receipts)
     leases.renew(change, terms, machine.name, {"free": heartbeat.measured, "holds": heartbeat.holds})
     leases.note_storage(change, machine.name, heartbeat.measured, machine.keep_free)
@@ -157,6 +162,10 @@ def _store_observation(change: Change, machine: str, key: str, fact: Fact) -> No
     change.facts.add(key)
     if key.startswith("project/"):
         project = key.split("/")[1]
+        if key.endswith(BASE_FILES):
+            files = fact.value if isinstance(fact.value, list) else []
+            tell_about_base(change, project, fact.basis, [str(name) for name in files])
+            return
         # Nothing is offered to a project before its base is known.
         change.facts |= {f"repository/{project}/batch_plan.ready", f"offers/{project}"}
         query = "SELECT id FROM subjects WHERE project = ? AND kind = ? AND ended = 0"
@@ -212,11 +221,30 @@ def _parse_fact(item: Any) -> tuple[str, Fact, float]:
 def _parse_account(item: Any) -> AccountNote:
     if not isinstance(item, Mapping) or not isinstance(item.get("id"), str):
         raise invalid("a note about an account needs its `id`")
-    numbers = {name: item.get(name) for name in ("paused_for_s", "used_percent")}
-    for name, value in numbers.items():
-        if value is not None and (isinstance(value, bool) or not isinstance(value, int | float) or value < 0):
-            raise invalid(f"`{name}` of {item['id']} must be a number, 0 or more, or null")
-    return AccountNote(item["id"], "paused_for_s" in item, **numbers)
+    windows = item.get("windows") or {}
+    if not isinstance(windows, Mapping):
+        raise invalid(f"`windows` of {item['id']} must map the name of a window to its reading")
+    notes = tuple(_parse_window(item["id"], str(name), found) for name, found in windows.items())
+    paused_for_s = _amount_or_null(item["id"], item, "paused_for_s")
+    return AccountNote(item["id"], "paused_for_s" in item, paused_for_s, notes)
+
+
+def _parse_window(account: str, name: str, item: Any) -> WindowNote:
+    if not isinstance(item, Mapping) or item.get("used_percent") is None:
+        raise invalid(f"window {name} of {account} needs `used_percent`")
+    used, resets_at, age = (
+        _amount_or_null(account, item, key) for key in ("used_percent", "resets_at", "age_s")
+    )
+    return WindowNote(name, used or 0.0, resets_at, age or 0.0)
+
+
+def _amount_or_null(account: str, item: Mapping[str, Any], name: str) -> float | None:
+    value = item.get(name)
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int | float) or not 0 <= value < math.inf:
+        raise invalid(f"`{name}` of {account} must be a number, 0 or more, or null")
+    return float(value)
 
 
 def _items(data: Mapping[str, Any], name: str) -> list[Any]:

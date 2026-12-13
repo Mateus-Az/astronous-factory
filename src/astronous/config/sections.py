@@ -114,6 +114,7 @@ def parse_accounts(section: Reader, providers: Names, machines: Names) -> dict[s
             machines=entry.names("machines", None),
             agents=limits.whole("agents", 1),
             enabled=entry.flag("enabled", False),
+            ceilings={name: limits.percent(name) for name in limits.chosen_names() if name != "agents"},
         )
         entry.check_choice("provider", account.provider, "provider", providers)
         for machine in account.machines:
@@ -170,6 +171,7 @@ def _parse_gate(name: str, entry: Reader) -> Gate:
         uses=entry.resources("uses"),
         variants=entry.names("variants"),
         files=entry.text("files", ""),
+        unavailable=entry.exit_codes("unavailable"),
     )
     entry.check_placeholders("files", gate.files, ("variant",))
     if len(gate.variants) > 1 and gate.files and "{variant}" not in gate.files:

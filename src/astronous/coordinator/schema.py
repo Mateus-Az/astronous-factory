@@ -36,7 +36,8 @@ CREATE INDEX jobs_leased ON jobs (machine) WHERE status = 'leased';
 CREATE UNIQUE INDEX jobs_token ON jobs (token) WHERE token IS NOT NULL;
 CREATE INDEX jobs_subject ON jobs (subject);
 CREATE INDEX jobs_recent ON jobs (created_at, account, project, slot) WHERE account <> '';
-CREATE INDEX jobs_ended ON jobs (machine, ended_at);
+-- Partial, or SQLite prefers it to `jobs_queued` and `jobs_leased` and reads all that a machine ever did.
+CREATE INDEX jobs_ended ON jobs (machine, ended_at) WHERE ended_at > 0;
 
 CREATE TABLE machines (
   id TEXT PRIMARY KEY, boot_id TEXT NOT NULL DEFAULT '', worker_session TEXT NOT NULL DEFAULT '',

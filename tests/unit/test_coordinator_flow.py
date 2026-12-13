@@ -252,6 +252,32 @@ class ReturnedWorkTest(WorldTest):
         self.assertEqual(again["role"], "builder")
         self.assertIn("two tests fail", str(again["input"]["findings"]))
 
+    def test_gate_whose_machines_fail_asks_a_person_and_never_the_builder(self) -> None:
+        subject = self.world.request("cart")
+        build = only_job(self, self.world, self.worker)
+        self.worker.finish(build, commit=commit(1), output={"status": "delivered"})
+        workers, machines = {"machine-a": self.worker, "machine-b": self.world.join("machine-b")}, []
+        for _ in range(3):
+            self.world.run()
+            worker, job = next((worker, job) for worker in workers.values() for job in worker.claim())
+            machines.append(worker.machine)
+            self.assertEqual(job["spec"]["job"], "gate")
+            worker.finish(job, "launch", output={"reason": "launch: check\nbuild-host does not answer"})
+            self.world.now += 200
+            for one in workers.values():
+                one.sync()
+        self.world.run()
+        self.assertEqual(set(machines), {"machine-a", "machine-b"})
+        self.assertEqual(self.world.stage(subject), "escalated")
+        question = self.world.ask("GET", "questions")["items"][0]
+        self.assertIn("build-host does not answer", question["text"])
+        self.assertEqual(question["options"], ["retry", "cancel"])
+        path = f"questions/{question['id'].replace('/', '%2F')}/answer"
+        body = {"answer": "retry", "by": "maintainer", "basis": question["basis"]}
+        self.assertEqual(self.world.call(Role.OPERATOR, "POST", path, body).status, 200)
+        self.world.run()
+        self.assertEqual(self.world.stage(subject), "gate")
+
     def test_blocked_builder_asks_a_person_and_goes_on_with_the_answer(self) -> None:
         subject = self.world.request("cart")
         build = only_job(self, self.world, self.worker)

@@ -70,6 +70,12 @@ class Job:
     steps: tuple[Step, ...] = ()
     variants: tuple[str, ...] = ()
     files: str = ""
+    unavailable: tuple[int, ...] = ()
+    """Exit codes of a step that say that its machine failed, and nothing about the code."""
+    precheck: Mapping[str, Any] | None = None
+    """`rules.precheck` for a gate; None when the factory declares none."""
+    visual_check: Mapping[str, Any] | None = None
+    """`rules.visual_check` for the evidence of a batch; None when the factory declares none."""
     uses: Mapping[str, float] = field(default_factory=dict)
     timeout_s: float = 0.0
 
@@ -97,6 +103,9 @@ class Job:
                 rules=dict(spec.get("rules") or {}),
                 steps=tuple(Step(str(item["name"]), _arguments(item)) for item in spec.get("steps") or ()),
                 variants=tuple(str(item) for item in spec.get("variants") or ()),
+                precheck=None if spec.get("precheck") is None else dict(spec["precheck"]),
+                visual_check=None if spec.get("visual_check") is None else dict(spec["visual_check"]),
+                unavailable=tuple(int(code) for code in spec.get("unavailable") or ()),
                 uses={str(name): float(amount) for name, amount in (spec.get("uses") or {}).items()},
                 timeout_s=float(spec["timeout_s"]),
                 **{name: str(spec.get(name) or "") for name in texts},
@@ -183,10 +192,14 @@ class MachineSettings:
     adapters: Mapping[str, AdapterDefinition]
     homes: Mapping[str, str]
     """Account to the folder where its agent keeps its login."""
+    adapter_of: Mapping[str, str] = field(default_factory=dict)
+    """Account to the adapter that starts its agents."""
     workspaces: Mapping[str, Any] = field(default_factory=dict)
     """Limits of the pool of copies, as written."""
     projects: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     """Projects with copies from the pool: `repository`, `base` and `workspace`."""
+    context_pack: Mapping[str, Any] = field(default_factory=dict)
+    """`rules.context_pack`, as written."""
     hold: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     """Resource, or `all`, to the program that says whether the owner of the machine needs it."""
 
@@ -207,8 +220,10 @@ class MachineSettings:
                 for name, body in accounts.items()
                 if body.get("home")
             },
+            adapter_of={name: str(body.get("adapter") or "") for name, body in accounts.items()},
             workspaces=dict(machine.get("workspaces") or {}),
             projects=dict(data.get("projects") or {}),
+            context_pack=dict(data.get("context_pack") or {}),
             hold={name: tuple(command) for name, command in (machine.get("hold") or {}).items()},
         )
 

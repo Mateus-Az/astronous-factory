@@ -20,7 +20,7 @@ defaults:
 adapters:
   agent-events: # an agent program that prints one JSON event per line
     start: [agent-cli, run, --json, --model, "{model}", --effort, "{effort}"]
-    resume: [agent-cli, resume, "{session}", --json]
+    resume: [agent-cli, resume, "{session}", --json, --model, "{model}", --effort, "{effort}"]
     input: stdin
     environment: {AGENT_CLI_HOME: "{account_home}"}
     events: json_lines

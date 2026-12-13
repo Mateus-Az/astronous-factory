@@ -7,7 +7,7 @@ runs. Nothing here decides whether work is good.
 import hashlib
 import shutil
 import threading
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Sequence
 from pathlib import Path
 
 from astronous.worker.git import GitError, attempt, git
@@ -33,10 +33,12 @@ class Repository:
         Raises:
             GitError: The remote does not have one of them either.
         """
-        if self.path.exists() and all(self._has(commit) for commit in commits):
-            return
-        self.fetch()
-        missing = [commit for commit in commits if not self._has(commit)]
+        # Git writes a commit before its parents, so one that a running fetch brings is not complete yet.
+        with self._lock:
+            if self.path.exists() and all(self._has(commit) for commit in commits):
+                return
+            self.fetch()
+            missing = [commit for commit in commits if not self._has(commit)]
         if missing:
             raise GitError(f"commit {missing[0]} is on no branch of the repository; it was never pushed")
 
@@ -77,9 +79,19 @@ class Repository:
             raise GitError(f"git merge-base failed: {result.stderr.strip()[-300:]}")
         return result.returncode == 0
 
+    def contains(self, commit: str, earlier: str) -> bool:
+        """Say whether `commit` was built on `earlier`; no when this machine never saw one of them."""
+        return self._has(earlier) and self._has(commit) and self.is_ancestor(earlier, commit)
+
     def diff(self, base: str, tip: str) -> str:
         """Return what `tip` adds since it left `base`."""
         return git(self.path, "diff", "--no-color", "--no-ext-diff", "--no-textconv", f"{base}...{tip}", "--")
+
+    def changed_files(self, tip: str, bases: Sequence[str]) -> list[str]:
+        """Return the files `tip` changes since it left the first of `bases` that is on this machine."""
+        base = next(commit for commit in bases if commit and self._has(commit))
+        names = git(self.path, "diff", "--name-only", "-z", f"{base}...{tip}", "--")
+        return [name for name in names.split("\0") if name]
 
     def history(self, base: str, tip: str) -> str:
         """Return every commit between two points as patches, in the form `secrets_gate` reads."""

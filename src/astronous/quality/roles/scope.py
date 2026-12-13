@@ -1,7 +1,7 @@
 """Which files a diff touches outside the areas a piece of work declared."""
 
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from fnmatch import fnmatchcase
 
 _QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"')
@@ -20,7 +20,12 @@ def touched_files(diff: str) -> list[str]:
 
 
 def out_of_scope(diff: str, areas: tuple[str, ...]) -> list[str]:
-    """Return touched files that match none of `areas`; no areas means nothing is out of scope.
+    """Return touched files that match none of `areas`; no areas means nothing is out of scope."""
+    return outside(touched_files(diff), areas)
+
+
+def outside(paths: Iterable[str], areas: tuple[str, ...]) -> list[str]:
+    """Return the paths that match none of `areas`; no areas means that every path may change.
 
     An area is a glob, or the path of a file or of a directory, which covers everything below it.
     """
@@ -32,7 +37,7 @@ def out_of_scope(diff: str, areas: tuple[str, ...]) -> list[str]:
     lengths = {len(directory) for directory in directories}
     return [
         path
-        for path in touched_files(diff)
+        for path in paths
         if path not in files
         and not any(path[:length] in directories for length in lengths)
         and not any(fnmatchcase(path, pattern) for pattern in patterns)

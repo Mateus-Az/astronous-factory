@@ -22,6 +22,18 @@ def parse_duration(value: object) -> float:
     return float(int(match[1]) * _SECONDS[match[2]])
 
 
+def parse_percent(value: object) -> float:
+    """Return 85.0 from `85%`.
+
+    Raises:
+        ConfigError: The text is not a number from 1 to 100 followed by `%`.
+    """
+    match = re.fullmatch(r"(\d+(?:\.\d+)?)%", str(value))
+    if not match or not 1 <= float(match[1]) <= 100:
+        raise ConfigError(f"must be a percentage from 1% to 100%, such as 85%, not {value!r}")
+    return float(match[1])
+
+
 def parse_size(value: object) -> int:
     """Return bytes from `512MB` or `4GB`; 1 KB is 1024 bytes.
 

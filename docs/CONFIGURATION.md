@@ -62,6 +62,24 @@ How to start, resume and read one kind of agent program. `start`* and `resume` a
 | `provider`*, `home`*, `machines`* | | `home` is the folder of its login, on each listed machine; `~` belongs to that machine |
 | `enabled` | `false` | Only a person turns an account on, here |
 | `limits.agents` | `1` | Agents on this account at the same time |
+| `limits.<window>` | `100%` | Ceiling of one quota window, such as `week: 85%`. At or above it the account takes no new work |
+
+**Reading the quota.** An adapter with `quota_reading` ([adapters](modules/adapters.md#reading-the-quota)) tells how much of each account is
+used. New work then goes to the enabled account with the most room below its nearest ceiling, counting the agents that already run; a task
+stays on its account until that account is paused or reaches a ceiling.
+
+```yaml
+adapters:
+  agent-events:
+    quota_reading:
+      command: [agent-cli, limits, --json]   # run on the machine of the account, every 10 minutes
+      windows: {week: {used: weekly.used_percent, resets: weekly.resets_at}}
+accounts:
+  account-a: {provider: provider-a, home: ~/.agent-a, machines: [machine-a], limits: {agents: 3, week: 85%}}
+```
+
+`astronous status` shows `week 47% of 85% (4m ago)`, or `no quota reading`; without one, accounts are used in turn until the provider refuses.
+A ceiling for a window that no adapter reads is refused.
 
 Several accounts of a provider work side by side and a task stays on its account. Using more than one has to respect the terms of the
 provider.
@@ -102,6 +120,24 @@ A named set of commands that pass or fail.
 | `variants`, `files` | | Evidence: every variant must leave files that match, with `{variant}` as placeholder |
 | `uses` | `{}` | What it takes from its machine |
 | `timeout` | `20m` | Longer than this is a failed attempt |
+| `unavailable` | `[]` | Exit codes of a step that mean "the machine failed, not the code", such as `[2, 75]`. See below |
+
+**A check that calls another machine.** A step that fails sends the work back to its builder. When the step runs its build elsewhere, give the
+codes with which it says that the other machine did not answer:
+
+```yaml
+gates:
+  site-full: {steps: {build: [tools/remote-build, --wait]}, unavailable: [75]}
+```
+
+Such a result is no answer: it spends one attempt of the job, is tried again after the usual wait, first on a machine that was not tried, and
+after the last attempt a person is asked, with the last lines of the output. `retry` then checks the same commit again. The builder hears
+nothing of it, and the search for the member that breaks a batch never calls the base broken because of it. A step that failed with any
+other code has judged the code, and that counts. Choose codes that your tools use for nothing else.
+
+**A base that fails by itself.** When the steps of a batch fail on its base alone, nobody is blamed: an alert says so once, with the last
+lines of the output, and `status` and `why` show `held: ...`. The group starts again when the base moves, or at once with
+`astronous resume project <name>`.
 
 ### `flows`
 
@@ -146,7 +182,22 @@ again, `accept` or `cancel` goes on without it. Good to know:
 ### `rules`
 
 `rules.<module>` holds the settings of a library, with the keys of its page in `docs/modules/`. The same settings may live in
-`$ASTRONOUS_HOME/config/<module>.yaml`, never in both.
+`$ASTRONOUS_HOME/config/<module>.yaml`, never in both. What an agent is told and what the factory learns need no setting; these change it:
+
+```yaml
+rules:
+  context_pack: {budget_bytes: 12000}              # most that a prompt says besides the task and the diff; 32768 without it
+  lessons: {collect: true, max_proposals: 200}     # read when the coordinator starts
+  decomposer: {broad_from_areas: 4, broad_from_characters: 6000}   # off without it: a planner cuts such a request
+  cleanup: {captures: {roots: [/srv/captures]}}    # list what finished requests left, every hour; removes only with `apply`
+  collision: {}                                    # compare delivered requests before their batch; off without it
+  visual_check: {captures: shots, scenes: [{id: cart}]}   # judge the frames of the evidence gate; off without it
+  precheck: {}                                     # look at the diff before a gate runs its steps; off without it
+```
+
+[context_pack](modules/context_pack.md) says what each prompt contains, [lessons](modules/lessons.md) how a person confirms one, and
+[decomposer](modules/decomposer.md) what a person is asked before a request is cut. The running factory reads `cleanup`, `collision`,
+`visual_check` and `precheck` only from here; the same settings in a file of their own serve their commands.
 
 ## Refused and warned
 

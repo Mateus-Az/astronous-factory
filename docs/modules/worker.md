@@ -38,7 +38,8 @@ enabled accounts. In code: `astronous.worker.service.run(WorkerSettings(machine,
 | `clean_up` | Removes the finished folders of the subject on this machine | How many |
 
 `status: finished` means that there is an answer, even when it is "no" (`cause: exit`). `failed` means that this attempt gave none. `launch`
-also covers a machine that could not do its part, such as a Git remote that is away.
+also covers a machine that could not do its part, such as a Git remote that is away, or a step that ends with an exit code its gate lists
+under `unavailable`.
 
 - Text on the screen is never an answer. A builder that says `READY` without a new commit, a verdict about another commit, or a variant
   without new evidence is `invalid_output`. A file that came with the commit is not evidence.
@@ -53,13 +54,18 @@ also covers a machine that could not do its part, such as a Git remote that is a
   outside, where the job cannot change them. Every result has `sandbox.level`, and it is `none` without one.
 - The worker pushes, never the agent, to `astronous/<request>/<token>`, after `secrets_gate` read every commit. A builder that ends early has
   its commits pushed too, so that another machine can continue.
-- A session resumes in the tree where it worked, only for the same account. Elsewhere the work starts again from the pushed commit.
+- A session resumes in the tree where it worked, only for the same account, and reads only
+  [what changed](context_pack.md). Elsewhere the work starts again from the pushed commit.
 
 ## Observations
 
-Sent when they change: `project/<project>/base.commit`, `<subject>/git.merged` (by Git, never by a claim) and `<subject>/leftovers.proven`.
+Sent when they change: `project/<project>/base.commit`, with `base.files` when it moved, `<subject>/git.merged` (by Git, never by a claim) and `<subject>/leftovers.proven`.
 `<subject>/agent.advice` comes from `loop_guard`, at most once every 4 minutes for each builder. Messages go to the folder of the job; the
-prompt tells the agent how to read them, and the receipt goes back.
+prompt tells the agent how to read them, and the receipt goes back. The command names this installation itself, so it needs no variable of
+the agent and works from a checkout too. The worker tries it first, in the same sandbox; where it fails the prompt leaves it out.
+
+The quota of each account goes with the heartbeat, from the program that its adapter declares (`quota.py`, at most once per `every` and
+account) and from what the agents say. Every machine of an account asks for itself.
 
 ## Files
 

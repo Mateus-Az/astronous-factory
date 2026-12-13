@@ -116,5 +116,5 @@ above `feat: add hello.txt`. Stop the background jobs with `kill $(jobs -p)`.
 
 ## Not available yet
 
-- **A measurement at scale:** `docs/SCALE.md` does not exist.
+- **Proof with 1,000 live agents:** [SCALE.md](SCALE.md) measured simulated ones.
 - **Windows and macOS:** the adapters use `pidfd_open`, and `engine.state` reads `/proc`.

@@ -3,11 +3,8 @@
 import contextlib
 import io
 import json
-import sys
 import unittest
-from pathlib import Path
 
-import astronous
 from astronous.adapters import AdapterDefinition, Cause, parse_definition
 from astronous.safety.sandbox.cli import main as sandbox_command
 from astronous.worker.model import Outcome
@@ -81,7 +78,8 @@ class IsolatedTest(SandboxCase):
         script = f"""
             cat {self.secret} >stolen 2>/dev/null
             echo b >b.txt; git add b.txt stolen; git commit -qm work || exit 9
-            PYTHONPATH={Path(astronous.__path__[0]).parent} {sys.executable} -P -m astronous.knowledge.messaging --root "$ASTRONOUS_MESSAGES" read agent --quiet || exit 8
+            command=$(grep knowledge.messaging) || exit 7
+            env -i PATH="$PATH" sh -c "$command" || exit 8
             printf %s '{json.dumps(jobs.READY)}' >"$ASTRONOUS_OUTPUT"
         """
         outcome = self.build(script)

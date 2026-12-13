@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from astronous.common.errors import StateError
+from astronous.config.model import Adapter
 from astronous.coordinator.capacity import Fleet
 from astronous.coordinator.rows import SubjectRow, dump, select_facts
 from astronous.coordinator.store import Change
@@ -118,30 +119,51 @@ def read_base(connection: sqlite3.Connection, project: str) -> str:
     return str(fact.value) if fact else ""
 
 
-def find_session(connection: sqlite3.Connection, action: Action) -> str:
-    """Return the conversation to go on with: only the same machine and account can open it again."""
+def find_session(connection: sqlite3.Connection, action: Action, adapters: Mapping[str, Adapter]) -> str:
+    """Return the conversation to go on with: only the same machine and account can open it again.
+
+    One that would keep the weaker model or effort of the round before is left behind.
+    """
     offer = action.arguments.get("offer")
     if action.kind is not ActionKind.START_AGENT or not isinstance(offer, Mapping):
         return ""
     row = connection.execute(
-        "SELECT session, machine, account FROM jobs WHERE subject = ? AND slot = ? AND session <> '' "
+        "SELECT session, machine, account, json_extract(spec, '$.adapter') AS adapter, "
+        "json_extract(spec, '$.model') AS model, json_extract(spec, '$.effort') AS effort "
+        "FROM jobs WHERE subject = ? AND slot = ? AND session <> '' "
         "ORDER BY created_at DESC LIMIT 1",
         (action.subject, split_key(action)[0]),
     ).fetchone()
-    is_same_place = row and (row["machine"], row["account"]) == (offer["machine"], offer["account"])
-    return str(row["session"]) if is_same_place else ""
+    if not row or (row["machine"], row["account"]) != (offer["machine"], offer["account"]):
+        return ""
+    fixed = _fixed_by_session(adapters.get(row["adapter"]))
+    return "" if any(row[name] != offer[name] for name in fixed) else str(row["session"])
+
+
+def _fixed_by_session(adapter: Adapter | None) -> list[str]:
+    """Return what `start` chooses and `resume` cannot change, because its command does not name it."""
+    start, resume = (str(adapter.settings.get(key, "")) if adapter else "" for key in ("start", "resume"))
+    return [name for name in ("model", "effort") if f"{{{name}}}" in start and f"{{{name}}}" not in resume]
 
 
 def describe_switch(connection: sqlite3.Connection, action: Action) -> str:
-    """Say that a task leaves its account, and why, because its whole context has to be paid for again."""
+    """Say what is not as it was the last time: a stronger model or effort, or another account and why.
+
+    After a change of account the whole context has to be paid for again.
+    """
     offer = action.arguments.get("offer")
     if action.kind is not ActionKind.START_AGENT or not isinstance(offer, Mapping):
         return ""
     row = connection.execute(
-        "SELECT account, cause FROM jobs WHERE subject = ? AND slot = ? AND account <> '' "
+        "SELECT account, cause, json_extract(spec, '$.model') AS model, json_extract(spec, '$.effort') AS effort "
+        "FROM jobs WHERE subject = ? AND slot = ? AND account <> '' "
         "ORDER BY created_at DESC LIMIT 1",
         (action.subject, split_key(action)[0]),
     ).fetchone()
-    if not row or row["account"] == offer["account"]:
+    if not row:
         return ""
-    return f"; switched from {row['account']} to {offer['account']} ({row['cause'] or 'still open'}), without its context"
+    before, now = (f"{found['model']} at {found['effort']}" for found in (row, offer))
+    setting = f"; {now} effort, after {before}" if now != before else ""
+    if row["account"] == offer["account"]:
+        return setting
+    return f"{setting}; switched from {row['account']} to {offer['account']} ({row['cause'] or 'still open'}), without its context"

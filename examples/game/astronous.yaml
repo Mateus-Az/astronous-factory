@@ -19,7 +19,7 @@ defaults:
 adapters:
   agent-events:
     start: [agent-cli, run, --json, --model, "{model}", --effort, "{effort}"]
-    resume: [agent-cli, resume, "{session}", --json]
+    resume: [agent-cli, resume, "{session}", --json, --model, "{model}", --effort, "{effort}"]
     environment: {AGENT_CLI_HOME: "{account_home}"}
     events: json_lines
     session: {field: session_id}

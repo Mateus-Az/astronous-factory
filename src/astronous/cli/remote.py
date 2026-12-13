@@ -16,6 +16,7 @@ _ROUTES = {
     ("pause", "machine"): ("machines", "drain"),
     ("resume", "account"): ("accounts", "resume"),
     ("resume", "machine"): ("machines", "resume"),
+    ("resume", "project"): ("projects", "resume"),
 }
 
 
@@ -26,7 +27,7 @@ def submit(context: Context) -> Answer:
         "project": options.project,
         "title": options.title,
         "text": sys.stdin.read() if options.text == "-" else options.text or options.title,
-        "done_when": options.done_when,
+        "done_when": "\n".join(options.done_when),
         "areas": options.area,
         "depends_on": options.after,
         "priority": options.priority,
@@ -92,6 +93,8 @@ def pause(context: Context) -> Answer:
 
 
 def resume(context: Context) -> Answer:
+    if context.options.kind == "project":
+        return _switch(context, "tries again every group that waited for another base")
     return _switch(context, "takes work again")
 
 

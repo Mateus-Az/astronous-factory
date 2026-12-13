@@ -6,10 +6,13 @@ VERDICTS: Mapping[str, tuple[str, ...]] = {
     "review": ("APPROVE", "CHANGES", "DOUBT"),
     "builder": ("READY", "BLOCKED"),
     "approver": ("APPROVE", "ESCALATE"),
+    "plan": ("SPLIT", "WHOLE"),
 }
 EXIT_CODES: Mapping[str, int] = {
     "APPROVE": 0,
     "READY": 0,
+    "SPLIT": 0,
+    "WHOLE": 0,
     "CHANGES": 1,
     "ESCALATE": 1,
     "BLOCKED": 1,

@@ -2,10 +2,10 @@
 
 import os
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 
-from astronous.adapters import Adapter, Cause, Handle, Observation
+from astronous.adapters import Adapter, Cause, Handle, Observation, WindowReading
 from astronous.common.clock import Clock
 from astronous.common.errors import AstronousError
 
@@ -83,6 +83,8 @@ class Watch:
     poll_s: float = POLL_S
     on_session: Callable[[str], None] = lambda session: None
     """Called once the agent names its session, so that it can be resumed even after a crash."""
+    on_quota: Callable[[Mapping[str, WindowReading]], None] = lambda readings: None
+    """Called when the agent says something new about the quota of its account."""
 
 
 def supervise(adapter: Adapter, handle: Handle, watch: Watch) -> Observation:
@@ -92,11 +94,15 @@ def supervise(adapter: Adapter, handle: Handle, watch: Watch) -> Observation:
         AbandonedError: The worker is closing; the work was left running.
     """
     last_change, activity, session = watch.clock(), -1, ""
+    quota: Mapping[str, WindowReading] = {}
     while True:
         seen = adapter.observe(handle)
         if seen.session != session:
             session = seen.session
             watch.on_session(session)
+        if seen.quota != quota:
+            quota = seen.quota
+            watch.on_quota(quota)
         if not seen.running:
             return _explained(seen, watch.limits)
         now = watch.clock()

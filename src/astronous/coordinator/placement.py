@@ -174,10 +174,12 @@ class Offers:
 
     def _describe(self, account: Account, used: Mapping[str, int]) -> PolicyAccount:
         status = self.fleet.accounts.get(account.name)
+        room = status.room if status else None
         return PolicyAccount(
             name=account.name,
             available=not self.fleet.account_obstacle(account.name),
-            used=(status.used_percent if status else None) or 0.0,
+            # Measured from its own ceiling, so that the account with the most room left comes first.
+            used=0.0 if room is None else 100.0 - room,
             running=used.get(f"account:{account.name}", 0),
             recent=self.recent.get(account.name, ()),
         )

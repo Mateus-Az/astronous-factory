@@ -25,7 +25,7 @@ defaults:
 adapters:
   agent-events:
     start: [agent-cli, run, --json, --model, "{model}", --effort, "{effort}"]
-    resume: [agent-cli, resume, "{session}", --json]
+    resume: [agent-cli, resume, "{session}", --json, "--model={model}", "--effort={effort}"]
     input: stdin
     environment: {AGENT_CLI_HOME: "{account_home}"}
     events: json_lines
@@ -201,6 +201,11 @@ REFUSALS = (
     ),
     ("paid: true}", "paid: true, hold: [ask-owner]}", "machines.machine-b.hold: must be a mapping"),
     (
+        "limits: {agents: 6}}",
+        "limits: {agents: 6, week: 85%}}",
+        "accounts.account-a.limits.week: adapter agent-events has no `quota_reading`, so nobody reads this window",
+    ),
+    (
         "evidence: game-scenes}",
         "evidence: game-scenes, after: publsh}",
         'projects.puzzle-game.gates.after: unknown gate "publsh"',
@@ -227,6 +232,11 @@ REFUSALS = (
         "projects.puzzle-game.repository: must not start with `-`",
     ),
     ('files: "captures/{variant}/*.png"', "files: captures/*.png", "gates.site-pages.files: needs {variant}"),
+    (
+        "timeout: 45m}",
+        "timeout: 45m, unavailable: [0]}",
+        "gates.site-full.unavailable: must be a list of exit codes from 1 to 255, such as [2, 75], not [0]",
+    ),
     ("version: 1", "version: 2", "version: must be 1"),
     ("version: 1\n", "version: 1\nx: &x [*x]\n", "not valid YAML: an alias (*name) is not accepted"),
     ("version: 1", "version: [", "not valid YAML"),
@@ -273,6 +283,16 @@ class LoadTest(ConfigurationTest):
         machines = self.load(text).machines
         self.assertEqual(machines["machine-b"].hold, {"gpu": ("ask-owner", "--gpu"), "all": ("away",)})
         self.assertEqual(machines["machine-a"].hold, {})
+
+    def test_account_has_a_ceiling_for_each_window_its_adapter_reads(self) -> None:
+        reading = "    silence: 20m\n    quota_reading: {command: [agent-cli, limits], windows: {week: {used: used}}}\n"
+        text = THREE_PROJECTS.replace("    silence: 20m\n", reading)
+        for written, expected in (("week: 85%", {"week": 85.0}), ("agents: 6", {})):
+            limited = text.replace("machine-b], limits: {agents: 6}}", f"machine-b], limits: {{{written}}}}}")
+            self.assertEqual(self.load(limited).accounts["account-a"].ceilings, expected)
+        for written, problem in (("wek: 85%", 'did you mean "week"?'), ("week: 85", "such as 85%, not 85")):
+            limited = text.replace("machine-b], limits: {agents: 6}}", f"machine-b], limits: {{{written}}}}}")
+            self.assertIn(problem, self.problems(limited)[0])
 
     def test_copies_from_the_pool_are_chosen_per_project_and_judged_by_the_pool(self) -> None:
         def with_workspace(settings: str) -> str:
@@ -322,6 +342,11 @@ class LoadTest(ConfigurationTest):
             "accounts: none is enabled, so web-shop, date-library, puzzle-game will wait", warnings[1]
         )
         self.assertIn("providers.provider-b: has 1 account; its work stops when that quota ends", warnings[0])
+
+    def test_warns_when_a_conversation_cannot_get_a_stronger_model(self) -> None:
+        text = THREE_PROJECTS.replace(', "--model={model}", "--effort={effort}"]', "]")
+        (warning,) = [item for item in load(make_home(self.home, text)).warnings if ".resume" in item]
+        self.assertIn("adapters.agent-events.resume: does not name {model} and {effort}", warning)
 
     def test_file_with_a_broken_project_still_gives_the_address(self) -> None:
         path = make_home(self.home, THREE_PROJECTS.replace("flow: careful", "flow: none"))

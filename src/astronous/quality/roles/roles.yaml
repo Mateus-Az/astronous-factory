@@ -28,6 +28,10 @@ roles:
     contract: builder
     access: write
     sections: [CONTEXT, CRITERIA]
+  planner:
+    contract: plan
+    access: read
+    sections: [CONTEXT, CRITERIA]
   code:
     contract: review
     access: read

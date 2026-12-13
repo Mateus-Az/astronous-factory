@@ -1,0 +1,177 @@
+"""Lessons on the path that runs: what is sent back proposes one, a person confirms it, and the next agent reads it."""
+
+import unittest
+from typing import Any
+
+from astronous.coordinator.lesson_keeper import LessonKeeper
+from astronous.coordinator.rejections import from_check
+from astronous.knowledge.lessons import service as lessons
+from astronous.knowledge.lessons.model import Lesson
+from astronous.knowledge.lessons.settings import build_settings
+from astronous.knowledge.lessons.store import Store
+from tests.unit.test_coordinator_flow import observe_base, only_job
+from tests.unit.test_coordinator_world import WorldTest, commit, complete_stages
+
+RED = {"reason": "exit: check\nran 12 tests\nFAIL: test_total expected 103\n"}
+FINDING = {"file": "shop/cart.py", "line": 5, "problem": "an empty cart raises", "fix": "return zero"}
+
+
+def delivered(*files: str) -> dict[str, Any]:
+    return {"status": "delivered", "files": list(files)}
+
+
+class LessonCase(WorldTest):
+    rules: dict[str, Any] = {}
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.world = self.make_world(rules={"state": {"stages": complete_stages()}, **self.rules})
+        self.home = self.folder / "home"
+        self.store = Store(self.home / "lessons")
+        self.keeper = LessonKeeper(self.world.runtime, self.home, lambda: self.world.now)
+        self.worker = self.world.join()
+        observe_base(self.worker)
+
+    def next_job(self) -> dict[str, Any]:
+        return only_job(self, self.world, self.worker)
+
+    def build(self, number: int, *files: str, **values: Any) -> dict[str, Any]:
+        job = self.next_job()
+        self.worker.finish(job, commit=commit(number), output=delivered(*files), **values)
+        return job
+
+    def build_red(self, number: int) -> dict[str, Any]:
+        """Deliver a change of the cart that the gate refuses, and let the keeper learn from it."""
+        job = self.build(number, "shop/cart.py")
+        self.worker.finish(self.next_job(), "exit", output=RED)
+        self.keeper.look()
+        return job
+
+    def confirm(self, lesson: Lesson) -> None:
+        self.world.now += 1
+        lessons.mark(self.store, lesson.id, "active", self.world.now, None, None)
+        self.keeper.look()
+
+
+class ProposalTest(LessonCase):
+    def test_a_red_gate_proposes_a_lesson_about_the_changed_files(self) -> None:
+        self.world.request("cart")
+        self.build_red(1)
+        (lesson,) = self.store.lessons()
+        self.assertEqual((lesson.state, lesson.files), ("proposal", ("shop/cart.py",)))
+        self.assertIn("FAIL: test_total", lesson.rule)
+
+    def test_the_same_red_test_again_is_the_same_lesson(self) -> None:
+        self.world.request("cart")
+        self.build_red(1)
+        self.build_red(2)
+        (lesson,) = self.store.lessons()
+        self.assertEqual(lesson.occurrences, 2)
+
+    def test_each_finding_of_a_review_proposes_one_about_its_own_file(self) -> None:
+        self.world.request("cart")
+        self.build(1, "shop/cart.py", "shop/label.py")
+        self.worker.finish(self.next_job())
+        other = {**FINDING, "file": "shop/label.py", "fix": "name the currency"}
+        self.worker.finish(self.next_job(), output={"verdict": "changes", "findings": [FINDING, other]})
+        self.keeper.look()
+        found = {lesson.rule: lesson.files for lesson in self.store.lessons()}
+        rules = ("an empty cart raises: return zero", "an empty cart raises: name the currency")
+        self.assertEqual(found, dict(zip(rules, (("shop/cart.py",), ("shop/label.py",)), strict=True)))
+
+    def test_the_note_of_a_person_proposes_one_and_a_bare_answer_does_not(self) -> None:
+        for name, note in (("cart", "Never round twice."), ("label", "")):
+            self.world.request(name)
+            self.build(1, f"shop/{name}.py")
+            self.worker.finish(self.next_job())
+            self.worker.finish(self.next_job(), output={"verdict": "unsure", "findings": ["hard to say"]})
+            self.world.run()
+            (question,) = self.world.ask("GET", "questions")["items"]
+            body = {"answer": "retry", "by": "owner", "basis": question["basis"], "note": note}
+            self.world.ask("POST", f"questions/{question['id'].replace('/', '%2F')}/answer", body)
+            self.worker.finish(self.next_job(), "launch", output={"reason": "no disk"})
+        self.keeper.look()
+        self.assertEqual([lesson.rule for lesson in self.store.lessons()], ["Never round twice."])
+
+    def test_a_failure_of_the_machine_and_a_passed_check_propose_nothing(self) -> None:
+        self.world.request("cart")
+        self.build(1, "shop/cart.py")
+        self.worker.finish(self.next_job())
+        self.worker.finish(self.next_job(), "launch", output=RED)
+        self.keeper.look()
+        self.assertEqual(self.store.lessons(), ())
+
+    def test_numbers_and_folders_do_not_make_another_cause(self) -> None:
+        first = from_check("gate", "a", "exit: t\nFAIL at /tmp/x1/cart.py:12 got 103", ["cart.py"])
+        second = from_check("gate", "b", "exit: t\nFAIL at /tmp/x2/cart.py:15 got 7", ["cart.py"])
+        self.assertEqual(first[0]["id"], second[0]["id"])
+
+
+class ConfirmedLessonTest(LessonCase):
+    def test_only_a_confirmed_lesson_reaches_the_next_agent_of_the_same_files(self) -> None:
+        self.world.request("cart")
+        self.build_red(1)
+        self.assertNotIn("lessons", self.next_job()["spec"]["input"])
+        self.confirm(self.store.lessons()[0])
+        self.world.request("total", areas=["shop/**"])
+        self.world.request("page", areas=["site/**"])
+        self.world.run()
+        given = {
+            job["spec"]["subject"]: job["spec"]["input"].get("lessons", []) for job in self.worker.claim()
+        }
+        self.assertIn("FAIL: test_total", given["request/total"][0]["rule"])
+        self.assertEqual(given["request/page"], [])
+
+    def test_a_lesson_after_which_the_same_failure_comes_back_shows_in_the_audit(self) -> None:
+        self.world.request("cart", areas=["shop/**"])
+        self.build_red(1)
+        self.confirm(self.store.lessons()[0])
+        for number in (2, 3):
+            self.build_red(number)
+            if number == 2:
+                self.answer_retry_when_asked()
+        report = lessons.audit_store(self.store, build_settings({}), self.world.now)
+        self.assertEqual(report.ineffective, (self.store.lessons()[0].id,))
+
+    def answer_retry_when_asked(self) -> None:
+        self.world.run()
+        for question in self.world.ask("GET", "questions")["items"]:
+            body = {"answer": "retry", "by": "owner", "basis": question["basis"]}
+            self.world.ask("POST", f"questions/{question['id'].replace('/', '%2F')}/answer", body)
+
+    def test_a_conversation_that_goes_on_is_told_which_lessons_it_knows(self) -> None:
+        self.world.request("cart", areas=["shop/**"])
+        self.build_red(1)
+        self.confirm(self.store.lessons()[0])
+        self.build(2, "shop/cart.py", session="talk-1")
+        self.worker.finish(self.next_job())
+        self.worker.finish(self.next_job(), output={"verdict": "changes", "findings": [FINDING]})
+        self.answer_retry_when_asked()
+        (lesson,) = self.next_job()["spec"]["input"]["lessons"]
+        self.assertTrue(lesson["given"])
+
+
+class SettingsTest(LessonCase):
+    rules = {"lessons": {"collect": False}}
+
+    def test_nothing_is_proposed_when_a_person_turned_it_off(self) -> None:
+        self.world.request("cart")
+        self.build_red(1)
+        self.assertEqual(self.store.lessons(), ())
+
+
+class LimitTest(LessonCase):
+    rules = {"lessons": {"max_proposals": 1}}
+
+    def test_proposals_stop_when_nobody_looks_at_them(self) -> None:
+        self.world.request("cart")
+        self.build_red(1)
+        self.build(2, "shop/cart.py")
+        self.worker.finish(self.next_job())
+        self.worker.finish(self.next_job(), output={"verdict": "changes", "findings": [FINDING]})
+        self.keeper.look()
+        self.assertEqual(len(self.store.lessons()), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

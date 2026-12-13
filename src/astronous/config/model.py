@@ -58,6 +58,8 @@ class Account:
     machines: tuple[str, ...]
     agents: int
     enabled: bool = False
+    ceilings: Mapping[str, float] = field(default_factory=dict)
+    """Quota window to the percentage above which the account takes no new work."""
 
 
 @dataclass(frozen=True)
@@ -93,6 +95,8 @@ class Gate:
     variants: tuple[str, ...] = ()
     files: str = ""
     """Pattern of the evidence each variant must leave, with `{variant}` as placeholder."""
+    unavailable: tuple[int, ...] = ()
+    """Exit codes of a step that mean "its machine failed", so nobody changes the code because of them."""
 
 
 @dataclass(frozen=True)

@@ -12,7 +12,7 @@ the processes and asks the coordinator over HTTP. It takes no decision about a r
 | `simulate PROJECT [--requests N] [--fail JOB]` | Shows each decision for pretend requests |
 | `start` | Runs the coordinator until it is interrupted |
 | `worker MACHINE [--url URL] [--secret FILE]` | Runs the worker of one machine; it needs no `astronous.yaml` |
-| `submit PROJECT TITLE --done-when TEXT` | Sends a request. Also `--text` (`-` reads standard input), `--area`, `--after`, `--priority`, `--risk`, `--id` |
+| `submit PROJECT TITLE --done-when TEXT` | Sends a request; give `--done-when` once per criterion. Also `--text` (`-` reads standard input), `--area`, `--after`, `--priority`, `--risk`, `--id` |
 | `cancel REQUEST --reason TEXT` | Gives up on it; its agents are stopped |
 | `status [REQUEST]`, `status --project P --stage S` | The factory, one request, or a list |
 | `why REQUEST` | Every decision about it: rule, facts and reason |

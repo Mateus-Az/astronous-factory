@@ -150,9 +150,11 @@ Complete files: [web site](examples/web-site/astronous.yaml), [library](examples
 | Engine, coordinator, worker, adapters and the `astronous` command | On `main`, with tests on every push |
 | Rules and skills, sandbox, prepared copies, proof of findings | On `main`; each one works once its settings exist |
 | Code host, notices, signals, local panel | On `main`; the code host has only met an imitation of the service |
-| Quota forecast, lessons, context pack, decomposer, precheck, collision, visual check | On `main` with their own command; the running factory does not call them by itself yet |
+| Context pack, lessons | On `main`; every agent prompt uses them, a lesson once a person confirms it |
+| Decomposer | On `main`; off until a limit says which request is broad, and a person accepts every plan |
+| Quota ceilings, precheck, collision, visual check, cleanup | On `main`; the running factory uses each one once `astronous.yaml` declares it. Tested with invented projects only |
 | One request from start to `main` | Works with real agents on a small project, one machine and one provider; not proven yet on many machines |
-| 1,000 agents at the same time | The design target, not a result. Numbers will be in `docs/SCALE.md` with the method |
+| 1,000 agents at the same time | The design target. Measured with simulated agents only: numbers and method in [`docs/SCALE.md`](docs/SCALE.md) |
 
 ## Documentation
 

@@ -255,6 +255,26 @@ class PeopleTest(WorldTest):
         self.assertIn("Deliver what is ready", messages[0]["text"])
         self.assertEqual(worker.sync(receipts=[messages[0]["id"]])["messages"], [])
 
+    def test_agents_whose_requests_collide_hear_it_once_with_the_files(self) -> None:
+        worker = self.world.join()
+        for name in ("cart", "login"):
+            self.world.request(name, areas=[name])
+        self.world.run()
+        jobs = {job["spec"]["subject"]: job for job in worker.claim()}
+        pair = {"requests": ["request/cart", "request/login"], "files": ["src/cart.py"]}
+        with_base = {"requests": ["request/login"], "files": ["src/login.py"]}
+        for basis, value in (("one", [pair]), ("two", [pair, with_base]), ("three", [])):
+            fact = {"key": "repository/web-shop/collision.open", "value": value, "basis": basis}
+            worker.sync(facts=[fact])
+            self.world.run()
+        texts = {
+            subject: [item["text"] for item in worker.sync()["messages"] if item["key"] == job["key"]]
+            for subject, job in jobs.items()
+        }
+        self.assertEqual(len(texts["request/cart"]), 1)
+        self.assertIn("- request/login: src/cart.py", texts["request/cart"][0])
+        self.assertIn("- request/cart: src/cart.py\n- the base: src/login.py", texts["request/login"][1])
+
     def test_request_pages_do_not_skip_or_repeat(self) -> None:
         for number in range(150):
             self.world.request(f"r{number:03d}")
@@ -278,7 +298,8 @@ class BatchTest(WorldTest):
         worker.finish(only_job(self, world, worker), "exit", output={"reason": "red"})
         isolate = only_job(self, world, worker)
         self.assertEqual(isolate["spec"]["kind"], "isolate")
-        worker.finish(isolate, output={"result": "base_broken"})
+        reason = "the base fails without any member\nFAIL: test_price"
+        worker.finish(isolate, output={"result": "base_broken", "reason": reason})
         world.run()
         self.assertEqual(world.stage("request/one"), "batch")
         self.assertEqual(
@@ -286,6 +307,44 @@ class BatchTest(WorldTest):
         )
         observe_base(worker, "c" * 40)
         self.assertEqual(only_job(self, world, worker)["spec"]["subject"], "batch/b-2")
+
+    def test_base_that_fails_is_told_once_and_can_be_tried_again(self) -> None:
+        world = self.make_world()
+        worker = world.join()
+        observe_base(worker)
+        world.request("one")
+        worker.finish(only_job(self, world, worker), commit=commit(1), output={"status": "delivered"})
+        worker.finish(only_job(self, world, worker))
+        worker.finish(only_job(self, world, worker), output={"verdict": "approve"})
+        reason = "the base fails without any member\nFAIL: test_price"
+
+        def fail_the_base() -> list[str]:
+            worker.finish(only_job(self, world, worker), "exit", output={"reason": "red"})
+            isolate = only_job(self, world, worker)
+            worker.finish(isolate, output={"result": "base_broken", "reason": reason})
+            for _ in range(3):
+                world.run()
+                world.now += 400
+                worker.sync()
+            return [
+                item["reason"]
+                for item in world.ask("GET", "events")["items"]
+                if item["action"].startswith("alert:base")
+            ]
+
+        (told,) = fail_the_base()
+        self.assertIn("FAIL: test_price", told)
+        for shown in (
+            world.ask("GET", "requests/one")["reason"],
+            world.ask("GET", "requests/one/explain")["held"],
+            world.ask("GET", "status")["oldest_wait"]["reason"],
+        ):
+            self.assertIn(f"held: the base {'b' * 12} fails without any member", shown)
+            self.assertIn("astronous resume project web-shop", shown)
+        sent = world.ask("POST", "projects/web-shop/resume", {"by": "maintainer"})
+        self.assertEqual(sent["released"], 1)
+        self.assertEqual(world.ask("GET", "requests/one/explain")["held"], "")
+        self.assertEqual(len(fail_the_base()), 2)
 
     def test_group_that_waits_does_not_hold_the_next_one_back(self) -> None:
         train = {"max_isolated_batch": 1, "max_lanes": 1}

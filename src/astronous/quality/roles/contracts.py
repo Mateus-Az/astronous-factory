@@ -100,6 +100,20 @@ def _builder(
     return result
 
 
+# --- plan --------------------------------------------------------------------------------------
+
+
+def _plan(
+    role: Role, config: RolesConfig, data: dict[str, Any], expect: Expectations, errors: Errors
+) -> dict[str, Any]:
+    """Check the form only; whoever opens the slices checks them against the rules of the factory."""
+    result = _head(role, data, errors)
+    result["slices"] = records(data, "slices", ("title", "text"), errors)
+    if (result["verdict"] == "SPLIT") != (len(result["slices"]) > 1):
+        errors.append("SPLIT needs at least two slices and WHOLE has none")
+    return result
+
+
 # --- approver ----------------------------------------------------------------------------------
 
 
@@ -236,4 +250,4 @@ def _images(result: dict[str, Any], data: dict[str, Any], expect: Expectations, 
         )
 
 
-_CONTRACTS = {"review": _review, "builder": _builder, "approver": _approver}
+_CONTRACTS = {"review": _review, "builder": _builder, "approver": _approver, "plan": _plan}

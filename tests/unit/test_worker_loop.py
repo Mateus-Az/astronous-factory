@@ -527,6 +527,29 @@ class LeaseTest(LoopCase):
         self.assertNotEqual(after[0].value, before[0].value)
         self.assertEqual((after[1], after[1].value), (before[1], False))
 
+    def test_open_requests_that_do_not_fit_together_are_told_only_when_asked(self) -> None:
+        commits = []
+        for number, text in enumerate(("one\n", "two\n"), 1):
+            self.run_git("checkout", "--quiet", "--detach", self.commit)
+            (self.source / "shared.txt").write_text(text)
+            self.run_git("add", "shared.txt")
+            self.run_git("commit", "--quiet", "--message", f"work {number}")
+            self.run_git("branch", f"work-{number}")
+            commits.append({"subject": f"request/r-{number}", "commit": self.run_git("rev-parse", "HEAD")})
+        item = {"project": "p", "repository": str(self.source), "base": "origin/main", "commits": commits}
+        watch = RepositoryWatch(Repositories(self.home / "repositories"))
+        self.assertNotIn("collision.open", str(watch.observe(item)))
+        item["collision"] = {}
+        found = watch.observe(item)[-1]
+        self.assertEqual(found.key, "repository/p/collision.open")
+        self.assertEqual(found.value, [{"requests": ["request/r-1", "request/r-2"], "files": ["shared.txt"]}])
+        with mock.patch("astronous.worker.collisions.scan") as scan:
+            self.assertEqual(watch.observe(item)[-1], found)
+        scan.assert_not_called()
+        solved = watch.observe({**item, "commits": commits[1:]})[-1]
+        self.assertEqual(solved.value, [])
+        self.assertNotEqual(solved.basis, found.basis)
+
     def test_a_merge_is_proved_at_once_and_not_at_the_next_round(self) -> None:
         self.run_git("checkout", "--quiet", "--detach")
         self.run_git("commit", "--quiet", "--allow-empty", "--message", "second")

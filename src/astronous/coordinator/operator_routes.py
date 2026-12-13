@@ -11,12 +11,14 @@ from astronous.coordinator.active import activate
 from astronous.coordinator.api import Call, Reply, Role, Route, read_number, read_text
 from astronous.coordinator.capacity import all_limits
 from astronous.coordinator.errors import RefusalError, invalid, not_found
+from astronous.coordinator.held_groups import release_groups
 from astronous.coordinator.jobs import UNTIL_A_PERSON
 from astronous.coordinator.people import Answer, answer
 from astronous.coordinator.replay import replay
 from astronous.coordinator.reports import read_report
 from astronous.coordinator.runtime import Runtime
 from astronous.coordinator.snapshot import read_fleet
+from astronous.coordinator.splitting import open_accepted
 from astronous.coordinator.store import Change
 
 LONGEST_WAIT_S = 20.0
@@ -41,6 +43,7 @@ class OperatorRoutes:
             ("POST", "/v1/accounts/{account}/resume", self.resume_account),
             ("POST", "/v1/machines/{machine}/drain", self.drain_machine),
             ("POST", "/v1/machines/{machine}/resume", self.resume_machine),
+            ("POST", "/v1/projects/{project}/resume", self.resume_project),
             ("POST", "/v1/config/reload", self.reload),
             ("POST", "/v1/flows/{flow_hash}/activate", self.activate_flow),
             ("GET", "/v1/evidence/{sha256}", self.show_evidence),
@@ -95,8 +98,13 @@ class OperatorRoutes:
             note=str(call.body.get("note") or ""),
             members=tuple(f"request/{item.removeprefix('request/')}" for item in members),
         )
-        flows = self._runtime.active.flows
-        self._runtime.store.change_durably(lambda change: answer(change, flows, given))
+        active = self._runtime.active
+
+        def record(change: Change) -> None:
+            answer(change, active.flows, given)
+            open_accepted(change, active, question)
+
+        self._runtime.store.change_durably(record)
         return Reply(200, {"id": question, "answer": given.answer})
 
     def pause_account(self, call: Call, account: str) -> Reply:
@@ -110,6 +118,14 @@ class OperatorRoutes:
 
     def resume_machine(self, call: Call, machine: str) -> Reply:
         return self._set_machine(call, machine, "active")
+
+    def resume_project(self, call: Call, project: str) -> Reply:
+        """Try the groups again whose base failed, for example because a machine was the cause."""
+        read_text(call.body, "by")
+        if project not in self._runtime.active.configuration.projects:
+            raise not_found(f"project {project}")
+        released = self._runtime.store.change(lambda change: release_groups(change, project))
+        return Reply(200, {"id": project, "released": released})
 
     def reload(self, call: Call) -> Reply:
         """Read the file again and use it, or say everything that is wrong with it and change nothing."""

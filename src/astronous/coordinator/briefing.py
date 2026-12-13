@@ -1,0 +1,106 @@
+"""Collects what an agent should know besides its request: how earlier tries ended, what was delivered and what it judged.
+
+Reads only, and only about the request that is ordered.
+"""
+
+import itertools
+import json
+import sqlite3
+import time
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from astronous.coordinator.confirmed_lessons import find_lessons
+from astronous.coordinator.nearness import places_of
+from astronous.coordinator.orders import split_key
+from astronous.coordinator.results import LOGIN, QUOTA
+from astronous.coordinator.rows import SubjectRow
+from astronous.engine.actions import Action, ActionKind
+
+_MOST_ATTEMPTS = 3
+_TEACHES_NOTHING = frozenset({QUOTA, LOGIN, "lost", "launch"})
+"""Causes that say nothing about the work, so the next agent does not pay to read them."""
+_DELIVERED = ("summary", "criteria_met", "test_proofs", "risks")
+"""Parts of a builder's answer that a reviewer compares with the change."""
+
+
+def read_briefing(
+    connection: sqlite3.Connection, action: Action, subject: SubjectRow | None, *, goes_on: bool
+) -> dict[str, Any]:
+    """Return what goes into the input of an ordered agent, without what would be empty.
+
+    Args:
+        goes_on: The agent opens its last conversation again, so what it was told there is marked as `given`.
+    """
+    if action.kind is not ActionKind.START_AGENT:
+        return {}
+    rows = connection.execute(
+        "SELECT slot, status, cause, reason, ended_at, spec, result FROM jobs "
+        "WHERE subject = ? AND kind = ? ORDER BY rank DESC",
+        (action.subject, str(ActionKind.START_AGENT)),
+    ).fetchall()
+    mine = [row for row in rows if row["slot"] == split_key(action)[0]]
+    failed = _failed_since_last_answer(mine)
+    found: dict[str, Any] = {"attempts": failed} if failed else {}
+    if action.arguments.get("item"):
+        return found | {"delivery": _last_delivery(rows), **_last_review(mine)}
+    lessons = find_lessons(connection, places_of(subject)) if subject and subject.plan else []
+    if lessons:
+        known = {item["id"] for item in _last_input(mine).get("lessons") or ()} if goes_on else set()
+        found["lessons"] = [{**lesson, "given": lesson["id"] in known} for lesson in lessons]
+    return found
+
+
+def _last_input(rows: Sequence[sqlite3.Row]) -> dict[str, Any]:
+    return (json.loads(rows[0]["spec"]).get("input") or {}) if rows else {}
+
+
+def _last_output(rows: Sequence[sqlite3.Row]) -> dict[str, Any]:
+    """Return what the builder said when it delivered last."""
+    built = next((row for row in rows if row["status"] == "finished" and _is_builder(row)), None)
+    return (json.loads(built["result"] or "{}").get("output") or {}) if built else {}
+
+
+def _failed_since_last_answer(rows: Sequence[sqlite3.Row]) -> list[dict[str, str]]:
+    """Return the newest tries that gave no answer, oldest first. Their reason keeps the next one from repeating it."""
+    failed = itertools.takewhile(lambda row: row["status"] != "finished", rows)
+    telling = [row for row in failed if row["reason"] and row["cause"] not in _TEACHES_NOTHING]
+    return [
+        {
+            "time": time.strftime("%H:%M", time.gmtime(row["ended_at"])),
+            "provider": json.loads(row["spec"])["provider"],
+            "outcome": row["cause"],
+            "reason": row["reason"],
+        }
+        for row in reversed(telling[:_MOST_ATTEMPTS])
+    ]
+
+
+def _last_delivery(rows: Sequence[sqlite3.Row]) -> str:
+    output = _last_output(rows)
+    return "\n".join(f"{name}: {_describe(output[name])}" for name in _DELIVERED if output.get(name))
+
+
+def _last_review(rows: Sequence[sqlite3.Row]) -> dict[str, Any]:
+    """Return the commit this role judged before, and what it found there instead of what sent the work back last."""
+    judged = next((row for row in rows if row["status"] == "finished"), None)
+    if judged is None:
+        return {}
+    commit = json.loads(judged["spec"])["workspace"]["start_commit"]
+    verdict = (json.loads(judged["result"] or "{}").get("output") or {}).get("verdict", "")
+    findings = (
+        [{"fact": "your verdict", "value": verdict, "reason": judged["reason"]}] if judged["reason"] else []
+    )
+    return {"reviewed": commit, "findings": findings}
+
+
+def _is_builder(row: sqlite3.Row) -> bool:
+    return bool(json.loads(row["spec"]).get("access") == "write")
+
+
+def _describe(value: object) -> str:
+    if isinstance(value, Mapping):
+        return "; ".join(f"{name}: {item}" for name, item in value.items() if item)
+    if isinstance(value, list | tuple):
+        return "".join(f"\n- {_describe(item)}" for item in value)
+    return str(value)

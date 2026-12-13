@@ -60,9 +60,9 @@ def raw(data: dict[str, Any], before: str = "free text\n```json\n", after: str =
 
 
 class ConfigurationTest(TemporaryDirectoryTest):
-    def test_defaults_define_five_roles_and_only_the_builder_edits(self) -> None:
+    def test_defaults_define_six_roles_and_only_the_builder_edits(self) -> None:
         names = list(self.config.roles)
-        self.assertEqual(names, ["builder", "code", "image", "network", "approver"])
+        self.assertEqual(names, ["builder", "planner", "code", "image", "network", "approver"])
         editors = [role.name for role in self.config.roles.values() if not role.read_only]
         self.assertEqual(editors, ["builder"])
 

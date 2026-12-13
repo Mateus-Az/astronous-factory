@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from astronous.coordinator.errors import invalid
+from astronous.coordinator.slices import PLAN_RESULT, PLANNER, describe_slices, read_slices
 from astronous.engine.facts import JsonValue
 
 OK = "ok"
@@ -61,6 +62,8 @@ class Ending:
     """Name to value and reason."""
     commit: str = ""
     """The new commit of the subject, when the job made one."""
+    files: tuple[str, ...] = ()
+    """What the whole change of a delivery touches, as its worker saw it."""
 
 
 def parse_result(data: Any) -> Result:
@@ -109,7 +112,18 @@ def read_ending(spec: Mapping[str, Any], result: Result) -> Ending:
 
 
 def _read_agent(spec: Mapping[str, Any], result: Result) -> Ending:
+    if spec["job"] == PLANNER:
+        return _read_plan(spec, result)
     return _read_review(spec, result) if spec["access"] == "read" else _read_delivery(spec, result)
+
+
+def _read_plan(spec: Mapping[str, Any], result: Result) -> Ending:
+    if result.output.get("verdict") == "whole":
+        return Ending("finished", OK, "", {PLAN_RESULT: ("whole", "")})
+    slices, errors = read_slices(spec["input"]["title"], result.output.get("slices"), spec.get("rules"))
+    if errors:
+        return _invalid("; ".join(errors)[:MAX_REASON])
+    return Ending("finished", OK, "", {PLAN_RESULT: ("split", describe_slices(slices))})
 
 
 def _read_delivery(spec: Mapping[str, Any], result: Result) -> Ending:
@@ -122,7 +136,12 @@ def _read_delivery(spec: Mapping[str, Any], result: Result) -> Ending:
         return _invalid("the agent delivered no commit")
     if result.commit == spec["workspace"]["start_commit"]:
         return _invalid("the delivered commit is the one the work started from")
-    return Ending("finished", OK, "", {"delivery.status": ("delivered", "")}, result.commit)
+    return Ending("finished", OK, "", {"delivery.status": ("delivered", "")}, result.commit, _files(result))
+
+
+def _files(result: Result) -> tuple[str, ...]:
+    found = result.output.get("files")
+    return tuple(map(str, found)) if isinstance(found, list) else ()
 
 
 def _read_review(spec: Mapping[str, Any], result: Result) -> Ending:

@@ -45,16 +45,49 @@ def assemble(
     warnings: list[str] = []
     limit = _round_limit(config, request)
     blocks = [(name, _SECTIONS[name](request, config, warnings)) for name in role.sections]
-    if request.round_number >= 2:
-        blocks.append(("PREVIOUS_ROUND", _previous_round_text(request, warnings)))
-    blocks = [(name, text) for name, text in blocks if text]
-    nonce = _free_nonce(make_nonce, [text for _, text in blocks])
-    parts = [texts.body.rstrip(), "\n---\n" + _data_rules(nonce)]
-    parts += [_render(name, text, nonce) for name, text in blocks]
+    blocks += _what_is_known(request, warnings)
+    parts = [texts.body.rstrip(), *_data(blocks, make_nonce)]
     parts += _instructions(role, request, limit, warnings)
     parts.append("## Response format (required)\n" + texts.response_format)
     tools = _tools(config, role, request)
     return Assembly(role.name, request.round_number, role.read_only, tools, "\n".join(parts), tuple(warnings))
+
+
+def assemble_next(
+    config: RolesConfig, request: PromptRequest, full_prompt: str, make_nonce: Callable[[], str]
+) -> Assembly:
+    """Return only what changed, for a conversation that already received the prompt of `assemble`.
+
+    Args:
+        full_prompt: The file with the whole prompt, for an agent whose program dropped the start of the conversation.
+
+    Raises:
+        RoleError: The role is unknown, or no free marker could be found for the data.
+    """
+    role = config.role(request.role)
+    warnings: list[str] = []
+    blocks = [("CONTEXT", _context(request, config, warnings)), *_what_is_known(request, warnings)]
+    parts = [
+        f"# Role: {role.name}\n\nGo on with this work. Your role, the criteria and the answer format did not change; "
+        f"`{full_prompt}` repeats them, so read it only if you no longer have them.",
+        *_data(blocks, make_nonce),
+        *_instructions(role, request, _round_limit(config, request), warnings),
+    ]
+    tools = _tools(config, role, request)
+    return Assembly(role.name, request.round_number, role.read_only, tools, "\n".join(parts), tuple(warnings))
+
+
+def _what_is_known(request: PromptRequest, warnings: list[str]) -> list[tuple[str, str]]:
+    blocks = [("PACK", request.pack_text)]
+    if request.round_number >= 2:
+        blocks.append(("PREVIOUS_ROUND", _previous_round_text(request, warnings)))
+    return blocks
+
+
+def _data(blocks: Sequence[tuple[str, str]], make_nonce: Callable[[], str]) -> list[str]:
+    filled = [(name, text) for name, text in blocks if text]
+    nonce = _free_nonce(make_nonce, [text for _, text in filled])
+    return ["\n---\n" + _data_rules(nonce), *(_render(name, text, nonce) for name, text in filled)]
 
 
 def _round_limit(config: RolesConfig, request: PromptRequest) -> int:
@@ -154,14 +187,17 @@ def _delivery(request: PromptRequest, config: RolesConfig, warnings: list[str]) 
 
 def _diff(request: PromptRequest, config: RolesConfig, warnings: list[str]) -> str:
     diff, limit = request.diff_text, config.limits.max_diff_chars
+    head = f"{request.diff_from or request.base or 'base'}...{request.tip_sha[:12]}"
     if not diff:
         warnings.append(NO_DIFF_WARNING)
-        return f"{request.base or 'base'}...{request.tip_sha[:12]}\n(missing)"
+        return f"{head}\n(missing)"
+    if request.diff_from:
+        head += f" (only what came after the reviewed commit; the whole change is in {request.diff_path})"
     if len(diff) > limit:
         warnings.append(f"diff truncated at {limit} of {len(diff)} characters")
         rest = request.diff_path or "(not given)"
         diff = f"{diff[:limit]}\n[... truncated; the rest is in {rest}, read it with an offset]"
-    return f"{request.base or 'base'}...{request.tip_sha[:12]}\n{diff}"
+    return f"{head}\n{diff}"
 
 
 def _out_of_scope(request: PromptRequest, config: RolesConfig, warnings: list[str]) -> str:

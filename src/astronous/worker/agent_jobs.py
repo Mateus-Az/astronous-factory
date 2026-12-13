@@ -1,7 +1,10 @@
 """Runs one agent in its own tree and turns what it left into an answer. What it printed is never an answer."""
 
 import json
+import logging
+import os
 import shutil
+import subprocess
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -14,11 +17,27 @@ from astronous.worker.context import JobContext, run
 from astronous.worker.copies import Place
 from astronous.worker.isolation import Enforced, Grants, own_program, read_enforced, sandboxed
 from astronous.worker.model import Outcome, answered, failed
-from astronous.worker.prompt import MESSAGES, OUTBOX, OUTPUT_FILE, build_prompt
+from astronous.worker.pack import pack_for
+from astronous.worker.prompt import (
+    MESSAGES,
+    OUTBOX,
+    OUTPUT_FILE,
+    WHOLE_CHANGE,
+    Material,
+    build_next_prompt,
+    build_prompt,
+    message_command,
+)
 from astronous.worker.proof import settle_review
 from astronous.worker.workspace import retried
 
+LOG = logging.getLogger(__name__)
 _MAX_OUTPUT_BYTES = 1 << 20
+_TRY_S = 30.0
+_STAGES = {"builder": "build", "plan": "plan"}
+"""Contract to the stage that rules of the owner name; every other contract judges a change, in `review`."""
+_MOST_FILES = 100
+"""Changed files a delivery names, so that a mechanical change does not fill the tables of the coordinator."""
 _REPORT = "sandbox.json"
 _REVIEW_ANSWERS = {"APPROVE": "approve", "CHANGES": "changes", "DOUBT": "unsure", "ESCALATE": "unsure"}
 
@@ -71,10 +90,6 @@ def _prepare(context: JobContext) -> Assignment:
         place = context.tools.copies.place_of(job.project, tree.resolve(), commit)
     else:
         place = context.check_out(commit, tree, has_work=_is_builder(context))
-    reviews = not _is_builder(context) and bool(job.place.expected_base)
-    if reviews:
-        context.repository.require([job.place.expected_base])
-    diff = context.repository.diff(job.place.expected_base, commit) if reviews else ""
     output, messages = context.path / OUTPUT_FILE, context.path / MESSAGES
     messages.mkdir(parents=True, exist_ok=True)
     output.unlink(missing_ok=True)
@@ -83,19 +98,72 @@ def _prepare(context: JobContext) -> Assignment:
     environment = {**place.environment, **own}
     if context.settings.sandbox:
         environment |= context.repository.identity()
+    grants = _grants(context, account_home, place, tuple(environment))
+    material = Material(context.path, reads_messages=_reads_messages(context, tree.resolve(), grants))
     return Assignment(
         directory=tree.resolve(),
-        input=build_prompt(job, context.tools.roles, context.path, diff)
-        + _owner_rules(context, tree)
-        + _not_prepared(place),
+        input=_prompt(context, tree, material, has_conversation=bool(session)) + _not_prepared(place),
         session=session,
         model=job.model,
         effort=job.effort,
         account_home=account_home,
         memory=int(job.uses.get("memory", 0)),
-        wrap=(*context.settings.wrap, *_sandbox(context, account_home, place, tuple(environment))),
+        wrap=(*context.settings.wrap, *_sandbox(context, grants, _REPORT)),
         environment=environment,
     )
+
+
+def _reads_messages(context: JobContext, tree: Path, grants: Grants) -> bool:
+    """Try the command of the messages where the agent will run, on an empty folder and without its variables."""
+    command = message_command(context.path / OUTBOX / "no-messages")
+    try:
+        tried = subprocess.run(
+            [*_sandbox(context, replace(grants, variables=()), "sandbox-messages.json"), *command],
+            cwd=tree,
+            env={"PATH": os.environ.get("PATH", os.defpath)},
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=_TRY_S,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        LOG.warning("agents of %s get no messages: %s", context.job.key, error)
+        return False
+    if tried.returncode:
+        detail = tried.stderr.decode(errors="replace").strip()[-300:]
+        LOG.warning("agents of %s get no messages: %s", context.job.key, detail)
+    return not tried.returncode
+
+
+def _prompt(context: JobContext, tree: Path, material: Material, *, has_conversation: bool) -> str:
+    """Write the prompt. A conversation that goes on knows its task and its tree, so it only reads what is new."""
+    job, roles = context.job, context.tools.roles
+    has_conversation = has_conversation and bool(context.settings.adapters[job.adapter].resume)
+    reads_tree = not _is_reviewer(context) and not has_conversation
+    material = replace(
+        material,
+        pack=pack_for(context, tree.resolve() if reads_tree else None),
+        orders=_owner_rules(context, tree),
+    )
+    if _is_reviewer(context) and job.place.expected_base:
+        material = _with_diff(context, material)
+    return (build_next_prompt if has_conversation else build_prompt)(job, roles, material)
+
+
+def _with_diff(context: JobContext, material: Material) -> Material:
+    """Show a reviewer the change or, when it judged an earlier commit of it, what came after that."""
+    place, repository = context.job.place, context.repository
+    repository.require([place.expected_base])
+    diff = repository.diff(place.expected_base, place.start_commit)
+    if diff:
+        (context.path / WHOLE_CHANGE).write_text(diff, encoding="utf-8")
+    reviewed = str(context.job.input.get("reviewed") or "")
+    if reviewed and repository.contains(place.start_commit, reviewed):
+        after = repository.diff(reviewed, place.start_commit)
+        # After a merge of the base the rest of the project is in it too, and the whole change is the shorter text.
+        if after and len(after) < len(diff):
+            return replace(material, diff=after, diff_from=reviewed)
+    return replace(material, diff=diff)
 
 
 def _not_prepared(place: Place) -> str:
@@ -105,19 +173,20 @@ def _not_prepared(place: Place) -> str:
     return f"\n## Dependencies\nThey are not installed here. What the installer said, as data:\n{json.dumps(place.problem)}\n"
 
 
-def _sandbox(
-    context: JobContext, account_home: str, place: Place, variables: tuple[str, ...]
-) -> tuple[str, ...]:
+def _grants(context: JobContext, account_home: str, place: Place, variables: tuple[str, ...]) -> Grants:
     """Let the agent use its tree, its outbox and its login. The objects of the shared repository are only read."""
     definition = context.settings.adapters[context.job.adapter]
     input_file = (context.path / "input.txt",) if definition.input is InputMode.FILE else ()
-    grants = Grants(
+    return Grants(
         read=(*own_program(), context.repository.path / "objects", *input_file, *place.readable),
         write=(context.path / OUTBOX, *((Path(account_home),) if account_home else ()), *place.writable),
         variables=(*definition.environment, *variables),
     )
+
+
+def _sandbox(context: JobContext, grants: Grants, report: str) -> tuple[str, ...]:
     role = "builder" if _is_builder(context) else "reviewer"
-    return sandboxed(context, role, context.path / _REPORT, grants)
+    return sandboxed(context, role, context.path / report, grants)
 
 
 def _owner_rules(context: JobContext, tree: Path) -> str:
@@ -126,7 +195,7 @@ def _owner_rules(context: JobContext, tree: Path) -> str:
     request = Request(
         project=job.project,
         role=job.role,
-        stage="build" if _is_builder(context) else "review",
+        stage=_STAGES.get(_contract(context), "review"),
         paths=tuple(str(area) for area in job.input.get("areas") or ()),
         provider=job.provider,
     )
@@ -152,7 +221,7 @@ def _adopt_session_tree(context: JobContext, tree: Path) -> str:
 
 
 def _judge(context: JobContext, seen: Observation, values: dict[str, Any]) -> Outcome:
-    expected = "" if _is_builder(context) else context.job.place.start_commit
+    expected = context.job.place.start_commit if _is_reviewer(context) else ""
     path = context.path / OUTPUT_FILE
     if not path.is_file() or path.stat().st_size > _MAX_OUTPUT_BYTES:
         return _invalid(seen, "the agent ended without a usable answer in $ASTRONOUS_OUTPUT", values)
@@ -160,6 +229,10 @@ def _judge(context: JobContext, seen: Observation, values: dict[str, Any]) -> Ou
     checked = validate_output(context.tools.roles, context.job.role, raw, Expectations(tip_sha=expected))
     if checked.normalized is None:
         return _invalid(seen, "; ".join(checked.errors), values)
+    if _contract(context) == "plan":
+        return answered(
+            Cause.OK, {**checked.normalized, "verdict": checked.normalized["verdict"].lower()}, **values
+        )
     if not _is_builder(context):
         try:
             verdict = settle_review(context, raw, checked.normalized)
@@ -183,7 +256,10 @@ def _judge_build(
         return answered(Cause.OK, output, commit=work.commit, **values)
     if not work.commit:
         return _invalid(seen, "the agent says it is ready but committed nothing", values)
-    return answered(Cause.OK, {"status": "delivered", **verdict}, commit=work.commit, **values)
+    place = context.job.place
+    files = context.repository.changed_files(work.commit, (place.expected_base, place.start_commit))
+    output = {"status": "delivered", **verdict, "files": files[:_MOST_FILES]}
+    return answered(Cause.OK, output, commit=work.commit, **values)
 
 
 def _unfinished(context: JobContext, seen: Observation, values: dict[str, Any]) -> Outcome:
@@ -228,8 +304,16 @@ def _review(verdict: dict[str, Any]) -> dict[str, Any]:
     return {**verdict, "verdict": _REVIEW_ANSWERS[verdict["verdict"]]}
 
 
+def _contract(context: JobContext) -> str:
+    return context.tools.roles.role(context.job.role).contract
+
+
 def _is_builder(context: JobContext) -> bool:
-    return context.tools.roles.role(context.job.role).contract == "builder"
+    return _contract(context) == "builder"
+
+
+def _is_reviewer(context: JobContext) -> bool:
+    return _contract(context) not in _STAGES
 
 
 def _tree(context: JobContext) -> Path:

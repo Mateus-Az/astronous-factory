@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from astronous.config.model import Configuration
 from astronous.coordinator.batches import members_changed, ready_batch
 from astronous.coordinator.rows import REQUEST, SubjectRow, select_facts, select_subjects
+from astronous.coordinator.slices import PLAN_RESULT, is_broad
 from astronous.engine.facts import Fact, FactStatus, declared_job
 from astronous.engine.flow import Flow
 from astronous.engine.state.settings import Settings
@@ -51,6 +52,7 @@ class FactReader:
         keys = {f"project/{row.project}/base.commit" for row in self.rows.values()}
         for row in self.rows.values():
             keys |= {f"{row.id}/verdict.{role}" for role in self._reviewers(row)}
+            keys.add(f"{row.id}/{PLAN_RESULT}")
         return keys
 
     def _read(self, subject: str, name: str) -> Fact:
@@ -86,6 +88,11 @@ class FactReader:
         basis = f"r{row.round}"
         if not row.plan.get("done_when"):
             return self._known("refused", basis, "it does not say when it is done")
+        # A flow from before the planner has no way out for a broad request.
+        has_planner = PLAN_RESULT in self.flows[row.project].facts
+        is_planned = f"{subject}/{PLAN_RESULT}" in self._stored
+        if has_planner and not is_planned and is_broad(row, self.configuration.rules.get("decomposer")):
+            return self._known("broad", basis)
         return self._known("accepted", basis)
 
     def _open_dependencies(self, subject: str) -> Fact:
@@ -163,7 +170,7 @@ class FactReader:
         """Report a paid machine that does nothing, once per idle period."""
         name = subject.partition("/")[2]
         query = (
-            "SELECT lease_until, (SELECT max(ended_at) FROM jobs WHERE machine = machines.id) AS ended, "
+            "SELECT lease_until, (SELECT max(ended_at) FROM jobs WHERE machine = machines.id AND ended_at > 0) AS ended, "
             "EXISTS (SELECT 1 FROM jobs WHERE machine = machines.id AND status = 'queued') "
             "OR EXISTS (SELECT 1 FROM jobs WHERE machine = machines.id AND status = 'leased') AS open "
             "FROM machines WHERE id = ?"

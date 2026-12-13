@@ -7,8 +7,11 @@ from pathlib import Path
 from typing import Any
 
 from astronous.safety.loop_guard import Action, Event, LoopGuard
-from astronous.worker.workspace import Repositories
+from astronous.worker.collisions import CollisionWatch
+from astronous.worker.workspace import Repositories, Repository
 
+_MOST_FILES = 1000
+"""Files a moved base names; agents hear only of those where they work."""
 _ADVICE = {Action.INTERRUPT: "stop", Action.ESCALATE: "escalate", Action.HALT: "escalate"}
 
 
@@ -81,10 +84,11 @@ class _Seen:
 
 
 class RepositoryWatch:
-    """Answers, for each watched repository, where its base is and which commits it already contains."""
+    """Answers, for each watched repository, where its base is, which commits it contains and which ones collide."""
 
     def __init__(self, repositories: Repositories) -> None:
         self._repositories = repositories
+        self._collisions = CollisionWatch()
         self._seen: dict[str, _Seen] = {}
 
     def observe(self, item: Mapping[str, Any]) -> list[Fact]:
@@ -119,7 +123,21 @@ class RepositoryWatch:
             )
             for (subject, commit), merged in seen.answered.items()
         ]
-        return facts
+        collisions = self._collisions.find(item, repository, base)
+        if collisions:
+            facts.append(Fact(f"repository/{project}/collision.open", collisions[0], basis=collisions[1]))
+        return facts + _moved_base(project, repository, str(item.get("base_commit") or ""), base)
+
+
+def _moved_base(project: str, repository: Repository, known: str, base: str) -> list[Fact]:
+    """Return what changed since the commit the coordinator knows. Nothing when the branch was rewritten instead."""
+    if known in ("", base):
+        return []
+    repository.require([base])
+    if not repository.contains(base, known):
+        return []
+    files = repository.changed_files(base, [known])[:_MOST_FILES]
+    return [Fact(f"project/{project}/base.files", files, basis=base)]
 
 
 @dataclass(frozen=True)

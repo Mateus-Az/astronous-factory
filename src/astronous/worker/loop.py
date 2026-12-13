@@ -23,6 +23,7 @@ from astronous.worker.model import MachineSettings, failed
 from astronous.worker.parts import Parts, installed_version
 from astronous.worker.pauses import Pauses
 from astronous.worker.prompt import MESSAGES
+from astronous.worker.quota import QuotaQuestions, to_notes
 from astronous.worker.sensors import free_capacity, is_below_reserve
 
 LOG = logging.getLogger(__name__)
@@ -61,6 +62,7 @@ class Machine:
         """Set when this machine may be able to take work that it could not take before."""
         self.holds = Holds()
         self.holds.use(self._settings.hold)
+        self._quota = QuotaQuestions(parts.tools.quota, self._clock)
         self.jobs = HeldJobs(parts.tools, parts.spool, self._holds_lease, self._job_ended)
 
     @property
@@ -135,6 +137,11 @@ class Machine:
             self.wake.set()
             self.room.set()
 
+    def ask_quota(self) -> None:
+        """Find out how much of each account is used, where an adapter declares a program for it."""
+        if self._quota.ask(self._settings):
+            self.wake.set()
+
     def seconds_to_next_beat(self) -> float:
         return self.heartbeat_s if self.is_joined else RETRY_S
 
@@ -169,7 +176,7 @@ class Machine:
     def _sync(self, connection: Connection) -> None:
         parts, sent_at = self._parts, self._clock()
         facts, receipts, pauses = parts.board.waiting(), parts.mailbox.receipts(), self._pauses.waiting()
-        results = parts.spool.ready()
+        results, quota = parts.spool.ready(), parts.tools.quota.waiting()
         tokens = [item["token"] for item in self.jobs.holding() + parts.spool.unanswered()]
         answer = connection.sync(
             {
@@ -179,7 +186,7 @@ class Machine:
                 "holding": sorted(set(tokens)),
                 "results": results,
                 "facts": [fact.to_dict(sent_at - seen_at) for fact, seen_at in facts],
-                "accounts": [pause.to_dict(sent_at) for pause in pauses],
+                "accounts": [*(pause.to_dict(sent_at) for pause in pauses), *to_notes(quota, sent_at)],
                 "receipts": receipts,
             }
         )
@@ -187,6 +194,7 @@ class Machine:
         parts.board.sent(fact for fact, _ in facts)
         parts.mailbox.reported(receipts)
         self._pauses.sent(pauses)
+        parts.tools.quota.sent(quota)
         self._take_orders(answer)
         if answer.get("accepted") and parts.spool.ready():
             self.wake.set()

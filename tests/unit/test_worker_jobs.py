@@ -9,6 +9,7 @@ import unittest
 from datetime import date
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 from astronous.adapters import AdapterDefinition, Cause, parse_definition
 from astronous.knowledge.rulebook import OwnerRules
@@ -19,10 +20,12 @@ from astronous.safety.secrets_gate import Gate
 from astronous.safety.secrets_gate import load_settings as load_secret_rules
 from astronous.worker.context import JobContext, StoppedError, Tools
 from astronous.worker.copies import Copies
+from astronous.worker.facts import RepositoryWatch
 from astronous.worker.folders import JobFolders, SessionTrees
 from astronous.worker.jobs import perform
 from astronous.worker.lease import boot_clock
 from astronous.worker.model import Job, MachineSettings, Outcome
+from astronous.worker.quota import QuotaBoard
 from astronous.worker.supervise import StopSignal
 from astronous.worker.workspace import Repositories
 
@@ -40,6 +43,7 @@ AGENT = {
     "environment": {"SCRIPT": ""},
     "session": {"field": "session"},
     "quota": {"event": {"type": "limit"}, "pause": "1h"},
+    "quota_reading": {"windows": {"week": {"event": {"type": "limits"}, "used": "used"}}},
 }
 
 
@@ -77,6 +81,7 @@ class JobCase(unittest.TestCase):
             digest=DIGEST,
             owner=OwnerRules(self.root / "home"),
             settler=Settler(build_settings(), ROLES, {"ASTRONOUS_HOME": str(self.root / "home")}),
+            quota=QuotaBoard(),
             clock=boot_clock,
             wall_clock=time.time,
         )
@@ -146,7 +151,7 @@ class AgentJobTest(JobCase):
     def test_a_builder_delivers_its_commit_on_a_branch_of_its_own(self) -> None:
         outcome = self.build(self.add("b.txt") + self.answer(READY))
         self.assertTrue(outcome.finished, outcome.output)
-        self.assertEqual(outcome.output["status"], "delivered")
+        self.assertEqual((outcome.output["status"], outcome.output["files"]), ("delivered", ["b.txt"]))
         self.assertEqual(self.tip("astronous/r-1/token-01-abcdefg"), outcome.commit)
         self.assertNotEqual(outcome.commit, self.base)
 
@@ -167,6 +172,25 @@ class AgentJobTest(JobCase):
         self.assertIn("b.txt:1", outcome.output["reason"])
         self.assertNotIn(key, json.dumps(outcome.output))
         self.assertEqual(self.tip("astronous/"), "")
+
+    def test_a_planner_returns_its_slices_and_may_leave_no_commit(self) -> None:
+        slices = [{"key": name, "title": name, "text": "do it", "areas": [name]} for name in ("a", "b")]
+        answer = self.answer({"verdict": "SPLIT", "summary": "two parts", "slices": slices})
+        outcome = self.build('cat >"$ASTRONOUS_OUTPUT.prompt"; ' + answer, role="planner", access="read")
+        self.assertEqual((outcome.cause, outcome.output["verdict"]), (Cause.OK, "split"), outcome.output)
+        self.assertEqual(outcome.output["slices"], slices)
+        self.assertEqual(outcome.commit, "")
+        (prompt,) = (path.read_text() for path in self.root.glob("work/*/outbox/output.json.prompt"))
+        self.assertIn("# Role: planner", prompt)
+        self.assertNotIn("[[DIFF]]", prompt)
+
+    def test_a_plan_of_one_slice_is_no_split(self) -> None:
+        slices = [{"key": "a", "title": "a", "text": "do it"}]
+        outcome = self.build(
+            self.answer({"verdict": "SPLIT", "summary": "s", "slices": slices}), role="planner"
+        )
+        self.assertIs(outcome.cause, Cause.INVALID_OUTPUT)
+        self.assertIn("at least two slices", outcome.output["reason"])
 
     def test_a_blocked_builder_asks_one_question(self) -> None:
         question = {"question": "Which?", "options": ["x", "y"], "recommended": "x", "reason": "smaller"}
@@ -190,6 +214,14 @@ class AgentJobTest(JobCase):
         )
         self.assertTrue(second.finished, second.output)
         self.assertEqual(git(self.remote, "show", f"{second.commit}:resumed"), "s-1")
+
+    def test_quota_an_agent_mentions_is_known_while_it_works(self) -> None:
+        with mock.patch.object(self.tools.quota, "add") as add:
+            add.side_effect = lambda *_: self.stop.request("the test has seen it")
+            outcome = self.build('echo \'{"type":"limits","used":47}\'; exec sleep 60')
+        self.assertIs(outcome.cause, Cause.STOPPED)
+        account, readings, _ = add.call_args.args
+        self.assertEqual((account, readings["week"].used_percent), ("account-a", 47.0))
 
     def test_a_session_of_another_account_is_not_resumed(self) -> None:
         first = self.build('echo \'{"session":"s-1"}\'; echo draft >draft; exit 1')
@@ -252,9 +284,57 @@ class CommandJobTest(JobCase):
         # The next builder reads the reason alone, so what was wrong has to be in it.
         self.assertIn("a.txt is wrong", outcome.output["reason"])
 
+    def test_step_that_says_its_machine_failed_is_no_answer_and_shows_its_last_lines(self) -> None:
+        outcome = self.check("echo 'build-host does not answer'; exit 75", unavailable=[2, 75])
+        self.assertEqual((outcome.finished, outcome.cause), (False, Cause.LAUNCH))
+        self.assertEqual(outcome.output["steps"][0]["status"], "unavailable")
+        self.assertIn("build-host does not answer", outcome.output["reason"])
+        self.assertTrue(self.check("exit 75").finished)
+
+    def test_step_that_judged_the_code_counts_even_if_another_machine_failed(self) -> None:
+        script = 'if [ "$1" = phone ]; then echo no host; exit 75; fi; echo red test; exit 1'
+        outcome = self.check(script, variants=["desktop", "phone"], unavailable=[75])
+        self.assertEqual((outcome.finished, outcome.cause), (True, Cause.EXIT))
+        self.assertIn("red test", outcome.output["reason"])
+        self.assertNotIn("no host", outcome.output["reason"])
+
     def test_a_missing_program_is_no_answer(self) -> None:
         outcome = self.perform("command", steps=[{"name": "check", "command": ["no-such-program"]}])
         self.assertEqual((outcome.finished, outcome.cause), (False, Cause.LAUNCH))
+
+    def gate(self, files: dict[str, str], **precheck: Any) -> tuple[Outcome, bool]:
+        """Run a gate on a change of `files` in a request about `a.txt`; also say whether its step ran."""
+        mark, tip = self.root / "ran", self.commit("work", files, self.base)
+        outcome = self.check(
+            f"touch {mark}",
+            job="gate",
+            input={"areas": ["a.txt"]},
+            workspace={"start_commit": tip, "expected_base": self.base},
+            precheck=precheck,
+        )
+        return outcome, mark.exists()
+
+    def test_gate_refuses_an_obvious_defect_before_any_step(self) -> None:
+        outcome, ran = self.gate({"a.txt": "a\n<<<<<<< ours\n", "AGENTS.md": "be kind\n"})
+        self.assertEqual((outcome.finished, outcome.cause, ran), (True, Cause.EXIT, False))
+        self.assertIn("a.txt:2 merge-conflict marker", outcome.output["reason"])
+        self.assertIn("AGENTS.md protected file changed", outcome.output["reason"])
+
+    def test_gate_tells_files_outside_the_areas_and_refuses_them_when_declared(self) -> None:
+        files = {"a.txt": "b\n", "b.txt": "b\n", "CHANGELOG.md": "b\n"}
+        outcome, ran = self.gate(files)
+        self.assertEqual((outcome.cause, ran), (Cause.OK, True))
+        (check,) = outcome.output["precheck"]["checks"]
+        self.assertEqual([item["path"] for item in check["items"]], ["CHANGELOG.md", "b.txt"])
+        outcome, _ = self.gate(files, areas={"enforced": True, "also": ["*.md"]})
+        self.assertIs(outcome.cause, Cause.EXIT)
+        self.assertIn("b.txt outside the areas of the request (a.txt)", outcome.output["reason"])
+        self.assertNotIn("CHANGELOG", outcome.output["reason"])
+
+    def test_two_checks_at_once_work_in_folders_with_different_names(self) -> None:
+        names = [self.check('basename "$(pwd -P)"').output["steps"][0]["text"].strip() for _ in range(2)]
+        self.assertNotEqual(*names)
+        self.assertTrue(all(name.startswith("web-shop-") for name in names), names)
 
     def test_a_job_without_steps_never_passes(self) -> None:
         self.assertFalse(self.perform("command", steps=[]).finished)
@@ -273,6 +353,51 @@ class CommandJobTest(JobCase):
         tip = self.commit("work", {"shot.txt": "old\n"}, self.base)
         outcome = self.check("true", files="shot.txt", workspace={"start_commit": tip})
         self.assertIs(outcome.cause, Cause.INVALID_OUTPUT)
+
+    def frames(self, script: str, start: str = "", **rules: Any) -> Outcome:
+        """Run an evidence job whose script leaves the captures of the scene `cart`."""
+        scenes = [{"id": "cart", "frame": 1}]
+        return self.check(
+            f"mkdir -p shots/cart/frames; {script}",
+            job="evidence",
+            files="shots/**/*",
+            workspace={"start_commit": start or self.base},
+            visual_check={"captures": "shots", "scenes": scenes, **rules},
+        )
+
+    LOG = "echo 'validation summary: errors=0' >shots/cart/log.txt"
+    FRAME = (
+        "{ printf 'P6\\n64 64\\n255\\n'; awk 'BEGIN {for (i = 0; i < 12288; i++) printf \"%c\", 33 + i % 90}'; }"
+        " >shots/cart/frames/frame-1.ppm"
+    )
+
+    def test_verdict_about_the_frames_joins_the_evidence(self) -> None:
+        outcome = self.frames(f"{self.LOG}; {self.FRAME}")
+        self.assertEqual((outcome.cause, outcome.output.get("reason")), (Cause.OK, None))
+        self.assertEqual(
+            [item.name for item in outcome.evidence][:2], ["visual_check.json", "visual_check.md"]
+        )
+        self.assertEqual(set(outcome.files), {item.sha256 for item in outcome.evidence})
+
+    def test_frame_with_a_blocking_defect_fails_the_evidence_with_its_report(self) -> None:
+        black = "{ printf 'P6\\n64 64\\n255\\n'; head -c 12288 /dev/zero; } >shots/cart/frames/frame-1.ppm"
+        outcome = self.frames(f"{self.LOG}; {black}")
+        self.assertEqual((outcome.finished, outcome.cause), (True, Cause.EXIT))
+        self.assertIn("cart", outcome.output["reason"])
+        self.assertIn("visual_check.md", [item.name for item in outcome.evidence])
+
+    def test_missing_or_old_captures_are_no_answer(self) -> None:
+        missing = self.frames(self.LOG)
+        self.assertEqual((missing.finished, missing.cause), (False, Cause.INVALID_OUTPUT))
+        (self.source / "shots/cart").mkdir(parents=True)
+        tip = self.commit("work", {"shots/cart/log.txt": "validation summary: errors=0\n"}, self.base)
+        old = self.frames(self.FRAME, tip)
+        self.assertIs(old.cause, Cause.INVALID_OUTPUT)
+        self.assertIn("cart/log.txt", old.output["reason"])
+
+    def test_project_without_captures_is_not_judged_by_its_frames(self) -> None:
+        outcome = self.check("echo x >proof.txt", job="evidence", files="proof.txt", visual_check={})
+        self.assertEqual([item.name for item in outcome.evidence], ["proof.txt"])
 
     def test_evidence_outside_the_tree_is_refused(self) -> None:
         (self.root / "private.txt").write_text("private")
@@ -335,13 +460,26 @@ class BatchJobTest(JobCase):
         members = self.members(**{name: {name: "x"} for name in names.split()})
         return self.batch("isolate", members, steps=[{"name": "test", "command": ["sh", "-c", check]}])
 
+    def test_the_builder_of_the_member_that_breaks_reads_what_was_red(self) -> None:
+        output = self.isolate("test ! -e four || { echo 'FAIL: test_four'; exit 1; }").output
+        self.assertIn("FAIL: test_four", output["reason"])
+
     def test_the_member_that_breaks_is_found(self) -> None:
         output = self.isolate("test ! -e four").output
         self.assertEqual((output["result"], output["culprits"]), ("found", ["request/four"]))
 
     def test_a_broken_base_blames_nobody(self) -> None:
-        output = self.isolate("test ! -e a.txt", "one two").output
+        output = self.isolate("test ! -e a.txt || { echo 'FAIL: test_a'; exit 1; }", "one two").output
         self.assertEqual((output["result"], output["culprits"]), ("base_broken", []))
+        self.assertIn("FAIL: test_a", output["reason"])
+
+    def test_a_machine_that_fails_while_the_culprit_is_sought_is_no_broken_base(self) -> None:
+        members = self.members(one={"one": "x"}, two={"two": "x"})
+        check = "test -e two && exit 1; echo 'build-host is away'; exit 75"
+        steps = [{"name": "test", "command": ["sh", "-c", check]}]
+        outcome = self.batch("isolate", members, steps=steps, unavailable=[75])
+        self.assertEqual((outcome.finished, outcome.cause), (False, Cause.LAUNCH))
+        self.assertIn("build-host is away", outcome.output["reason"])
 
     def test_a_failure_that_does_not_repeat_blames_nobody(self) -> None:
         output = self.isolate("true", "one two").output
@@ -384,6 +522,25 @@ class CleanUpJobTest(JobCase):
         outcome = self.perform("clean_up")
         self.assertEqual(outcome.output, {"removed": 1})
         self.assertEqual([item.path.exists() for item in created], [False, True, True])
+
+
+class MovedBaseTest(JobCase):
+    def seen(self, known: str) -> dict[str, Any]:
+        item = {"project": "web-shop", "repository": str(self.remote), "base": "origin/main"}
+        facts = RepositoryWatch(self.tools.repositories).observe({**item, "base_commit": known})
+        return {fact.key.rpartition("/")[2]: fact for fact in facts}
+
+    def test_the_files_a_moved_base_changed_are_told_with_its_commit(self) -> None:
+        tip = self.commit("main", {"a.txt": "other\n", "b.txt": "b\n"}, self.base)
+        self.assertEqual(
+            (self.seen(self.base)["base.files"].value, self.seen(self.base)["base.files"].basis),
+            (["a.txt", "b.txt"], tip),
+        )
+        for known in (tip, ""):
+            self.assertNotIn("base.files", self.seen(known))
+
+    def test_a_base_that_was_rewritten_is_still_seen(self) -> None:
+        self.assertEqual(list(self.seen("f" * 40)), ["base.commit"])
 
 
 class RepositoryTest(JobCase):

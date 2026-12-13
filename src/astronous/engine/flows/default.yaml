@@ -32,7 +32,9 @@ facts:
   dependencies.cancelled: {type: list, collector: requests}
   git.merged: {type: flag, collector: git, bound: commit}
   base.current: {type: flag, collector: git, bound: commit}
-  plan.status: {type: text, values: [accepted, refused], collector: plan, bound: round}
+  plan.status: {type: text, values: [accepted, refused, broad], collector: plan, bound: round}
+  plan.result: {type: text, values: [split, whole], collector: delivery, bound: round}
+  plan.answer: {type: text, values: [accept, refuse], collector: answers, bound: entry}
   delivery.status: {type: text, values: [delivered, blocked], collector: delivery, bound: round}
   agent.advice: {type: text, values: [continue, stop, escalate], collector: loop_guard, bound: work, valid_for: 10m}
   message.overdue: {type: flag, collector: messaging, bound: work}
@@ -53,6 +55,7 @@ facts:
   approval.answer: {type: text, values: [approve, reject], collector: answers, bound: commit}
   approval.rejected: {type: list, collector: answers, bound: commit}
   batch_plan.ready: {type: list, collector: merge_train, bound: episode}
+  base.broken: {type: text, collector: merge_train, bound: episode}
   collision.open: {type: list, collector: collision, bound: episode}
   machine.idle: {type: text, values: [work_waiting, no_work], collector: machines, bound: episode}
   machine.leftovers: {type: number, collector: cleanup, bound: episode}
@@ -66,8 +69,8 @@ request:
   rework: rework
   always:
     - {id: R1, when: [[cancel.requested, ==, true]], to: cancelled}
-    - {id: R2, except: [queue, build, rework], when: [[git.merged, ==, true]], to: main}
-    - {id: R3, except: [queue, build, rework, gate, escalated], when: [[gate.result, absent]], to: gate}
+    - {id: R2, except: [queue, plan, build, rework], when: [[git.merged, ==, true]], to: main}
+    - {id: R3, except: [queue, plan, build, rework, gate, escalated], when: [[gate.result, absent]], to: gate}
   stages:
     queue:
       deadline: 4h
@@ -76,12 +79,26 @@ request:
       rules:
         - {id: R4, when: [[plan.status, ==, refused]], to: escalated}
         - {id: R5, when: [[dependencies.cancelled, "!=", []]], to: escalated}
+        - id: R34 # only where `rules.decomposer` says what is broad
+          when: [[plan.status, ==, broad], [dependencies.open, ==, []]]
+          do: start_agent
+          job: planner
+          to: plan
         - id: R6
           when: [[plan.status, ==, accepted], [dependencies.open, ==, []]]
           do: start_agent
           job: builder
           exclusive_areas: true
           to: build
+    plan: # an agent proposes slices and a person decides; the request goes on as the last of them, or whole
+      deadline: 3h
+      attempts: 3
+      on_exhausted: escalated
+      rules:
+        - {id: R35, when: [[plan.result, ==, whole]], to: queue}
+        - {id: R36, when: [[plan.answer, in, [accept, refuse]]], to: queue}
+        - {id: R37, when: [[plan.answer, absent], [plan.result, ==, split]], do: ask_person, job: answer_request}
+        - {id: R38, when: [[plan.result, absent]], do: start_agent, job: planner}
     build:
       deadline: 10h
       attempts: 3
@@ -133,6 +150,9 @@ request:
       deadline: 3h
       on_exhausted: alert
       rules:
+        - id: R33 # the work was never judged, so it is checked again and not built again
+          when: [[answer.choice, ==, retry], [delivery.status, ==, delivered], [gate.result, absent]]
+          to: gate
         - {id: R22, when: [[answer.choice, ==, retry]], to: queue}
         - {id: R23, when: [[answer.choice, ==, accept], [gate.result, ==, passed]], to: batch}
         - {id: R24, when: [[answer.choice, ==, cancel]], to: cancelled}
@@ -261,6 +281,7 @@ batch:
 watch:
   repository:
     - {id: W1, when: [[batch_plan.ready, "!=", []]], do: create_batch, job: merge_train}
+    - {id: W9, when: [[base.broken, "!=", ""]], do: alert, job: base}
     - {id: W4, when: [[collision.open, "!=", []]], do: notify, job: collision}
   machine:
     - {id: W2, when: [[machine.idle, ==, work_waiting]], do: alert, job: idle_machine}

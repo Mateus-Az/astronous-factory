@@ -2,13 +2,15 @@
 
 import secrets
 import shlex
-import sys
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from astronous.quality.roles import PromptRequest, RolesConfig, assemble, load_texts
+from astronous.common.files import write_text
+from astronous.quality.roles import PromptRequest, RolesConfig, assemble, assemble_next, load_texts
 from astronous.quality.roles.request import PreviousRound
+from astronous.worker.isolation import own_command
 from astronous.worker.mailbox import READER
 from astronous.worker.model import Job
 
@@ -16,17 +18,50 @@ OUTBOX = "outbox"
 """The only folder of a job, besides its tree, that its agent may write."""
 OUTPUT_FILE = f"{OUTBOX}/output.json"
 MESSAGES = f"{OUTBOX}/messages"
+WHOLE_CHANGE = f"{OUTBOX}/change.diff"
+"""What a reviewer may read when its prompt holds only a part of the diff."""
 
 
-def build_prompt(job: Job, config: RolesConfig, folder: Path, diff: str) -> str:
-    """Write what the agent reads. `diff` is what a reviewer judges; a builder starts with none."""
-    role = config.role(job.role)
-    diff_file = folder / OUTBOX / "change.diff"
-    if diff:
-        diff_file.write_text(diff, encoding="utf-8")
-    given = job.input
+@dataclass(frozen=True)
+class Material:
+    """What the worker found out about a job, beside what the coordinator sent."""
+
+    folder: Path
+    diff: str = ""
+    """What a reviewer judges; a builder starts with none."""
+    diff_from: str = ""
+    """The commit this role reviewed before, when `diff` is only what came after it."""
+    pack: str = ""
+    orders: str = ""
+    """The rules a person wrote for this work."""
+    reads_messages: bool = True
+    """Whether `message_command` works where the agent runs; a command that fails would cost it a turn."""
+
+
+def build_prompt(job: Job, config: RolesConfig, material: Material) -> str:
+    """Write all that an agent has to know."""
+    request = _request(job, config, material)
+    prompt = assemble(config, request, load_texts(config.role(job.role), config), _nonce).prompt
+    return f"{prompt}\n{_message_notice(material)}{material.orders}"
+
+
+def build_next_prompt(job: Job, config: RolesConfig, material: Material) -> str:
+    """Write only what changed since the same conversation ended, and leave the whole text beside its answer."""
+    complete = material.folder / OUTBOX / "prompt.md"
+    write_text(complete, build_prompt(job, config, material))
+    # LIMIT: a rule a person changes meanwhile is only in the complete text; the checks of the rulebook still hold it.
+    prompt = assemble_next(config, _request(job, config, material), str(complete), _nonce).prompt
+    return f"{prompt}\n{_message_notice(material)}"
+
+
+def _nonce() -> str:
+    return secrets.token_hex(6)
+
+
+def _request(job: Job, config: RolesConfig, material: Material) -> PromptRequest:
+    role, given, folder = config.role(job.role), job.input, material.folder
     previous = _previous_round(given)
-    request = PromptRequest(
+    return PromptRequest(
         role=job.role,
         round_number=max(int(given.get("round") or 1), 2 if previous else 1),
         work_id=job.subject,
@@ -38,24 +73,27 @@ def build_prompt(job: Job, config: RolesConfig, folder: Path, diff: str) -> str:
         criteria=_criteria(given),
         scope_areas=_texts(given.get("areas")),
         delivery_text=_text(given, "delivery"),
-        diff_text=diff,
-        diff_path=str(diff_file),
+        diff_text=material.diff,
+        diff_path=str(folder / WHOLE_CHANGE),
+        diff_from=material.diff_from,
+        pack_text=material.pack,
         previous_round=previous,
         batch_summary=given.get("batch"),
         result_file=str(folder / OUTPUT_FILE),
     )
-    nonce = lambda: secrets.token_hex(6)  # noqa: E731
-    prompt = assemble(config, request, load_texts(role, config), nonce).prompt
-    return f"{prompt}\n{_message_notice(folder)}"
 
 
-def _message_notice(folder: Path) -> str:
-    # `-P` keeps the agent's own directory out of the module path, where a project could hide another package.
-    command = [sys.executable, "-P", "-m", "astronous.knowledge.messaging"]
-    command += ["--root", str(folder / MESSAGES), "read", READER, "--quiet"]
+def message_command(root: Path) -> tuple[str, ...]:
+    """Return the command that shows the messages below `root` that were not read yet."""
+    return (*own_command("knowledge.messaging"), "--root", str(root), "read", READER, "--quiet")
+
+
+def _message_notice(material: Material) -> str:
+    if not material.reads_messages:
+        return ""
     return (
         "## Messages\nBefore each commit and before you finish, run this and follow what it says; "
-        f"no output means nothing is new:\n{shlex.join(command)}\n"
+        f"no output means nothing is new:\n{shlex.join(message_command(material.folder / MESSAGES))}\n"
     )
 
 
@@ -71,7 +109,8 @@ def _criteria(given: Mapping[str, Any]) -> tuple[str, ...]:
 
 def _previous_round(given: Mapping[str, Any]) -> PreviousRound | None:
     findings = tuple(_finding(item) for item in given.get("findings") or ())
-    return PreviousRound(open_findings=findings) if findings else None
+    reviewed = _text(given, "reviewed")
+    return PreviousRound(reviewed, findings) if findings or reviewed else None
 
 
 def _finding(item: Any) -> str:

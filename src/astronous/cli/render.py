@@ -39,17 +39,28 @@ def overview(status: Json, now: float) -> str:
         for item in _items(status, "machines")
     ]
     accounts = [
-        tuple(_show(item, key) for key in ("id", "state", "reason")) for item in _items(status, "accounts")
+        (_show(item, "id"), _show(item, "state"), _show(item, "reason"), _quota(item, now))
+        for item in _items(status, "accounts")
     ]
     in_use = [item for item in _items(status, "pools") if item.get("used")]
     pools = [tuple(_show(item, key) for key in ("name", "used", "limit")) for item in in_use]
     for header, rows in (
         (("machine", "state", "seen", "why no work"), machines),
-        (("account", "state", "reason"), accounts),
+        (("account", "state", "reason", "quota"), accounts),
         (("in use", "now", "limit"), pools),
     ):
         lines += ["", table(header, rows)] if rows else []
     return "\n".join(lines)
+
+
+def _quota(account: Json, now: float) -> str:
+    """Show every window with its ceiling and the age of its reading, such as `week 47% of 85% (4m ago)`."""
+    windows = [
+        f"{_show(item, 'window')} {item.get('used_percent'):g}% of {item.get('ceiling_percent'):g}% "
+        f"({_since(item, 'read_at', now)} ago)"
+        for item in _items(account, "quota")
+    ]
+    return ", ".join(windows) or "no quota reading"
 
 
 def request_list(page: Json, now: float) -> str:
@@ -93,6 +104,8 @@ def decisions(found: Json) -> str:
         facts = item.get("facts")
         if facts:
             lines.append(f"    facts: {_join(facts)}")
+    if held := found.get("held"):
+        lines.append(f"now {held}")
     return "\n".join(lines) or "nothing was decided about it yet"
 
 

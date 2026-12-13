@@ -134,7 +134,14 @@ class Runtime:
                 for name in sorted(adapters)
                 if name in configuration.adapters
             },
-            "accounts": {account.name: {"home": account.home} for account in accounts},
+            "accounts": {
+                account.name: {
+                    "home": account.home,
+                    "adapter": configuration.providers[account.provider].adapter,
+                }
+                for account in accounts
+            },
+            "context_pack": dict(configuration.rules.get("context_pack", {})),
             "projects": {
                 project.name: {
                     "repository": project.repository,

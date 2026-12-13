@@ -38,10 +38,13 @@ flowchart TD
     gate -->|"R13 failed"| rework
     review -->|"R18 changes"| rework
     rework -->|"R21"| queue
+    queue -.->|"R34 broad, when declared"| plan
+    plan -.->|"R35 whole, R36 a person decided"| queue
     queue -->|"R4 plan refused, R5 dependency cancelled"| escalated
     build -->|"R8 blocked, R9 advice, deadline"| escalated
     review -->|"R19 unsure"| escalated
     escalated -->|"R22 retry"| queue
+    escalated -->|"R33 retry, never judged"| gate
     escalated -->|"R23 accept"| batch
     escalated -->|"R24 cancel"| cancelled
     queue -->|"R1 cancel requested"| cancelled
@@ -112,17 +115,18 @@ sorts its input, so shuffled input gives the same actions. Any recorded decision
 
 | Stage | Rules |
 |---|---|
-| any stage | R1 cancel requested, to `cancelled`. R2 Git says merged, to `main` (not in `queue`, `build`, `rework`). R3 no gate result for the current commit: back to `gate` (only from `review` onwards) |
-| `queue` | R4 plan refused or R5 dependency cancelled, to `escalated`. R6 plan accepted and no open dependency: start the builder, to `build` |
+| any stage | R1 cancel requested, to `cancelled`. R2 Git says merged, to `main` (not in `queue`, `plan`, `build`, `rework`). R3 no gate result for the current commit: back to `gate` (only from `review` onwards) |
+| `queue` | R4 plan refused or R5 dependency cancelled, to `escalated`. R6 plan accepted and no open dependency: start the builder, to `build`. R34 a broad request, only where `rules.decomposer` says what is broad: start the planner, to `plan` |
+| `plan` | R35 the planner finds one piece enough, to `queue`. R37 it proposes slices: ask a person. R36 accepted or refused, to `queue`; an accepted plan created the other slices first. R38 no plan yet: start the planner again |
 | `build` | R7 delivered, to `gate`. R8 blocked, R9 loop guard says escalate: to `escalated`. R10 loop guard says stop, R11 message overdue: stop the builder. R12 no delivery: start the builder |
 | `gate` | R13 failed, to `rework`. When the same commit was judged before, its verdict still counts: R30 changes, to `rework`; R31 unsure, to `escalated`. R14 passed with no review missing, to `batch`. R15 passed, to `review`. R16 no result: run the gate |
 | `review` | R32 the gate failed meanwhile, to `rework`. R17 start one reviewer per missing role. R18 changes, to `rework`. R19 unsure, to `escalated`. R20 approve, to `batch` |
 | `rework` | R21 to `queue`; past `reworks` (2) the move goes to `escalated` instead |
-| `escalated` | R22 retry, R23 accept (only if the gate passed), R24 cancel. R25 no answer yet: ask a person |
+| `escalated` | R33 retry of a delivery whose gate gave no answer, to `gate`. R22 any other retry, to `queue`. R23 accept (only if the gate passed), R24 cancel. R25 no answer yet: ask a person |
 | `main`, `cancelled` | R26 to R29: clean up leftovers proven safe; alert on leftovers that are not |
 | batch, merged | B27 the project names a gate `after`: run it at the merged commit (B28 to B31). Tries spent, to `unfinished`, where a person says to try again or to go on without it (B32 to B34) |
 | batch | B1 members changed, to `closed`. B2 merged, to `main`. B3 base moved, back to `batch`. B4 to B15 assemble, test, collect evidence, isolate. B16 approved and base unchanged, to `merge`. B17 rejected, to `closed`. B18 ask a person. B19 merge |
-| watched | W1 a batch plan is ready: create the batch. W2 to W8: idle machine, leftovers, collisions, low storage, exhausted quota, a flow problem |
+| watched | W1 a batch plan is ready: create the batch. W2 to W9: idle machine, leftovers, collisions, low storage, exhausted quota, a flow problem, a base that fails by itself |
 
 Things that are watched (a repository, a machine, an account, the flow itself) have no stages. Every true rule acts, once per episode.
 
@@ -171,14 +175,14 @@ its events, which exit codes mean a quota or a lost login. No provider is named 
 The target is 1,000 parallel agents and 10,000 queued requests. The mechanisms that serve it:
 
 - **Cost follows change.** `engine.schedule`, used through `coordinator.memory`, keeps who is due. A subject sleeps until its `wait` time or until
-  a fact it reads changes. A free place wakes the first 50 candidates, not everybody. A cycle looks at most at 500 subjects.
+  a fact it reads changes. A free place wakes the first two who could take it, not everybody. A cycle looks at most at 500 subjects.
 - **A cycle with nothing new writes nothing.** A wait is recorded only when its reason changes.
 - **One heartbeat per machine,** not per agent. One lease covers all its jobs.
 - **Workers send a fact when it changes.** The coordinator rewrites an unchanged observation at most once a minute.
 - **One writer, grouped commits,** and a pool of read-only connections for everything else.
 
-**Not measured.** `tests/load/` is empty and there is no `docs/SCALE.md`. The numbers above are limits and defaults in the code,
-not results. No claim about throughput or latency at 1,000 agents is made until a measurement is written down.
+**Measured with simulated agents.** [SCALE.md](SCALE.md) has 10,000 requests and 1,000 simulated agents on the real coordinator, and 200
+real but light processes. Nobody ran 1,000 live agents.
 
 ## Failure handling
 
@@ -221,7 +225,7 @@ What an agent can reach while it runs is covered in [THREAT_MODEL.md](THREAT_MOD
 
 ## What is not built yet
 
-- **A scale measurement.** There is no `docs/SCALE.md`, and `tests/load/` is empty.
+- **A measurement with live agents at scale.** In [SCALE.md](SCALE.md) the agents are simulated or light scripts.
 - **Batches in the command line.** `status` and `why` accept request ids only, so a batch is read through its requests.
 - **Known limits, each written where it lives.** Areas match by exact name (`ui` does not block `ui/menu`); a squashed or rebased merge reads as not merged; the adapters use `pidfd_open` and `engine.state` reads `/proc`, so
   the factory runs on Linux only.

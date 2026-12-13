@@ -7,7 +7,14 @@ from typing import Any
 
 from astronous.common.errors import StateError
 from astronous.coordinator.moves import collecting_stage
-from astronous.coordinator.rows import BATCH, REQUEST, SubjectRow, dump, select_facts, select_subjects
+from astronous.coordinator.rows import (
+    BATCH,
+    REQUEST,
+    SubjectRow,
+    dump,
+    select_facts,
+    select_subjects,
+)
 from astronous.coordinator.store import Change
 from astronous.engine.actions import Action
 from astronous.engine.facts import Fact, FactStatus
@@ -43,7 +50,8 @@ def ready_batch(
         failed = select_facts(connection, [key]).get(key)
         if not failed or failed.value != base.value:
             # With the base, because the engine orders one batch per basis and a new base deserves another try.
-            return Fact(members, observed_at=now, basis=f"{group}-{str(base.value)[:12]}")
+            again = f"-{failed.basis}" if failed and failed.basis else ""
+            return Fact(members, observed_at=now, basis=f"{group}-{str(base.value)[:12]}{again}")
     return Fact([], observed_at=now, reason="no group of requests is ready")
 
 

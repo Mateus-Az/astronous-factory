@@ -8,6 +8,7 @@ from typing import Any
 from astronous.config.model import Configuration
 from astronous.coordinator.capacity import AccountStatus, Fleet, MachineStatus
 from astronous.coordinator.placement import Recent, Task
+from astronous.coordinator.quota import read_quota
 from astronous.coordinator.rows import SubjectRow
 
 _PLACE_FAILURES = frozenset({"crash", "launch"})
@@ -18,9 +19,11 @@ FAILURES_BEFORE_LEAVING = 2
 
 def read_fleet(connection: sqlite3.Connection, configuration: Configuration, now: float) -> Fleet:
     machines = {row["id"]: _read_machine(row) for row in connection.execute("SELECT * FROM machines")}
-    accounts = {
-        row["id"]: AccountStatus(row["paused_until"], row["reason"], row["used_percent"])
-        for row in connection.execute("SELECT * FROM accounts")
+    quota = read_quota(connection, configuration, now)
+    paused = {row["id"]: row for row in connection.execute("SELECT * FROM accounts")}
+    accounts = {name: AccountStatus(quota=windows) for name, windows in quota.items()} | {
+        name: AccountStatus(row["paused_until"], row["reason"], quota.get(name, ()))
+        for name, row in paused.items()
     }
     return Fleet(configuration, machines, accounts, now)
 

@@ -32,6 +32,7 @@ from astronous.worker.loop import RETRY_S, Machine, MachineLostError
 from astronous.worker.mailbox import Mailbox
 from astronous.worker.observer import Observer
 from astronous.worker.parts import Parts
+from astronous.worker.quota import QuotaBoard
 from astronous.worker.sensors import Sensors
 from astronous.worker.spool import Spool
 from astronous.worker.workspace import Repositories
@@ -43,6 +44,8 @@ _OBSERVE_S = 30.0
 _COPIES_S = 60.0
 _ASK_OWNER_S = 15.0
 """Pause between two questions to the owner of the machine."""
+_ASK_QUOTA_S = 5.0
+"""Pause between two looks at whose turn it is; each adapter declares how often its program runs."""
 _STOP_CHECK_S = 0.5
 """Longest time until a worker that waits for its next heartbeat notices that it has to end."""
 _CLOSE_S = 5.0
@@ -81,6 +84,7 @@ def run(settings: WorkerSettings, stop: threading.Event) -> None:
             _thread("evidence", lambda: _with(connect(), lambda link: _upload_until(machine, link, stop))),
             _thread("observe", lambda: observer.run(stop)),
             _thread("hold", lambda: _ask_owner_until(machine, stop)),
+            _thread("quota", lambda: _ask_quota_until(machine, stop)),
             _thread("copies", lambda: _look_after_copies(parts.tools.copies, stop)),
         ]
         try:
@@ -122,6 +126,7 @@ def build(root: Path, clock: Clock = boot_clock) -> tuple[Machine, Parts]:
         digest=load_digest_settings(),
         owner=OwnerRules(home),
         settler=Settler(load_findings_settings(None, environ), roles, environ),
+        quota=QuotaBoard(),
         clock=clock,
         wall_clock=system_clock,
     )
@@ -177,6 +182,15 @@ def _ask_owner_until(machine: Machine, stop: threading.Event) -> None:
         machine.ask_owner()
         if not stop.is_set():
             machine.holds.changed.wait(_ASK_OWNER_S)
+
+
+def _ask_quota_until(machine: Machine, stop: threading.Event) -> None:
+    while not stop.is_set():
+        try:
+            machine.ask_quota()
+        except OSError as error:
+            LOG.warning("no quota was read: %s", error)
+        stop.wait(_ASK_QUOTA_S)
 
 
 def _upload_until(machine: Machine, connection: Connection, stop: threading.Event) -> None:

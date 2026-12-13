@@ -4,6 +4,7 @@ A project with `workspace` gets copies from the pool, which share their content 
 in the job's folder, which goes with that folder. A copy with work that is not in the repository is never deleted.
 """
 
+import hashlib
 import logging
 from collections.abc import Callable, Mapping
 from contextlib import suppress
@@ -40,7 +41,7 @@ class Wanted:
     folder: Path
     """The folder of the job, which remembers what to give back."""
     tree: Path
-    """Where the job finds its copy."""
+    """Where the job finds its copy: a link to a folder whose name no other copy in use has."""
     has_work: bool = False
     """Whether somebody may write there what exists nowhere else."""
 
@@ -97,7 +98,11 @@ class Copies:
             AstronousError: Git failed, or the limits are reached and only copies in use are left.
         """
         if not self.shares(wanted.project):
-            repository.check_out(wanted.commit, wanted.tree)
+            # A link here too, because tools take the name of the folder they run in as an identity.
+            place = hashlib.sha256(str(wanted.tree.absolute()).encode()).hexdigest()[:8]
+            own = wanted.tree.with_name(f"{wanted.project}-{place}")
+            repository.check_out(wanted.commit, own)
+            _link(wanted.tree, own)
             return Place()
         project, _ = self._projects[wanted.project]
         repository.require([commit for commit in (wanted.commit, wanted.base) if commit])
@@ -107,9 +112,7 @@ class Copies:
         # Written before, so that a crash in between leaves a name too many and not a copy nobody gives back.
         self._remember(wanted)
         leased = pool.lease(Request(project, wanted.commit, str(wanted.tree)))
-        wanted.tree.unlink(missing_ok=True)
-        wanted.tree.parent.mkdir(parents=True, exist_ok=True)
-        wanted.tree.symlink_to(leased.path, target_is_directory=True)
+        _link(wanted.tree, leased.path)
         return _describe(leased)
 
     def place_of(self, project: str, tree: Path, commit: str) -> Place:
@@ -117,7 +120,7 @@ class Copies:
         if self.shares(project):
             pool = self._pool()
             for copy in pool.store.copies():
-                if copy.holder and pool.store.folder(copy.id) / "tree" == tree:
+                if copy.holder and pool.store.tree(copy) == tree:
                     return _describe(pool.lease(Request(self._projects[project][0], commit, copy.holder)))
         return Place()
 
@@ -158,6 +161,12 @@ class Copies:
     def _pool(self) -> Pool:
         # The disk is its only memory, so a new one knows the same.
         return Pool(self._root, self._settings, Ports(run_command))
+
+
+def _link(place: Path, target: Path) -> None:
+    place.unlink(missing_ok=True)
+    place.parent.mkdir(parents=True, exist_ok=True)
+    place.symlink_to(target.absolute(), target_is_directory=True)
 
 
 def _require_template(pool: Pool, project: Project, base: str, wait: Callable[[float], bool]) -> None:

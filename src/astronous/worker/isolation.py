@@ -46,14 +46,21 @@ def sandboxed(context: JobContext, role: str, report: Path | str, grants: Grants
     if not minimum:
         return ()
     home = {"ASTRONOUS_HOME": str(context.tools.home)}
-    # `-P` keeps the project out of the module path: the sandbox is not inside itself.
-    command = ["env", f"PYTHONPATH={_PACKAGES}", sys.executable, "-P", "-m", "astronous.safety.sandbox"]
+    command = [*own_command("safety.sandbox")]
     command += ["--config", str(config_path("sandbox", home)), "run", "--role", role, "--minimum", minimum]
     for option, values in (("--read", grants.read), ("--write", grants.write), ("--env", grants.variables)):
         for value in values:
             command += [option, str(value)]
     # `env` ends with 127 when the program does not exist inside; the sandbox alone ends like a failed check.
     return (*command, "--evidence", str(report), "--", "env", "--")
+
+
+def own_command(module: str) -> tuple[str, ...]:
+    """Return how to run a module of this installation from any environment, also from a checkout nobody installed.
+
+    `-P` keeps the folder where it starts out of the module path, where a project could hide another package.
+    """
+    return ("env", f"PYTHONPATH={_PACKAGES}", sys.executable, "-P", "-m", f"astronous.{module}")
 
 
 def own_program() -> tuple[Path, ...]:

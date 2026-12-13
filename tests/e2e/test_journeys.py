@@ -1,5 +1,6 @@
 """From a request to the main branch of three different projects, through the same commands a person types."""
 
+import time
 import unittest
 
 from tests.e2e.projects import GAME, LIBRARY, WEB_SITE, Json
@@ -43,6 +44,24 @@ CHANGES: Json = {
             "anchor_kind": "criterion",
             "anchor": "the request",
         }
+    ],
+}
+SPLIT: Json = {
+    "verdict": "SPLIT",
+    "slices": [
+        {
+            "key": key,
+            "title": title,
+            "text": f"{title} in weekday.py.",
+            "areas": ["weekday.py"],
+            "risk": "low",
+            "surfaces": ["api"],
+            "estimate_minutes": 10,
+            "expected_files": 2,
+            "criteria": ["test_weekday passes"],
+            "after": after,
+        }
+        for key, title, after in (("code", "Add is_weekend", []), ("say", "Say which day is 0", ["code"]))
     ],
 }
 NOTE = "Use one word as the title"
@@ -124,6 +143,41 @@ class JourneyTest(unittest.TestCase):
             self.assertIn("# Monday is 0.", world.file_on_main("weekday.py"))
             path = ["gate", "review", "rework", "queue", "gate", "review", "batch", "main"]
             self.assertEqual(world.path("r-weekend"), path)
+
+    def test_a_confirmed_lesson_reaches_the_next_agent_that_changes_the_same_file(self) -> None:
+        with World(LIBRARY) as world:
+            world.start()
+            world.submit("r-weekend", "Add is_weekend", {"builder": [WRONG_WEEKDAY, RIGHT_WEEKDAY]})
+            (lesson,) = world.until(
+                lambda: world.ask("lessons", "list", "--state", "proposal"), "a lesson about the red test"
+            )
+            world.land("r-weekend")
+            world.astronous("lessons", "mark", lesson["id"], "active")
+            play = {"write": {"weekday.py": {"def ": "# Monday is 0.\ndef "}}}
+            # The coordinator looks at the file every few seconds.
+            time.sleep(6)
+            world.submit("r-day", "Say which day is 0", {"builder": [play]}, "--area", "weekday.py")
+            start = world.until(lambda: world.starts("r-day"), "its builder")[0]
+            self.assertIn(lesson["rule"], start["prompt"])
+
+    def test_an_accepted_plan_becomes_requests_that_land_in_order(self) -> None:
+        with World(LIBRARY) as world:
+            world.configuration["rules"] = {"decomposer": {"broad_from_areas": 2}}
+            world.write_configuration()
+            world.start()
+            # The first request without a name of its own gets this one.
+            world.script.write("r-1", {"builder": [RIGHT_AT_ONCE]})
+            say = {"write": {"weekday.py": {"def ": "# Monday is 0.\ndef "}}}
+            areas = ("--area", "weekday.py", "--area", "test_weekday.py")
+            world.submit("r-week", "Add is_weekend", {"planner": [SPLIT], "builder": [say]}, *areas)
+            question = world.question("answer_request")
+            self.assertIn("2. Say which day is 0 [weekday.py], after code", question["text"])
+            world.answer(question, "accept")
+            world.land("r-1", "r-week")
+            self.assertIn("# Monday is 0.\ndef is_weekend", world.file_on_main("weekday.py"))
+            self.assertIn(
+                "The other parts of this request are on the base", world.starts("r-week")[0]["prompt"]
+            )
 
     def test_person_refuses_and_approves_the_next_version(self) -> None:
         with World(GAME) as world:

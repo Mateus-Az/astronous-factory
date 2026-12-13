@@ -173,6 +173,7 @@ class WorkerRoutes:
                         "base": project.base,
                         "base_commit": base["value"].strip('"') if base else "",
                         "commits": [{"subject": row["id"], "commit": row["commit_id"]} for row in commits],
+                        "collision": active.configuration.rules.get("collision"),
                     }
                 )
         return watched

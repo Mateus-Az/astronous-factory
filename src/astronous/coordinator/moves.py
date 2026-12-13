@@ -9,15 +9,18 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from astronous.common.errors import StateError
-from astronous.coordinator.rows import BATCH, REQUEST, SubjectRow, dump, select_subjects, store_fact
+from astronous.coordinator.held_groups import hold_group
+from astronous.coordinator.rows import BATCH, REQUEST, SubjectRow, dump, select_subjects
 from astronous.coordinator.store import Change
 from astronous.engine.actions import Action
-from astronous.engine.facts import Fact
 from astronous.engine.flow import Flow
 from astronous.engine.state.evidence import Evidence
 from astronous.engine.state.model import Facts, Request, from_record, to_record
 from astronous.engine.state.settings import Settings
 from astronous.engine.state.transitions import Order, follow_git, transition
+
+_GOOD_NEWS = ("accept", "approve", "passed")
+"""Answers that send no work back, so no builder has to read them."""
 
 
 @dataclass(frozen=True)
@@ -53,7 +56,7 @@ class Mover:
                         change, replace(member, batch="" if ended else row.id), str(to), action
                     )
             if ended and not returned:
-                _remember_group(change, row)
+                hold_group(change, row, action)
         _store(change, row, action.to, row.commit, row.record, ended)
         change.facts.add(f"repository/{row.project}/batch_plan.ready")
 
@@ -104,6 +107,11 @@ def set_commit(change: Change, row: SubjectRow, commit: str, extra: Mapping[str,
         change.facts.add(f"{row.batch}/members.changed")
 
 
+def replace_request(change: Change, row: SubjectRow, request: Request, extra: Mapping[str, Any]) -> None:
+    """Store other content of a request that stays where it is."""
+    _store_record(change, row, row.commit, {**row.record, **extra, "request": to_record(request)})
+
+
 def _store(
     change: Change, row: SubjectRow, stage: str, commit: str, record: Mapping[str, Any], ended: bool
 ) -> None:
@@ -138,14 +146,6 @@ def _names(value: object) -> frozenset[str]:
     return frozenset(str(item) for item in value) if isinstance(value, list | tuple) else frozenset()
 
 
-def _remember_group(change: Change, row: SubjectRow) -> None:
-    """Keep the same branches on the same base from forming the batch that just ended without a culprit."""
-    fact = Fact(
-        row.record.get("base", ""), observed_at=change.now, reason=f"{row.id} ended without a culprit"
-    )
-    store_fact(change.connection, f"repository/{row.project}/group.{row.record.get('group', '')}", fact)
-
-
 def _feedback(action: Action) -> list[dict[str, Any]]:
     """Keep what the next builder must read: the reasons of the facts behind a move."""
     found = action.arguments.get("facts")
@@ -153,7 +153,7 @@ def _feedback(action: Action) -> list[dict[str, Any]]:
     return [
         {"fact": name, "value": fact["value"], "reason": fact["reason"]}
         for name, fact in sorted(facts.items())
-        if isinstance(fact, Mapping) and fact.get("reason")
+        if isinstance(fact, Mapping) and fact.get("reason") and fact["value"] not in _GOOD_NEWS
     ]
 
 

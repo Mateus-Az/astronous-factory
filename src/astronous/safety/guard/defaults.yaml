@@ -6,7 +6,7 @@ log_denials: true
 observe_rules: []
 
 # Roles that may only read and search: `reviewer`, and every role of roles.yaml that has read access.
-read_only_roles: [reviewer, code, image, network, approver]
+read_only_roles: [reviewer, planner, code, image, network, approver]
 
 # Pushing to these branches is denied; so is any force push outside the scope's allowed branch.
 protected_branches: [main, master]

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from astronous.coordinator.moves import set_commit
+from astronous.coordinator.nearness import tell_about_delivery
 from astronous.coordinator.results import LOGIN, QUOTA, Ending, Result, read_ending
 from astronous.coordinator.rows import SubjectRow, dump, select_subjects, store_fact
 from astronous.coordinator.store import Change
@@ -117,22 +118,16 @@ def pause_account(change: Change, account: str, reason: str, seconds: float) -> 
     change.due.add(f"account/{account}")
 
 
-def note_usage(change: Change, account: str, used_percent: float) -> None:
-    change.connection.execute(
-        "INSERT INTO accounts (id, used_percent, observed_at) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE "
-        "SET used_percent = excluded.used_percent, observed_at = excluded.observed_at",
-        (account, used_percent, change.now),
-    )
-
-
 def _apply_ending(change: Change, flow: Flow, job: sqlite3.Row, ending: Ending) -> None:
     row = select_subjects(change.connection, [job["subject"]]).get(job["subject"])
     spec = json.loads(job["spec"])
     is_assembly = spec["kind"] == "assemble"
     if row and (ending.commit or is_assembly):
         # A batch that could not be assembled also failed on this base, and may be tried again on another.
-        extra = {"base": spec["workspace"]["expected_base"]} if is_assembly else {}
+        extra = {"base": spec["workspace"]["expected_base"]} if is_assembly else {"files": ending.files}
         set_commit(change, row, ending.commit or row.commit, extra)
+        if ending.files:
+            tell_about_delivery(change, row.id, ending.files)
     for name, (value, reason) in ending.facts.items():
         basis = _basis(flow, name, job, row)
         key = f"{job['subject']}/{name}"

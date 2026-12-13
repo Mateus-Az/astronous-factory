@@ -1,22 +1,28 @@
 """Runs the declared steps on one commit and turns them into an answer: passed, failed, or no answer."""
 
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from astronous.adapters import Assignment, Cause, Observation, Step, StepResult
 from astronous.common.errors import AdapterError
+from astronous.common.files import read_json, write_json
 from astronous.knowledge.rulebook import change_since
 from astronous.observability.output_digest import Request as DigestRequest
 from astronous.observability.output_digest import digest
 from astronous.worker.context import JobContext, run
 from astronous.worker.copies import Place
+from astronous.worker.early_check import RefusedError, look
 from astronous.worker.evidence import Found, Request, collect
+from astronous.worker.frames import judge_frames
 from astronous.worker.isolation import Grants, read_enforced, sandboxed
 from astronous.worker.model import Outcome, answered, failed
 
 _MAX_STEP_BYTES = 16 << 20
 _MAX_FINDINGS = 20
+_UNAVAILABLE = "unavailable"
+_PRECHECK = "precheck.json"
 _MAX_WORDS = 3000
 """Characters of one broken step that travel in the reason; the coordinator keeps 4,000 of a reason."""
 
@@ -38,9 +44,14 @@ class Check:
 
 def run_command(context: JobContext) -> Outcome:
     """Answer a `command` job: a gate, the tests or the evidence of one commit."""
-    check = run_check(context, context.path, context.job.place.start_commit)
+    try:
+        check = run_check(context, context.path, context.job.place.start_commit)
+    except RefusedError as error:
+        check = Check(Cause.EXIT, None, {"steps": [], "precheck": error.report, "reason": str(error)})
     if context.job.step == "gate" and check.cause is Cause.OK:
         check = _judge_by_owner_rules(context, check)
+    if context.job.visual_check is not None and check.cause is Cause.OK:
+        check = _judge_by_frames(context, context.job.visual_check, check)
     values: dict[str, Any] = {
         "exit_code": check.exit_code,
         "evidence": check.found.evidence,
@@ -69,6 +80,14 @@ def _judge_by_owner_rules(context: JobContext, check: Check) -> Check:
     return replace(check, cause=Cause.INVALID_OUTPUT, output={**output, "reason": reason})
 
 
+def _judge_by_frames(context: JobContext, rules: Mapping[str, Any], check: Check) -> Check:
+    """Add what `visual_check` measured to the evidence. A blocking defect fails it; a missing capture is no answer."""
+    cause, reason, found = judge_frames(rules, context.path, context.job.subject, check.found)
+    if cause is Cause.OK:
+        return replace(check, found=found)
+    return replace(check, cause=cause, output={**check.output, "reason": reason}, found=found)
+
+
 def run_check(context: JobContext, folder: Path, commit: str) -> Check:
     """Check out `commit` inside `folder`, run every step there and collect what it left."""
     job, tree = context.job, folder / "tree"
@@ -78,6 +97,7 @@ def run_check(context: JobContext, folder: Path, commit: str) -> Check:
     def prepare() -> Assignment:
         folder.mkdir(exist_ok=True)
         place = context.check_out(commit, tree)
+        write_json(folder / _PRECHECK, look(context, tree.resolve()))
         return Assignment(
             # Resolved, because a copy of the pool is behind a link.
             directory=tree.resolve(),
@@ -91,18 +111,21 @@ def run_check(context: JobContext, folder: Path, commit: str) -> Check:
             wrap=context.settings.wrap,
         )
 
-    seen = run(context, folder, prepare)
+    seen = _blame_machine(run(context, folder, prepare), job.unavailable)
     found = collect(Request(tree, job.files, job.variants, folder / "started"))
     steps = [_describe(context, folder, step) for step in seen.steps]
     started = {step.name for step in seen.steps if step.status != "skipped"}
     reports = [_report(folder, number) for number, step in enumerate(job.steps) if step.name in started]
     enforced = read_enforced(context, seen, reports)
     output: dict[str, Any] = {"steps": steps, "missing": list(found.missing), "sandbox": enforced.report}
+    early = read_json(folder / _PRECHECK)
+    if early:
+        output["precheck"] = early
     cause, reason = _judge(seen, found)
     if enforced.cause:
         cause, reason = enforced.cause, enforced.reason
     if reason:
-        output["reason"] = "\n".join([reason, *_last_words(steps)])
+        output["reason"] = "\n".join([reason, *_last_words(steps, cause)])
     return Check(cause, seen.exit_code, output, found)
 
 
@@ -120,20 +143,41 @@ def _report(folder: Path, number: int) -> Path:
     return folder / f"sandbox-{number}.json"
 
 
+def _blame_machine(seen: Observation, unavailable: tuple[int, ...]) -> Observation:
+    """Mark the steps whose exit code says that their machine failed.
+
+    The attempt gave no answer then, unless another step judged the code and said no.
+    """
+    steps = tuple(
+        replace(step, status=_UNAVAILABLE)
+        if step.status == "failed" and step.exit_code in unavailable
+        else step
+        for step in seen.steps
+    )
+    if steps == seen.steps:
+        return seen
+    has_judged = any(step.status == "failed" for step in steps)
+    return replace(seen, steps=steps, cause=seen.cause if has_judged else Cause.LAUNCH)
+
+
 def _judge(seen: Observation, found: Found) -> tuple[Cause, str]:
     if seen.cause is Cause.OK and found.missing:
         names = ", ".join(repr(variant) for variant in found.missing)
         return Cause.INVALID_OUTPUT, f"the steps passed but left no new evidence for variant {names}"
     if seen.cause is Cause.OK:
         return seen.cause, ""
-    broken = [step for step in seen.steps if step.status in ("failed", "launch")]
+    broken = [step for step in seen.steps if step.status in ("failed", "launch", _UNAVAILABLE)]
     names = ", ".join(f"{step.name} {step.variant}".strip() for step in broken)
     return seen.cause, f"{seen.cause.value}: {names or 'no step ended'}"
 
 
-def _last_words(steps: list[dict[str, Any]]) -> list[str]:
-    """Return what the broken steps printed. The next builder reads only the reason, so the name of a red test is here."""
-    return [step["text"][-_MAX_WORDS:] for step in steps if step["status"] == "failed" and step["text"]]
+def _last_words(steps: list[dict[str, Any]], cause: Cause) -> list[str]:
+    """Return what the broken steps printed. The next builder reads only the reason, so the name of a red test is here.
+
+    What a broken machine printed is for a person, and only when that is why there is no answer.
+    """
+    told = "failed" if cause is Cause.EXIT else _UNAVAILABLE
+    return [step["text"][-_MAX_WORDS:] for step in steps if step["status"] == told and step["text"]]
 
 
 def _describe(context: JobContext, folder: Path, step: StepResult) -> dict[str, Any]:

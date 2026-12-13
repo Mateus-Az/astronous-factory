@@ -14,8 +14,10 @@ from typing import Any
 from astronous.common.errors import StateError
 from astronous.config.model import Configuration
 from astronous.coordinator import batches, people
+from astronous.coordinator.briefing import read_briefing
 from astronous.coordinator.jobs import close_job
 from astronous.coordinator.moves import Mover
+from astronous.coordinator.nearness import find_near
 from astronous.coordinator.orders import (
     HELD,
     Order,
@@ -27,6 +29,7 @@ from astronous.coordinator.orders import (
     read_base,
 )
 from astronous.coordinator.rows import dump, select_subjects
+from astronous.coordinator.slices import PLANNER, describe_limits
 from astronous.coordinator.snapshot import read_fleet
 from astronous.coordinator.specs import Assignment, build_spec
 from astronous.coordinator.store import Change
@@ -140,9 +143,14 @@ class Ledger:
             order.row = select_subjects(connection, [action.subject])[action.subject]
         project = self.configuration.projects[order.project]
         base = read_base(connection, order.project)
-        session = find_session(connection, action)
+        session = find_session(connection, action, self.configuration.adapters)
         switch = describe_switch(connection, action)
-        assignment = Assignment(action, order.row, project, self.flows[order.project], base, session)
+        briefing = read_briefing(connection, action, order.row, goes_on=bool(session))
+        if messages := self._messages_for(order):
+            briefing["messages"] = messages
+        assignment = Assignment(
+            action, order.row, project, self.flows[order.project], base, session, briefing
+        )
         spec = build_spec(self.configuration, assignment)
         is_merge = action.kind is ActionKind.MERGE
         insert_job(order, "queued", spec=dump(spec), machine=machine, not_before=HELD if is_merge else 0.0)
@@ -152,6 +160,15 @@ class Ledger:
         order.change.has_held_jobs |= is_merge
         order.change.due.add(action.subject)
         return f"queued on {machine}{switch}"
+
+    def _messages_for(self, order: Order) -> list[str]:
+        """Return what the factory itself has to say to an agent; a reviewer judges the change and nothing else."""
+        action = order.action
+        if action.kind is not ActionKind.START_AGENT or not order.row or action.arguments.get("item"):
+            return []
+        if action.arguments["job"] == PLANNER:
+            return [describe_limits(self.configuration.rules.get("decomposer"))]
+        return find_near(order.change.connection, order.row, self.flows[order.project])
 
     def _close_work(self, order: Order) -> str:
         """Give up on work whose machine is gone, unless it came back since the decision."""

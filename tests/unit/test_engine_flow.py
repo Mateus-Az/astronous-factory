@@ -66,8 +66,8 @@ DEFECTS = {
         "escalated.R22: only a person's answer",
     ),
     "unanswered question goes on": (
-        "deadline: 3h\n      on_exhausted: alert\n      rules:\n        - {id: R22",
-        "deadline: 3h\n      on_exhausted: queue\n      rules:\n        - {id: R22",
+        "deadline: 3h\n      on_exhausted: alert\n      rules:\n        - id: R33",
+        "deadline: 3h\n      on_exhausted: queue\n      rules:\n        - id: R33",
         "request.escalated: on_exhausted may only be",
     ),
     "message per item": (

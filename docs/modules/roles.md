@@ -7,9 +7,12 @@ Vague or repeated reviews cost whole rounds. The module gives each role a short 
 refuses a verdict with no anchor, a contradiction, or an old commit. It never calls a model.
 
 ## How it decides
-- Default roles: `builder` (the only one that edits), `code`, `image` (alias `visual`), `network`, `approver`.
+- Default roles: `builder` (the only one that edits), `planner` (cuts a broad request, see [decomposer](decomposer.md)), `code`, `image` (alias `visual`), `network`, `approver`.
 - `assemble`: round 1 gets the full text; round 2 or later adds "check only the diff since the reviewed commit" with the
   open and refuted findings; at the round limit it asks the agent to report no convergence.
+- `assemble_next` is for a conversation that goes on: context, what else is known and open findings, without the role text, the criteria and the
+  answer format, and with the path of the file that repeats them.
+- `pack_text` is a block for what else is known about the work. `diff_from` says that the diff starts at an earlier reviewed commit.
 - Request, delivery, diff and images sit in data blocks whose marker has a new random suffix per prompt, so text that
   copies the marker cannot close its block. Diff files outside `scope_areas` become a warning and a block. A cut
   diff or delivery text says so in a warning. `result_file` sits outside a block, so it may not hold line breaks or backticks.
@@ -49,6 +52,6 @@ CLI: `python -m astronous.quality.roles {list|check|assemble|validate}`. `valida
 1 for `CHANGES`/`ESCALATE`/`BLOCKED`, 3 for `DOUBT` or an invalid verdict; 2 is unusable input.
 
 ## Limits
-- Verdict words, field names and the three contracts (`review`, `builder`, `approver`) are fixed; the rest is data.
+- Verdict words, field names and the four contracts (`review`, `builder`, `approver`, `plan`) are fixed; the rest is data.
 - Scenes match the image path, not its label. A `line` in a verdict is a plain decimal number of at most 15 digits.
 - The static check is an English text heuristic; set `static_check` words for another language.

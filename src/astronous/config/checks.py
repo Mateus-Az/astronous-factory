@@ -4,7 +4,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from astronous.common.errors import AstronousError
-from astronous.config.model import Account, Gate, Machine, Project, Provider, Resources
+from astronous.config.model import Account, Adapter, Gate, Machine, Project, Provider, Resources
 from astronous.config.reader import Reader
 from astronous.engine.actions import ActionKind
 from astronous.engine.facts import declared_job
@@ -20,6 +20,7 @@ REFERENCE_JOB = "tests"
 class Parts:
     """The sections that depend on each other."""
 
+    adapters: Mapping[str, Adapter]
     providers: Mapping[str, Provider]
     accounts: Mapping[str, Account]
     machines: Mapping[str, Machine]
@@ -35,7 +36,28 @@ def check_parts(root: Reader, parts: Parts) -> None:
         _check_reference(root, parts)
     _check_project_gates(root.child("projects"), parts)
     _check_reviewers(root.child("projects"), parts)
+    _check_ceilings(root, parts)
     _warn_about_accounts(root, parts)
+    _warn_about_conversations(root, parts)
+
+
+def _check_ceilings(root: Reader, parts: Parts) -> None:
+    """Refuse a ceiling that nothing would ever measure: a person would believe that the account is protected."""
+    for account in parts.accounts.values():
+        provider = parts.providers.get(account.provider)
+        adapter = parts.adapters.get(provider.adapter) if provider else None
+        if adapter is None:
+            continue
+        reading = adapter.settings.get("quota_reading")
+        windows = reading.get("windows") if isinstance(reading, Mapping) else None
+        limits = root.child("accounts").child(account.name).child("limits")
+        for name in account.ceilings:
+            if not windows:
+                limits.refuse(
+                    name, f"adapter {adapter.name} has no `quota_reading`, so nobody reads this window"
+                )
+            else:
+                limits.check_choice(name, name, "quota window", windows)
 
 
 def _check_capacity(root: Reader, parts: Parts) -> None:
@@ -133,6 +155,18 @@ def _gate_jobs(flow: Flow) -> frozenset[str]:
     stages = (stage for subject in flow.subjects.values() for stage in subject.stages.values())
     jobs = {rule.job for stage in stages for rule in stage.rules if rule.do is ActionKind.RUN}
     return frozenset(jobs - WORKER_JOBS)
+
+
+def _warn_about_conversations(root: Reader, parts: Parts) -> None:
+    """A round that failed may get a stronger model or effort, and some conversations cannot change theirs."""
+    for adapter in parts.adapters.values():
+        start, resume = (str(adapter.settings.get(key, "")) for key in ("start", "resume"))
+        lost = [word for word in ("{model}", "{effort}") if word in start and word not in resume]
+        if resume and lost:
+            root.child("adapters").child(adapter.name).warn(
+                "resume",
+                f"does not name {' and '.join(lost)}, so a round that needs another one starts without its conversation",
+            )
 
 
 def _warn_about_accounts(root: Reader, parts: Parts) -> None:

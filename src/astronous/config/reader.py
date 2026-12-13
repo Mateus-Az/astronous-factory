@@ -68,12 +68,18 @@ class Reader:
     def whole(self, key: str, default: int, least: int = 1) -> int:
         return self._read(key, default, lambda value: _whole(value, least), default)
 
+    def percent(self, key: str) -> float:
+        return self._read(key, None, units.parse_percent, 0.0)
+
     def duration(self, key: str, default: str) -> float:
         fallback = units.parse_duration(default)
         return self._read(key, fallback, units.parse_duration, fallback)
 
     def names(self, key: str, default: tuple[str, ...] | None = ()) -> tuple[str, ...]:
         return self._read(key, default, _names, ())
+
+    def exit_codes(self, key: str) -> tuple[int, ...]:
+        return self._read(key, (), _exit_codes, ())
 
     def command(
         self, key: str, placeholders: Iterable[str], default: tuple[str, ...] | None = None
@@ -161,6 +167,12 @@ def _whole(value: Any, least: int) -> int:
 def _names(value: Any) -> tuple[str, ...]:
     if not isinstance(value, list) or not all(isinstance(item, str) and item for item in value):
         raise ConfigError(f"must be a list of names, not {value!r}")
+    return tuple(value)
+
+
+def _exit_codes(value: Any) -> tuple[int, ...]:
+    if not isinstance(value, list) or not all(type(item) is int and 1 <= item <= 255 for item in value):
+        raise ConfigError(f"must be a list of exit codes from 1 to 255, such as [2, 75], not {value!r}")
     return tuple(value)
 
 

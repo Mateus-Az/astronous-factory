@@ -5,10 +5,12 @@ import sqlite3
 from collections.abc import Mapping
 from typing import Any
 
-from astronous.coordinator.capacity import FACTORY, Fleet, Limit, MachineStatus
+from astronous.coordinator.capacity import FACTORY, AccountStatus, Fleet, Limit, MachineStatus
 from astronous.coordinator.errors import not_found
+from astronous.coordinator.held_groups import held_reasons
 from astronous.coordinator.jobs import UNTIL_A_PERSON
 from astronous.coordinator.rows import BATCH, REQUEST, SubjectRow
+from astronous.routing.usage import AccountForecast
 
 PAGE = 100
 OPEN_QUESTIONS = (
@@ -25,7 +27,9 @@ def list_requests(connection: sqlite3.Connection, project: str, stage: str, afte
             conditions.append(f"{column} = ?")
             values.append(value)
     query = f"SELECT * FROM subjects WHERE {' AND '.join(conditions)} ORDER BY id LIMIT {PAGE}"
-    items = [_summarize(SubjectRow.read(row)) for row in connection.execute(query, values)]
+    rows = [SubjectRow.read(row) for row in connection.execute(query, values)]
+    held = held_reasons(connection, rows)
+    items = [_summarize(row, held) for row in rows]
     return {"items": items, "next": items[-1]["id"] if len(items) == PAGE else None}
 
 
@@ -43,7 +47,7 @@ def show_request(connection: sqlite3.Connection, name: str) -> dict[str, Any]:
         (row.id, row.batch),
     ).fetchall()
     return {
-        **_summarize(row),
+        **_summarize(row, held_reasons(connection, [row])),
         "version": row.version,
         "commit": row.commit,
         "batch": row.batch,
@@ -67,7 +71,11 @@ def explain(connection: sqlite3.Connection, name: str) -> dict[str, Any]:
         (row.project, BATCH, row.id),
     )
     found = [_decisions(connection, batch["id"]) for batch in batches.fetchall()]
-    return {"items": _decisions(connection, row.id), "batches": [item for items in found for item in items]}
+    return {
+        "items": _decisions(connection, row.id),
+        "batches": [item for items in found for item in items],
+        "held": held_reasons(connection, [row]).get(row.id, ""),
+    }
 
 
 def _decisions(connection: sqlite3.Connection, subject: str) -> list[dict[str, Any]]:
@@ -147,23 +155,35 @@ def _describe_machine(fleet: Fleet, name: str) -> dict[str, Any]:
 
 
 def _describe_account(fleet: Fleet, name: str) -> dict[str, Any]:
-    status = fleet.accounts.get(name)
-    is_paused = bool(status and status.paused_until > fleet.now)
+    status = fleet.accounts.get(name, AccountStatus())
+    is_paused = status.paused_until > fleet.now
     is_enabled = fleet.configuration.accounts[name].enabled
-    until = status.paused_until if status and is_paused and status.paused_until < UNTIL_A_PERSON else None
+    quota = [_describe_window(item) for item in status.quota]
+    reason = status.reason if is_paused else fleet.account_obstacle(name) if is_enabled else ""
     return {
         "id": name,
         "state": "paused" if is_paused else "enabled" if is_enabled else "disabled",
-        "reason": status.reason if status and is_paused else "",
-        "paused_until": until,
-        "used_percent": status.used_percent if status else None,
+        "reason": reason,
+        "paused_until": status.paused_until if is_paused and status.paused_until < UNTIL_A_PERSON else None,
+        "used_percent": max((float(item["used_percent"]) for item in quota), default=None),
+        "quota": quota,
+    }
+
+
+def _describe_window(item: AccountForecast) -> dict[str, Any]:
+    return {
+        "window": item.window,
+        "used_percent": 0.0 if item.renewed_since_read else item.used_pct,
+        "ceiling_percent": item.ceiling_pct,
+        "resets_at": item.resets_at,
+        "read_at": item.read_at,
     }
 
 
 def _oldest_wait(connection: sqlite3.Connection) -> dict[str, Any] | None:
     """Return the open request that is longest in its stage, with the last recorded reason."""
     row = connection.execute(
-        "SELECT id, stage, since FROM subjects WHERE kind = ? AND ended = 0 ORDER BY since, id LIMIT 1",
+        "SELECT * FROM subjects WHERE kind = ? AND ended = 0 ORDER BY since, id LIMIT 1",
         (REQUEST,),
     ).fetchone()
     if not row:
@@ -171,10 +191,16 @@ def _oldest_wait(connection: sqlite3.Connection) -> dict[str, Any] | None:
     reason = connection.execute(
         "SELECT reason FROM decisions WHERE subject = ? ORDER BY journal_id DESC LIMIT 1", (row["id"],)
     ).fetchone()
-    return {**dict(row), "id": _short(row["id"]), "reason": reason["reason"] if reason else ""}
+    held = held_reasons(connection, [SubjectRow.read(row)]).get(row["id"], "").partition("\n")[0]
+    return {
+        "id": _short(row["id"]),
+        "stage": row["stage"],
+        "since": row["since"],
+        "reason": held or (reason["reason"] if reason else ""),
+    }
 
 
-def _summarize(row: SubjectRow) -> dict[str, Any]:
+def _summarize(row: SubjectRow, held: Mapping[str, str]) -> dict[str, Any]:
     return {
         "id": _short(row.id),
         "project": row.project,
@@ -182,7 +208,7 @@ def _summarize(row: SubjectRow) -> dict[str, Any]:
         "stage": row.stage,
         "priority": row.priority,
         "since": row.since,
-        "reason": row.state["reason"],
+        "reason": held.get(row.id) or row.state["reason"],
     }
 
 

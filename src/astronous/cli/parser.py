@@ -50,7 +50,13 @@ def _add_request_commands(commands: _Commands) -> None:
     submit.add_argument("project")
     submit.add_argument("title")
     submit.add_argument("--text", default="", help="all of it; default: the title; `-` reads standard input")
-    submit.add_argument("--done-when", required=True, metavar="TEXT", help="how anybody can tell it is ready")
+    submit.add_argument(
+        "--done-when",
+        action="append",
+        required=True,
+        metavar="TEXT",
+        help="how anybody can tell it is ready; repeatable",
+    )
     submit.add_argument("--area", action="append", default=[], help="files it may change; repeatable")
     submit.add_argument("--after", action="append", default=[], metavar="ID", help="waits for it; repeatable")
     submit.add_argument("--priority", type=int, default=0, help="higher goes first; default 0")
@@ -84,8 +90,10 @@ def _add_operation_commands(commands: _Commands) -> None:
     pause.add_argument("name")
     pause.add_argument("--reason", required=True)
     _add_author(pause)
-    resume = _add(commands, "resume", "give work again to an account or a machine")
-    resume.add_argument("kind", choices=PAUSABLE)
+    resume = _add(
+        commands, "resume", "give work again to an account or a machine, or try the base of a project again"
+    )
+    resume.add_argument("kind", choices=(*PAUSABLE, "project"))
     resume.add_argument("name")
     resume.add_argument("--reason", default="")
     _add_author(resume)

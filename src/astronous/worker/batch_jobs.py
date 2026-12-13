@@ -56,16 +56,21 @@ def isolate(context: JobContext) -> Outcome:
         return failed_check(check)
     if check.cause is Cause.OK:
         return _isolated("inconclusive", [], "the whole group passes here, so the failure does not repeat")
-    span = whole_stack(last)
+    span, broken = whole_stack(last), check
     while not span.is_narrowed:
         (cut,) = choose_cuts(span, 1)
         check = _probe(context, cut, heads[cut])
         if not check.gave_answer:
             return failed_check(check)
+        if check.cause is Cause.EXIT:
+            broken = check
         span = narrow(span, {cut: check.cause is Cause.EXIT})
     if span.failing == 0:
-        return _isolated("base_broken", [], "the base fails without any member")
-    return _isolated("found", [batch.branches[span.failing - 1].id], "the steps fail from this member on")
+        reason = f"the base fails without any member\n{broken.output.get('reason', '')}"
+        return _isolated("base_broken", [], reason)
+    # The builder of this member reads only this, so it has to say what was red.
+    reason = f"the steps fail from this member on\n{broken.output.get('reason', '')}"
+    return _isolated("found", [batch.branches[span.failing - 1].id], reason)
 
 
 def merge(context: JobContext) -> Outcome:

@@ -12,10 +12,15 @@ from astronous.config.rules import parse_model_policy
 from astronous.coordinator.capacity import AccountStatus, Fleet, MachineStatus, Pools, all_limits
 from astronous.coordinator.fairness import Candidate, Share, order
 from astronous.coordinator.placement import Offers, Task
+from astronous.coordinator.quota import judge
 from tests.unit.test_coordinator_world import HEARTBEAT, WorldTest, make_configuration
 
 NOW = 1_000_000.0
 GB = 1024**3
+
+
+def read_week(used_percent: float, resets_at: float = NOW + 3600) -> dict[str, Any]:
+    return {"week": {"used": used_percent, "resets_at": resets_at, "read_at": NOW}}
 
 
 def waiting(project: str, count: int, **values: Any) -> list[Candidate]:
@@ -136,7 +141,10 @@ class PlacementTest(WorldTest):
         }
         configuration = make_configuration(self.folder, accounts=accounts, **changes)
         machines = {name: MachineStatus("active", NOW + 60, NOW) for name in configuration.machines}
-        statuses = {name: AccountStatus(used_percent=value) for name, value in used_percent.items()}
+        statuses = {
+            name: AccountStatus(quota=judge(accounts[name], read_week(value), NOW))
+            for name, value in used_percent.items()
+        }
         fleet = Fleet(configuration, machines, statuses, NOW)
         limits = {name: limit.value for name, limit in all_limits(fleet).items()}
         return Offers(fleet, limits, parse_model_policy({}), recent or {})

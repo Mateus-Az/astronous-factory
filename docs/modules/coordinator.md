@@ -17,7 +17,9 @@ it, and Git, builds and captures are jobs.
    `hold` has a limit of 0 until the worker reports that it is free, and the reason is in `status`.
 5. **Fair order.** Work in progress first, then the project with the least in use for its weight; inside it returned work, then waiting
    time, with one point of priority worth 30 minutes. A freed place wakes a few candidates, not the whole queue.
-6. **Accounts.** `model_policy` chooses. A task keeps its account and its conversation; new tasks go to the lowest projected use. A switch
+6. **Accounts.** `model_policy` chooses. A task keeps its account and its conversation; new tasks go to the one with the most projected room: percent
+   left below the nearest ceiling of its windows, less what the running agents may use. At a ceiling (`limits.week: 85%`) it takes no work
+   until a reading or the renewal says otherwise. A switch
    is written in the decision with its reason. Only a person enables an account. Using several has to respect each provider's terms.
 7. **People.** An answer counts only from a name in `people`, and only for the commit that was shown.
 8. **What must survive a power cut** (a new request, an answer, the decision to merge) waits until it is on the disk. After an unclean end
@@ -28,11 +30,13 @@ it, and Git, builds and captures are jobs.
 | `service`, `runtime`, `active` | threads, shared parts, configuration in use |
 | `server`, `api`, `worker_routes`, `operator_routes` | HTTP, routing, one method per route |
 | `database`, `schema`, `writer`, `store`, `rows` | storage |
-| `cycle`, `planning`, `memory`, `waiting`, `facts`, `snapshot` | one cycle; `planning` is pure |
-| `ledger`, `orders`, `moves`, `batches`, `people` | what an action changes |
+| `cycle`, `planning`, `memory`, `waiting`, `free_places`, `facts`, `snapshot` | one cycle; `planning` is pure |
+| `ledger`, `orders`, `moves`, `batches`, `held_groups`, `people` | what an action changes |
 | `jobs`, `leases`, `sync`, `results`, `specs` | work of the machines; `results` and `specs` are pure |
+| `briefing`, `nearness`, `confirmed_lessons`, `lesson_keeper`, `rejections` | what an agent is told besides its request: earlier tries, [who works nearby](messaging.md), [lessons](lessons.md) |
 | `capacity`, `fairness`, `placement` | limits, order and offers, all pure |
-| `intake`, `queries`, `activation`, `blobs`, `retention` | requests, reading, flows, evidence files, cleaning |
+| `slices`, `splitting` | which request is broad and whether its [plan](decomposer.md) is sound; opening what a person accepted |
+| `intake`, `queries`, `activation`, `blobs`, `retention`, `cleaner` | requests, reading, flows, evidence files, cleaning |
 
 Three threads beside the decisions speak to the outside, each only when its file in `config/` asks for it: [notices](notices.md) tells
 people what waits, [host](host.md) connects issues and pull requests, [signals](signals.md) turns outside causes into requests. A slow
@@ -49,7 +53,7 @@ or broken one delays no decision. They use the same checks as the operator route
 | Secret | Routes |
 |---|---|
 | worker | `POST machines/{id}/join`, `claim`, `sync`; `PUT evidence/{sha256}` |
-| operator | `requests` (create, list, show, `explain`, `replay`, `cancel`); `questions` (list, `answer`); `accounts/{id}/pause`, `resume`; `machines/{id}/drain`, `resume`; `config/reload`; `flows/{hash}/activate`; `status`; `events`; `GET evidence/{sha256}` (the file as it was stored) |
+| operator | `requests` (create, list, show, `explain`, `replay`, `cancel`); `questions` (list, `answer`); `accounts/{id}/pause`, `resume`; `machines/{id}/drain`, `resume`; `projects/{id}/resume`; `config/reload`; `flows/{hash}/activate`; `status`; `events`; `GET evidence/{sha256}` (the file as it was stored) |
 
 Neither secret opens a route of the other. `GET /health` needs none. A call with `Origin`, or with a `Host` that is not configured, is
 refused. A refusal is `{"error": {"code", "message", "fix"}}`. A worker may report only facts it can see, such as `git.merged`; an
@@ -71,8 +75,14 @@ person activates it, also across a restart.
 - A job that was already queued on a machine when its owner took it back waits there; it does not move to another machine.
 - The step after a merge runs at least once: when its machine disappears before reporting, it runs again elsewhere.
 - The role of a reviewer does not reach `model_policy`: all reviewers of a project share one choice of model.
-- `model_policy` gets no measured history yet, so its default matrix and rules decide. Accounts have no ceiling or reserve for urgent work.
-- Not produced yet: `collision.open`, a deadline for messages. The observe mode of the engine is not wired.
+- A stronger round leaves its conversation behind when the `resume` of the adapter cannot change model or effort.
+- `model_policy` gets no measured history yet, so its default matrix and rules decide. Accounts have no reserve for urgent work.
+- Not produced yet: a deadline for messages. The observe mode of the engine is not wired.
+- A ceiling is compared with the last reading, so agents that already run may pass it. A renewal nobody reads opens the account at the next
+  place that becomes free, or within the `recheck` of the flow. A reading without a renewal time counts for one hour.
+- An account nobody reads counts as unused beside one that is read. Declare `quota_reading` for all accounts of a provider or for none.
+- A batch that fails on its base alone names nobody: its group is held until the base moves or a person runs
+  `astronous resume project <name>`. One alert says so, with the last lines of the output, and `status` and `why` show it.
 - Leftovers are remembered for one machine at a time; machines and accounts follow the flow of the first project that watches them.
 - Journal and decisions are removed after 14 days, evidence 30 days after its work ended. Both are constants.
 - Agents under the same system user can read the secret files. Run them as another user to make approvals proof.

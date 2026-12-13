@@ -22,6 +22,7 @@ from astronous.safety.secrets_gate import Gate
 from astronous.worker.copies import Copies, Place, Wanted
 from astronous.worker.folders import JobFolder, JobFolders, SessionTrees
 from astronous.worker.model import Job, MachineSettings
+from astronous.worker.quota import QuotaBoard
 from astronous.worker.supervise import Limits, StopSignal, Watch, supervise
 from astronous.worker.workspace import Repositories, Repository
 
@@ -44,6 +45,7 @@ class Tools:
     digest: DigestSettings
     owner: OwnerRules
     settler: Settler
+    quota: QuotaBoard
     clock: Clock
     """Counts sleep; see `lease.boot_clock`."""
     wall_clock: Clock
@@ -115,7 +117,14 @@ def run(
         memory_is_limited=bool(context.settings.wrap and context.job.uses.get("memory")),
     )
     try:
-        watch = Watch(limits, context.stop, context.tools.clock, on_session=on_session)
+        tools, account = context.tools, context.job.account
+        watch = Watch(
+            limits,
+            context.stop,
+            tools.clock,
+            on_session=on_session,
+            on_quota=lambda readings: tools.quota.add(account, readings, tools.clock()),
+        )
         return supervise(adapter, handle, watch)
     finally:
         handle.process.close()

@@ -66,6 +66,7 @@ def _parse(root: Reader, path: Path, digest: str) -> Configuration:
     machine_names = root.child("machines").chosen_names()
     adapters = sections.parse_adapters(root.child("adapters"))
     parts = Parts(
+        adapters=adapters,
         providers=sections.parse_providers(root.child("providers"), adapters),
         accounts=sections.parse_accounts(
             root.child("accounts"), root.child("providers").chosen_names(), machine_names

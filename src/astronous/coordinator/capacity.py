@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from threading import Lock
 
 from astronous.config.model import HOLD_ALL, Configuration, Machine
+from astronous.routing.usage import AccountForecast
 
 READINGS_BEFORE_DOUBT = 3
 """Heartbeats without a reading after which nothing new goes to a machine."""
@@ -62,7 +63,18 @@ class MachineStatus:
 class AccountStatus:
     paused_until: float = 0.0
     reason: str = ""
-    used_percent: float | None = None
+    quota: tuple[AccountForecast, ...] = ()
+    """What was read about each of its quota windows; empty when nobody reads it."""
+
+    @property
+    def room(self) -> float | None:
+        """Percent left below the nearest ceiling; None without a reading of the present window."""
+        rooms = [
+            item.ceiling_pct - item.used_pct
+            for item in self.quota
+            if item.used_pct is not None and not item.renewed_since_read
+        ]
+        return min(rooms, default=None)
 
 
 @dataclass(frozen=True)
@@ -87,7 +99,10 @@ class Fleet:
             return "a person has not enabled it"
         if status.paused_until > self.now:
             return f"paused: {status.reason}"
-        return ""
+        spent = [item for item in status.quota if item.status == "exhausted"]
+        return "; ".join(
+            f"{item.window} at {item.used_pct:g}%, its ceiling is {item.ceiling_pct:g}%" for item in spent
+        )
 
     def machine_obstacle(self, name: str) -> str:
         """Say why a machine takes no new work; empty when it does."""

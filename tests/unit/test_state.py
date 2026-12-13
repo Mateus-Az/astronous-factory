@@ -65,7 +65,7 @@ def fail(request: Request, now: float = NOW) -> Request:
 
 class TransitionTest(unittest.TestCase):
     def test_move_outside_the_flow_is_refused_and_lists_the_allowed_ones(self) -> None:
-        with self.assertRaisesRegex(StateError, "from queue a request goes to build, cancelled"):
+        with self.assertRaisesRegex(StateError, "from queue a request goes to plan, build, cancelled"):
             move(request_in("queue"), "batch")
 
     def test_move_records_where_when_and_which_commit(self) -> None:

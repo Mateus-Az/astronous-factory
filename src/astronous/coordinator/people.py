@@ -1,11 +1,14 @@
 """Questions to people and messages to running agents. An answer counts only for the commit that was shown."""
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from astronous.coordinator.errors import RefusalError, invalid, not_found
+from astronous.coordinator.nearness import leave_message
 from astronous.coordinator.rows import SubjectRow, dump, select_subjects, store_fact
+from astronous.coordinator.slices import PLAN_RESULT
 from astronous.coordinator.store import Change
 from astronous.engine.actions import Action, ActionKind
 from astronous.engine.facts import Binding, Fact
@@ -16,9 +19,9 @@ ANSWERS = "answers"
 REJECTED = "approval.rejected"
 _TEXTS = {
     "deliver_what_is_ready": "This work is taking long. Deliver what is ready now and list what remains.",
-    "collision": "Another open request changes the same code in another direction. Keep your change small.",
 }
 OVERDUE_AFTER_S = 900.0
+_MOST_NAMED = 5
 
 
 @dataclass(frozen=True)
@@ -51,7 +54,7 @@ def ask(change: Change, flow: Flow, action: Action, row: SubjectRow | None) -> N
             fact if has_answer_fact else "",
             action.entry,
             _basis(flow, fact.removeprefix(f"{action.subject}/"), row) if has_answer_fact else "",
-            _describe(action, row) + why,
+            (_describe_plan(action, row) or _describe(action, row)) + why,
             dump(arguments.get("choices", []) if has_answer_fact else []),
             dump(_evidence(change, action.subject)),
             change.now,
@@ -97,6 +100,11 @@ def answer(change: Change, flows: Mapping[str, Flow], given: Answer) -> None:
     change.due.add(question["subject"])
 
 
+def bare_reason(person: str, choice: str) -> str:
+    """Return the reason of an answer that came without a note."""
+    return f"{person} answered {choice}"
+
+
 def notify(change: Change, action: Action) -> int:
     """Leave a message for the agents that work on a subject, or on the requests a fact names."""
     topic = str(action.arguments.get("job", ""))
@@ -106,21 +114,46 @@ def notify(change: Change, action: Action) -> int:
         if isinstance(found, Mapping)
         else []
     )
-    named = [str(item) for value in values if isinstance(value, list) for item in value]
-    subjects = [action.subject, *named]
-    marks = ", ".join("?" * len(subjects))
-    query = f"SELECT key FROM jobs WHERE status = 'leased' AND kind = 'start_agent' AND subject IN ({marks})"
-    jobs = change.connection.execute(query, subjects).fetchall()
-    text = _TEXTS.get(topic, f"{topic}: {action.reason}")
-    change.connection.executemany(
-        "INSERT INTO messages (job_key, text, priority, sent_at) VALUES (?, ?, 'normal', ?)",
-        [(job["key"], text, change.now) for job in jobs],
+    texts = {action.subject: _TEXTS.get(topic, f"{topic}: {action.reason}")}
+    if topic == "collision":
+        texts = _describe_collisions(
+            [
+                pair
+                for value in values
+                if isinstance(value, list)
+                for pair in value
+                if isinstance(pair, Mapping)
+            ]
+        )
+    marks = ", ".join("?" * len(texts))
+    query = (
+        "SELECT key, subject FROM jobs "
+        f"WHERE status = 'leased' AND kind = 'start_agent' AND subject IN ({marks})"
     )
-    return len(jobs)
+    told = 0
+    for job in change.connection.execute(query, list(texts)).fetchall():
+        # The set of collisions changed, but maybe not the ones of this agent.
+        told += leave_message(change, job["key"], texts[job["subject"]])
+    return told
+
+
+def _describe_collisions(pairs: Sequence[Mapping[str, Any]]) -> dict[str, str]:
+    """Return what each request should hear: who else changes the same code, and where."""
+    lines: dict[str, list[str]] = {}
+    for pair in pairs:
+        requests, files = pair.get("requests") or [], pair.get("files") or []
+        for request in requests:
+            other = next((name for name in requests if name != request), "the base")
+            lines.setdefault(request, []).append(f"- {other}: {', '.join(files[:_MOST_NAMED])}")
+    return {
+        request: "Your change and another one touch the same code, so they may not fit together. "
+        "Keep yours small there.\n" + "\n".join(found[:_MOST_NAMED])
+        for request, found in lines.items()
+    }
 
 
 def _store_answer(change: Change, row: SubjectRow, key: str, basis: str, given: Answer) -> None:
-    reason = given.note or f"{given.by} answered {given.answer}"
+    reason = given.note or bare_reason(given.by, given.answer)
     facts = {
         key: Fact(given.answer, observed_at=change.now, basis=basis, evidence=given.question, reason=reason)
     }
@@ -160,6 +193,15 @@ def _describe(action: Action, row: SubjectRow | None) -> str:
     if row.members:
         return f"{row.id}: {len(row.members)} request(s): {', '.join(member['id'] for member in row.members)}"
     return f"{row.state.get('title') or row.id}: {row.state.get('reason') or action.reason}"
+
+
+def _describe_plan(action: Action, row: SubjectRow | None) -> str:
+    """Return the slices a person is asked to accept; empty for any other question."""
+    found = action.arguments.get("facts")
+    fact = found.get(PLAN_RESULT) if isinstance(found, Mapping) else None
+    if row is None or not isinstance(fact, Mapping):
+        return ""
+    return f"{row.state.get('title')}: cut it into these requests?\n{fact['reason']}"
 
 
 def _last_move(change: Change, subject: str) -> str:

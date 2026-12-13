@@ -106,7 +106,7 @@ class PooledJobTest(PooledCase):
             self.copies.give_back(folder.path)
         (kept,) = self.held()
         self.assertIs(kept.state, State.KEPT)
-        self.assertEqual((self.pool.store.folder(kept.id) / "tree" / "draft").read_text(), "draft\n")
+        self.assertEqual((self.pool.store.tree(kept) / "draft").read_text(), "draft\n")
 
     def test_copies_of_known_jobs_outlive_their_lease_and_those_of_lost_jobs_do_not(self) -> None:
         self.configure({"ready": 0}, lease="1s")
@@ -155,6 +155,17 @@ class LocalRepositoryTest(jobs.JobCase):
         new = self.commit("later", {"c.txt": "c"}, self.base)
         copy.require([new])
         self.assertEqual(jobs.git(copy.path, "show", f"{new}:c.txt"), "c")
+
+    def test_a_commit_is_not_used_while_a_fetch_still_writes_its_parents(self) -> None:
+        copy = Repositories(self.root / "others").get(str(self.remote))
+        copy.require([self.base])
+        job = threading.Thread(target=copy.require, args=([self.base],))
+        with copy._lock:
+            job.start()
+            job.join(0.3)
+            self.assertTrue(job.is_alive())
+        job.join(10)
+        self.assertFalse(job.is_alive())
 
     def test_one_that_borrows_its_objects_is_copied_whole(self) -> None:
         borrower = self.root / "borrower.git"

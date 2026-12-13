@@ -165,7 +165,7 @@ class PersonTest(CliCase):
     def test_a_misspelled_name_is_noticed(self) -> None:
         self.write("home/astronous.yaml", "projects: {web-shop: {}}\nproviders: {provider-a: {}}\n")
         self.assertIn("did you mean web-shop?", self.run_cli("add", "Be kind.", "--project", "web-shpo"))
-        self.assertIn("known: builder", self.run_cli("add", "Be brief.", "--role", "painter"))
+        self.assertIn("known: builder", self.run_cli("add", "Be brief.", "--role", "musician"))
         self.assertIn("note: rules/brief: the factory knows no role", self.run_cli("check"))
 
     def test_a_wrong_option_and_an_unknown_name_are_explained(self) -> None:

@@ -4,17 +4,20 @@ A worker reads nothing else from the configuration, so a job keeps its meaning a
 """
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from astronous.config.model import Configuration, Gate, Project
 from astronous.coordinator.rows import SubjectRow
+from astronous.coordinator.slices import PLANNER
 from astronous.engine.actions import Action, ActionKind
 from astronous.engine.flow import Flow
 
 _KINDS = {ActionKind.START_AGENT: "agent", ActionKind.MERGE: "merge", ActionKind.CLEAN_UP: "clean_up"}
 _RUN_KINDS = {"assemble": "assemble", "isolate": "isolate"}
 """Jobs of `run` with a meaning of their own; every other one runs the steps of a gate."""
+_LOOKS = {"gate": "precheck", "evidence": "visual_check"}
+"""Jobs whose worker also applies the rules of a module, when the factory declares them."""
 _ASSEMBLY_RULES = ("union_files", "unique_declarations")
 DEFAULT_TIMEOUT_S = 3600.0
 
@@ -30,6 +33,8 @@ class Assignment:
     flow: Flow
     base_commit: str
     session: str = ""
+    briefing: Mapping[str, Any] = field(default_factory=dict)
+    """What its agent should know besides the request; it replaces what the request says under the same name."""
 
 
 def build_spec(configuration: Configuration, assignment: Assignment) -> dict[str, Any]:
@@ -54,9 +59,13 @@ def build_spec(configuration: Configuration, assignment: Assignment) -> dict[str
         spec |= _agent(configuration, assignment, item)
     if kind in ("command", "isolate") and gate:
         spec |= _steps(gate)
+    if (module := _LOOKS.get(job)) and module in configuration.rules:
+        spec[module] = configuration.rules[module]
     if kind == "assemble":
         rules = configuration.rules.get("merge_train", {})
         spec["rules"] = {name: rules[name] for name in _ASSEMBLY_RULES if name in rules}
+    if job == PLANNER:
+        spec["rules"] = configuration.rules.get("decomposer")
     if kind == "clean_up":
         spec["target"] = job
     return spec
@@ -74,7 +83,7 @@ def _agent(configuration: Configuration, assignment: Assignment, item: str) -> d
     return {
         "role": item or assignment.action.arguments["job"],
         # Only the agent that builds may change files; a reviewer that could would approve its own edit.
-        "access": "read" if item else "write",
+        "access": "read" if item or assignment.action.arguments["job"] == PLANNER else "write",
         "adapter": provider.adapter,
         "provider": provider.name,
         "account": offer["account"],
@@ -89,6 +98,7 @@ def _steps(gate: Gate) -> dict[str, Any]:
         "steps": [{"name": step.name, "command": list(step.command)} for step in gate.steps],
         "variants": list(gate.variants),
         "files": gate.files,
+        "unavailable": list(gate.unavailable),
     }
 
 
@@ -123,6 +133,7 @@ def _input(assignment: Assignment) -> dict[str, Any]:
         "risk": subject.state.get("risk", ""),
         "round": subject.round,
         "findings": list(subject.record.get("feedback", ())),
+        **assignment.briefing,
     }
 
 
