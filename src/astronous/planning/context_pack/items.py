@@ -61,8 +61,9 @@ def _goal(facts: Facts, mode: str) -> Item:
         f"# {task.title or task.id}",
         task.text.strip(),
     ]
-    if task.criteria:
-        lines += ["", "Acceptance criteria:", *(f"- {criterion}" for criterion in task.criteria)]
+    unsaid = [criterion for criterion in task.criteria if criterion not in task.text]
+    if unsaid:
+        lines += ["", "Acceptance criteria:", *(f"- {criterion}" for criterion in unsaid)]
     lines += [
         f"Shared rules (read in full): {rule.path} · digest {rule.digest} · {_utc(rule.modified_at)}"
         for rule in facts.rules

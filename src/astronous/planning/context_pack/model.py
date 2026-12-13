@@ -60,11 +60,11 @@ class Task:
             risk=str(raw.get("risk") or ""),
             surfaces=strings(raw.get("surfaces")),
             branch=str(raw.get("branch") or ""),
-            predecessors=strings(raw.get("predecessors")),
+            predecessors=strings(raw.get("after")),
             attempts=tuple(_attempt(item) for item in attempts if isinstance(item, Mapping))
             if isinstance(attempts, list)
             else (),
-            state=str(raw.get("state") or ""),
+            state=str(raw.get("stage") or ""),
             workspace=str(raw.get("workspace") or ""),
             notes_dir=str(raw.get("notes_dir") or ""),
         )
@@ -78,27 +78,27 @@ def _attempt(raw: Mapping[str, Any]) -> Attempt:
 @dataclass(frozen=True)
 class Message:
     id: str
-    to: str
+    recipient: str
     sender: str
     text: str
     priority: str = "normal"
     state: str = "pending"
     created_at: float = 0.0
-    expires_at: float | None = None
-    not_before: float | None = None
+    deadline: float | None = None
+    deliver_after: float | None = None
 
     @classmethod
     def from_mapping(cls, raw: Mapping[str, Any]) -> "Message":
         return cls(
             id=str(raw.get("id", "")),
-            to=str(raw.get("to", "")),
-            sender=str(raw.get("from") or "?"),
+            recipient=str(raw.get("recipient", "")),
+            sender=str(raw.get("sender") or "?"),
             text=str(raw.get("text") or ""),
             priority=str(raw.get("priority") or "normal"),
             state=str(raw.get("state") or "pending"),
             created_at=number(raw.get("created_at")) or 0.0,
-            expires_at=number(raw.get("expires_at")),
-            not_before=number(raw.get("not_before")),
+            deadline=number(raw.get("deadline")),
+            deliver_after=number(raw.get("deliver_after")),
         )
 
 

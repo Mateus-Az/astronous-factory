@@ -1,6 +1,7 @@
 """Wires the pieces: gather facts, choose, compose, write the pack, and answer freshness questions.
 
-This is the only module that writes. It writes `<output_dir>/<id>.md` and `<id>.json`, atomically, and nothing else.
+This is the only module that writes: `<output_dir>/<id>.md` and `<id>.json`, atomically, and in the store of `lessons`
+the ones the pack handed out.
 """
 
 import hashlib
@@ -13,6 +14,8 @@ from typing import Any
 
 from astronous.common.errors import ConfigError, StateError
 from astronous.common.files import exclusive_lock, read_json, read_yaml, write_json, write_text
+from astronous.knowledge.lessons.service import note_given
+from astronous.knowledge.lessons.store import Store as LessonStore
 from astronous.planning.context_pack.compose import compose, effective_budget
 from astronous.planning.context_pack.freshness import LESSON_NEW, MESSAGE_NEW, Change, Snapshot, differences
 from astronous.planning.context_pack.items import build_items
@@ -99,7 +102,18 @@ def build_pack(request: PackRequest, settings: Settings, runtime: Runtime) -> di
     with _pack_lock(output, facts.task.id):
         write_text(output / f"{facts.task.id}.md", composition.markdown)
         write_json(output / f"{facts.task.id}.json", manifest)
+    _note_lessons(composition.markdown, selection, settings, runtime, facts.task.id)
     return manifest
+
+
+def _note_lessons(
+    text: str, selection: Selection, settings: Settings, runtime: Runtime, task_id: str
+) -> None:
+    """Tell `lessons` which ones this task really received, or its audit could never call one useless."""
+    given = [lesson.id for lesson in selection.lessons if f"- [{lesson.id}] (" in text]
+    path = settings.resolve(settings.lessons_file, runtime.home, task_id)
+    if given and path.is_file():
+        note_given(LessonStore(path.parent), given, task_id, runtime.now)
 
 
 def pack_status(task_id: str, settings: Settings, runtime: Runtime) -> dict[str, Any]:

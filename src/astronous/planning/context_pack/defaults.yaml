@@ -8,8 +8,8 @@ min_budget_bytes: 512
 reserve_ratio: 0.125         # share kept free for the index of omitted items
 
 tasks_file: "{home}/tasks.yaml"
-messages_dir: "{home}/messages"
-lessons_file: "{home}/lessons.yaml"
+messages_dir: "{home}/messaging/inbox/{id}"   # with the folder of messages to everybody beside it
+lessons_file: "{home}/lessons/lessons.yaml"
 workspace: "{home}/workspaces/{id}"
 notes_dir: "{home}/notes/{id}"
 output_dir: "{home}/context"
@@ -27,7 +27,7 @@ delivery_excerpt_bytes: 1500
 max_read_bytes: 262144
 
 base_refs: [origin/main, main]
-active_states: [running]
+active_states: [build]         # stages of engine.state where another task is being worked on
 trusted_senders: [coordinator]
 denied_paths: []             # added to the built-in secret patterns, never replacing them
 neutralize_slash: false

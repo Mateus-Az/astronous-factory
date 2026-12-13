@@ -118,8 +118,8 @@ class ReadingFilesTest(base.PackCase):
         outside.mkdir()
         (outside / "REQUESTS.md").write_text("stolen request text\n")
         self.add_tasks(
-            {"id": "task-a", "areas": ["src"], "state": "running"},
-            {"id": "../../stolen", "areas": ["src"], "state": "running"},
+            {"id": "task-a", "areas": ["src"], "stage": "build"},
+            {"id": "../../stolen", "areas": ["src"], "stage": "build"},
         )
         self.add_workspace("task-a")
         (self.home / "notes").mkdir()
@@ -146,15 +146,16 @@ class ReadingFilesTest(base.PackCase):
 class BrokenSourcesTest(base.PackCase):
     def test_a_lessons_file_that_is_not_text_is_a_warning_not_a_crash(self) -> None:
         self.add_tasks({"id": "task-a"})
-        (self.home / "lessons.yaml").write_bytes(b"lessons: \xff\xfe\n")
+        (self.home / "lessons").mkdir()
+        (self.home / "lessons/lessons.yaml").write_bytes(b"lessons: \xff\xfe\n")
         manifest = self.build()
         self.assertTrue(
-            any("lessons.yaml" in warning for warning in manifest["warnings"]), manifest["warnings"]
+            any("lessons/lessons.yaml" in warning for warning in manifest["warnings"]), manifest["warnings"]
         )
 
     def test_a_message_that_cannot_be_opened_is_a_warning_not_a_crash(self) -> None:
         self.add_tasks({"id": "task-a"})
-        (self.home / "messages" / "folder.json").mkdir(parents=True)
+        (self.home / "messaging" / "inbox" / "task-a" / "folder.json").mkdir(parents=True)
         manifest = self.build()
         self.assertTrue(
             any("folder.json" in warning for warning in manifest["warnings"]), manifest["warnings"]
@@ -221,7 +222,7 @@ class ConcurrencyTest(base.PackCase):
     def test_two_deltas_at_once_do_not_both_report_the_same_news(self) -> None:
         self.add_tasks({"id": "task-a"})
         self.build()
-        self.write("messages/m1.json", json.dumps(self.message("m1")))
+        self.write("messaging/inbox/task-a/m1.json", json.dumps(self.message("m1")))
         real_write = service_module.write_json
 
         def slow_write(path: Path, value: object) -> None:
@@ -287,7 +288,7 @@ class ReviewDefectsTest(base.PackCase):
 
         secret_b64 = "B" * 160
         msg = self.message("m1", text="a" * 320 + secret_b64)
-        self.write("messages/m1.json", json.dumps(msg))
+        self.write("messaging/inbox/task-a/m1.json", json.dumps(msg))
         delta = "\n".join(pack_delta("task-a", self.settings, self.runtime))
         self.assertNotIn("B" * 40, delta)
 
@@ -298,7 +299,7 @@ class ReviewDefectsTest(base.PackCase):
         self.build(mask_paths=True)
         rules.write_text("rule two\n")
         self.write(
-            "messages/m1.json",
+            "messaging/inbox/task-a/m1.json",
             json.dumps(self.message("m1", text=f"see {self.user_home}/secret\nbase moved to deadbeef")),
         )
         lines = pack_delta("task-a", self.settings, self.runtime)
@@ -312,7 +313,7 @@ class ReviewDefectsTest(base.PackCase):
         self.add_tasks({"id": "task-a"})
         outside = self.root / "outside-msg.json"
         outside.write_text(json.dumps(self.message("leak", text="leaked message outside dir")))
-        msg_dir = self.home / "messages"
+        msg_dir = self.home / "messaging" / "inbox" / "task-a"
         msg_dir.mkdir(parents=True)
         (msg_dir / "leak.json").symlink_to(outside)
         manifest = self.build()
@@ -321,7 +322,7 @@ class ReviewDefectsTest(base.PackCase):
 
     def test_non_list_fields_in_sources_become_warnings_not_type_errors(self) -> None:
         self.add_tasks({"id": "task-a"})
-        self.write("lessons.yaml", "lessons: 123\n")
+        self.write("lessons/lessons.yaml", "lessons: 123\n")
         self.write("notes/task-a/findings-1.json", json.dumps({"findings": 123}))
         manifest = self.build(mode="review")
         self.assertTrue(manifest["warnings"])

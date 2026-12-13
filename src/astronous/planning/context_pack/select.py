@@ -34,10 +34,10 @@ def active_messages(messages: Iterable[Message], task_id: str, now: float) -> tu
     valid = [
         message
         for message in messages
-        if message.to in (task_id, BROADCAST)
+        if message.recipient in (task_id, BROADCAST)
         and message.state not in _CLOSED_MESSAGE_STATES
-        and (message.expires_at is None or message.expires_at >= now)
-        and (message.not_before or 0) <= now
+        and (message.deadline is None or message.deadline >= now)
+        and (message.deliver_after or 0) <= now
     ]
     return tuple(sorted(valid, key=lambda m: (m.priority != URGENT, m.created_at, m.id)))
 
@@ -51,7 +51,9 @@ def applicable_lessons(
     scored = []
     for lesson in lessons:
         if lesson.state != "active" or (
-            lesson.environments and environment and environment not in lesson.environments
+            lesson.environments
+            and environment
+            and fold(environment) not in {fold(name) for name in lesson.environments}
         ):
             continue
         by_file = any(_matches(candidate, pattern) for pattern in lesson.files for candidate in candidates)

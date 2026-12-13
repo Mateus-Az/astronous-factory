@@ -15,6 +15,7 @@ from typing import Any
 
 from astronous.common.errors import AstronousError, ConfigError
 from astronous.common.files import read_json, read_yaml
+from astronous.knowledge.messaging import MessageStore
 from astronous.planning.context_pack.model import (
     Delivery,
     Facts,
@@ -28,6 +29,7 @@ from astronous.planning.context_pack.model import (
     Task,
     WorkspaceState,
 )
+from astronous.planning.context_pack.select import BROADCAST
 from astronous.planning.context_pack.settings import Settings
 from astronous.planning.context_pack.text import is_denied
 
@@ -124,7 +126,7 @@ class _Reader:
             task=task,
             workspace=workspace,
             state=state,
-            messages=self._messages(),
+            messages=self._messages(task.id),
             lessons=self._lessons(),
             neighbors=self._neighbors(task, tasks, state.base_ref if state else ""),
             rules=self._rules(task.id),
@@ -183,18 +185,29 @@ class _Reader:
             self.warnings.append(f"workspace is missing or not a git checkout: {workspace}")
         return state
 
-    def _messages(self) -> tuple[Message, ...]:
+    def _messages(self, task_id: str) -> tuple[Message, ...]:
         raw = self.overrides.get("messages")
         if raw is None:
-            folder = self._path(self.settings.messages_dir)
+            folder = self._path(self.settings.messages_dir, task_id)
             if not folder.is_dir():
                 self.warnings.append(f"no messages directory: {folder}")
-            raw = [self._load(path) for path in self._message_files(folder)]
+            raw = self._inbox(folder, task_id)
         return tuple(
             Message.from_mapping(item)
             for item in self._sequence(raw, "messages")
             if isinstance(item, Mapping)
         )
+
+    def _inbox(self, folder: Path, task_id: str) -> list[Any]:
+        """Read what `messaging` keeps for this task and, beside it, for everybody; not what was cancelled or confirmed."""
+        store = MessageStore(folder.parent.parent)
+        cancelled = store.cancelled_ids()
+        paths = [*self._message_files(folder), *self._message_files(folder.with_name(BROADCAST))]
+        return [
+            self._load(path)
+            for path in paths
+            if path.stem not in cancelled and store.receipt(path.stem, task_id).confirmed_at is None
+        ]
 
     def _message_files(self, folder: Path) -> list[Path]:
         """The message files of a folder, never a link that leaves it."""

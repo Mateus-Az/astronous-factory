@@ -6,10 +6,11 @@ under a lock at `<output_dir>.locks/<id>.lock` so a build and a delta never over
 ## How it decides
 Sections fill strictly in this order until the budget ends; 12.5% of it is kept for the index of what was left out.
 1. **Goal**: id, mode, base commit, risk, areas, text, criteria, shared rule files (path, digest, date; never their text).
-2. **Active messages**: for the task or `all`, not closed, not expired, already due; urgent first.
+2. **Active messages**: what `messaging` keeps for the task or `all`, not cancelled, not confirmed, not expired, already due; urgent first.
 3. **Neighbors**: running tasks whose areas overlap or that changed a file this task changed or owns; the task's own requests and
    contract; an excerpt of each predecessor's delivery (`delivery_sections`, `delivery_excerpt_bytes` each).
-4. **Lessons**: active lessons that match the task's files, topics and environment.
+4. **Lessons**: active lessons of the `lessons` store that match the task's files, topics and environment. The ones that enter the
+   pack are recorded there as handed out, which its audit needs.
 5. **State**: last commit, changed files, logs, notes, target files. `review` and `resume` add earlier findings and the last gate
    report; `resume` adds one line per earlier attempt.
 
@@ -23,7 +24,7 @@ file a link really points to, and a notes file or report that links outside its 
 
 ## Configuration
 Defaults are in `defaults.yaml`; override keys in `$ASTRONOUS_HOME/config/context_pack.yaml`. Path templates take `{home}` and `{id}`.
-A task is a mapping in `tasks_file` (`id`, `title`, `text`, `areas`, `criteria`, `risk`, `surfaces`, `state`, `predecessors`,
+A task is a mapping in `tasks_file` (`id`, `title`, `text`, `areas`, `criteria`, `risk`, `surfaces`, `stage`, `after`,
 `attempts`) or sits under the `task:` key of `--input FILE`, which may also hold `workspace`, `base_sha`, `target_files`, `neighbors`, `lessons`,
 `messages`, `logs`. The path of `--input` is stored absolute, and a missing or non-mapping file is a configuration error.
 
