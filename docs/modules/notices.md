@@ -4,6 +4,14 @@ Package `astronous.observability.notices`. Tells a person what waits for an answ
 chose (command, signed webhook, desktop), with quiet hours, grouping, escalation when nobody answers, and no secret or code in the
 message. It is given the list of what waits and decides nothing with a language model.
 
+## In the running factory
+
+`astronous start` tells people as soon as `$ASTRONOUS_HOME/config/notices.yaml` names one under `people`; without it nobody is told
+and `astronous questions` is the place to look. Every 30 seconds the coordinator hands over every open question, and the alerts of the
+last hour. A question goes to the first name under `people.approve_batch` or `people.answer_request` in `astronous.yaml`, so use the
+same names in both files, or set `default_person`. A mistake in the file stops the start. The file is read once: restart after a change.
+Nothing waits for a channel, and an answer ends the notice. Try a channel with `astronous notices test ana`.
+
 ## Five minutes
 
 Work in an empty folder. `--now` replays a moment (seconds since the epoch); without it the clock is used. The first file says who
