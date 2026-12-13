@@ -63,7 +63,7 @@ projects:
   web-shop:
     repository: ssh://git.example/web-shop.git
     weight: 2
-    reviewers: [code, image]
+    reviewers: [code, network]
     profiles: {ui: {areas: ["src/ui/**"]}, server: {areas: ["src/server/**"]}}
     gates: {gate: site-fast, tests: site-full, evidence: site-pages}
   date-library:
@@ -106,6 +106,16 @@ REFUSALS = (
         "[npm, test]",
         "npm test",
         "gates.site-fast.steps.unit: must be a list of arguments, such as [npm, test]; no shell runs it",
+    ),
+    (
+        "reviewers: [code, network]",
+        "reviewers: [code, image]",
+        "projects.web-shop.reviewers: image needs pictures, and a request has none before its batch",
+    ),
+    (
+        "reviewers: [code, network]",
+        "reviewers: [code, netwrok]",
+        "projects.web-shop.reviewers: unknown role 'netwrok'; use one of: approver, builder, code",
     ),
     ('--effort, "{effort}"', '"{efort}"', "adapters.agent-events.start: unknown placeholder 'efort'"),
     (

@@ -197,6 +197,16 @@ class LookTest(RemoteCommandTest):
             "R13  move rework\n    because gate.result is failed\n    facts: gate.result = failed", text
         )
 
+    def test_replay_names_only_the_decisions_that_differ(self) -> None:
+        items = [
+            {"at": 1, "subject": "request/r-1", "rules": [rule], "same": same}
+            for rule, same in (("R1", True), ("R6", False))
+        ]
+        text, seen = self.ask({"items": items}, "replay", "r-1")
+        self.assertEqual(seen[1], "/v1/requests/r-1/replay")
+        self.assertIn("request/r-1  R6  DECIDES DIFFERENTLY NOW\n1 of 2", text)
+        self.assertNotIn("R1 ", text)
+
     def test_why_puts_the_decisions_of_its_batch_where_they_happened(self) -> None:
         own = [{"at": at, "rule": "R1", "action": action} for at, action in ((1, "first"), (3, "last"))]
         shared = [{"at": 2, "rule": "B17", "action": "reject", "subject": "batch/b-1"}]
@@ -323,6 +333,14 @@ class ProcessTest(CommandTest):
         settings.assert_called_once_with(
             "machine-a", "http://127.0.0.1:7410", self.home / "secrets" / "worker", self.home
         )
+
+    def test_worker_uses_the_address_of_its_home_unless_told_another(self) -> None:
+        make_home(self.home, example("web-site").replace("127.0.0.1:7410", "127.0.0.1:7433"))
+        for extra, url in (((), "http://127.0.0.1:7433"), (("--url", "http://other:1"), "http://other:1")):
+            settings = mock.Mock()
+            parts = {"run": mock.Mock(), "WorkerSettings": settings}
+            self.run_with("astronous.worker.service", parts, "worker", "machine-a", *extra)
+            self.assertEqual(settings.call_args.args[1], url)
 
 
 class AgeTest(unittest.TestCase):

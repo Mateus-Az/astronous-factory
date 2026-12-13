@@ -4,6 +4,8 @@ import argparse
 from pathlib import Path
 from typing import TypeAlias
 
+from astronous.cli.forwarded import FORWARDED
+
 _Commands: TypeAlias = "argparse._SubParsersAction[argparse.ArgumentParser]"
 
 PAUSABLE = ("account", "machine")
@@ -20,6 +22,9 @@ def build_parser() -> argparse.ArgumentParser:
     _add_local_commands(commands)
     _add_request_commands(commands)
     _add_operation_commands(commands)
+    for name, command in FORWARDED.items():
+        # `main` hands these over before it parses; here they only appear in the help.
+        commands.add_parser(name, help=command.summary, add_help=False)
     return parser
 
 
@@ -30,7 +35,7 @@ def _add_local_commands(commands: _Commands) -> None:
     _add(commands, "start", "run the coordinator until it is interrupted")
     worker = _add(commands, "worker", "run the worker of one machine until it is interrupted")
     worker.add_argument("machine", help="its name in astronous.yaml")
-    worker.add_argument("--url", default="http://127.0.0.1:7410", help="where the coordinator listens")
+    worker.add_argument("--url", help="where the coordinator listens; default: the `listen` of this home")
     worker.add_argument("--secret", type=Path, metavar="FILE", help="default: $ASTRONOUS_HOME/secrets/worker")
     simulate = _add(
         commands, "simulate", "show every decision for pretend requests; no agent and no process starts"
@@ -60,6 +65,8 @@ def _add_request_commands(commands: _Commands) -> None:
     status.add_argument("--stage", help="list the requests in this stage")
     why = _add(commands, "why", "explain every decision about a request: rule, facts and reason")
     why.add_argument("request")
+    replay = _add(commands, "replay", "decide again from what was recorded about a request, and compare")
+    replay.add_argument("request")
     _add(commands, "questions", "list what waits for a person")
     answer = _add(commands, "answer", "answer a question")
     answer.add_argument("question")

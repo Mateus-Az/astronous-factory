@@ -9,6 +9,9 @@ from astronous.cli.context import Answer, Context
 from astronous.cli.scaffold import create_home
 from astronous.cli.simulation import run_simulation
 from astronous.config import Loaded, load
+from astronous.config.sections import ANY_ADDRESS
+
+DEFAULT_URL = "http://127.0.0.1:7410"
 
 
 def init(context: Context) -> Answer:
@@ -56,9 +59,18 @@ def worker(context: Context) -> Answer:
 
     options = context.options
     secret = options.secret or context.home / "secrets" / "worker"
-    print(f"worker {options.machine} of {options.url}; interrupt to stop", flush=True)
-    run(WorkerSettings(options.machine, options.url, secret, context.home), _stop_on_signal())
+    url = options.url or _coordinator_url(context.configuration_file)
+    print(f"worker {options.machine} of {url}; interrupt to stop", flush=True)
+    run(WorkerSettings(options.machine, url, secret, context.home), _stop_on_signal())
     return Answer({"stopped": True}, "worker stopped")
+
+
+def _coordinator_url(configuration_file: Path) -> str:
+    """Return the address this home declares. A machine that only runs a worker has no configuration file."""
+    if not configuration_file.exists():
+        return DEFAULT_URL
+    factory = load(configuration_file).configuration.factory
+    return f"http://{'127.0.0.1' if factory.host == ANY_ADDRESS else factory.host}:{factory.port}"
 
 
 def _warnings(loaded: Loaded) -> list[str]:

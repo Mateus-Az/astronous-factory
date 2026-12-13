@@ -68,6 +68,11 @@ def why(context: Context) -> Answer:
     return Answer(found, render.decisions(found))
 
 
+def replay(context: Context) -> Answer:
+    found = _client(context).get("requests", context.options.request, "replay")
+    return Answer(found, render.replay(found))
+
+
 def questions(context: Context) -> Answer:
     found = _client(context).get("questions")
     return Answer(found, render.questions(found, context.clock()))

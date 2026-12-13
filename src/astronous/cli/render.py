@@ -96,6 +96,17 @@ def decisions(found: Json) -> str:
     return "\n".join(lines) or "nothing was decided about it yet"
 
 
+def replay(found: Json) -> str:
+    """Say whether every recorded decision still follows from its facts, and name the ones that do not."""
+    items = _items(found, "items")
+    lines = [
+        f"{_moment(item.get('at'))}  {_show(item, 'subject')}  {', '.join(item['rules'])}  DECIDES DIFFERENTLY NOW"
+        for item in items
+        if not item.get("same")
+    ]
+    return "\n".join([*lines, f"{len(items) - len(lines)} of {len(items)} decisions come out the same"])
+
+
 def questions(found: Json, now: float) -> str:
     """List the open questions, each with the command that answers it for exactly what was shown."""
     blocks = []

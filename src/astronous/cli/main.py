@@ -9,6 +9,7 @@ from collections.abc import Callable, Mapping, Sequence
 
 from astronous.cli import local, remote
 from astronous.cli.context import Answer, Context
+from astronous.cli.forwarded import FORWARDED
 from astronous.cli.parser import build_parser
 from astronous.common.clock import system_clock
 from astronous.common.errors import AstronousError
@@ -24,6 +25,7 @@ COMMANDS: Mapping[str, Command] = {
     "pause": remote.pause,
     "questions": remote.questions,
     "reload": remote.reload,
+    "replay": remote.replay,
     "resume": remote.resume,
     "simulate": local.simulate,
     "start": local.start,
@@ -36,7 +38,10 @@ COMMANDS: Mapping[str, Command] = {
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    options = build_parser().parse_args(argv)
+    given = list(sys.argv[1:] if argv is None else argv)
+    if given and given[0] in FORWARDED:
+        return FORWARDED[given[0]].run(given[0], given[1:])
+    options = build_parser().parse_args(given)
     try:
         answer = COMMANDS[options.command](Context(home(), options, system_clock))
         print(json.dumps(answer.data, ensure_ascii=False, indent=2) if options.json else answer.text)

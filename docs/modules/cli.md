@@ -16,10 +16,21 @@ the processes and asks the coordinator over HTTP. It takes no decision about a r
 | `cancel REQUEST --reason TEXT` | Gives up on it; its agents are stopped |
 | `status [REQUEST]`, `status --project P --stage S` | The factory, one request, or a list |
 | `why REQUEST` | Every decision about it: rule, facts and reason |
+| `replay REQUEST` | Decides again from the stored facts and names every decision that would come out differently now |
 | `questions`, `answer ID ANSWER --basis B` | What waits for a person, and the answer |
 | `pause`, `resume` `account\|machine NAME --reason TEXT` | No new work there; what runs goes on |
 | `reload` | Checks the file again and uses it if nothing is wrong |
 | `activate FLOW` | Lets a changed flow decide, as it is in the file now |
+
+Commands of a module, with its own options, help and exit codes; `cli/forwarded.py` only passes the arguments on:
+
+| Command | Module |
+|---|---|
+| `rules`, `skills` | [rulebook](rulebook.md): what every agent has to follow or can look up, in your words |
+| `add PATH`, `check PATH`, `doctor` | [onboarding](onboarding.md): propose and prove the configuration of a project, check the installation |
+| `panel` | [panel](panel.md): the local web page |
+| `findings`, `evaluation`, `sandbox`, `workspaces` | [findings](findings.md), [evaluation](evaluation.md), [sandbox](sandbox.md), [workspaces](workspaces.md) |
+| `host`, `notices`, `signals` | [host](host.md), [notices](notices.md), [signals](signals.md) |
 
 `--json` prints the answer as data. Exit codes: 0 done, 1 refused with the reason on standard error, 2 wrong usage, 130 interrupted.
 
