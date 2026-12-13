@@ -201,6 +201,7 @@ class AgentJobTest(JobCase):
 
     def test_a_blocked_builder_asks_one_question(self) -> None:
         question = {"question": "Which?", "options": ["x", "y"], "recommended": "x", "reason": "smaller"}
+        question["blocker"] = "access"
         outcome = self.build(
             self.answer({"verdict": "BLOCKED", "summary": "unclear", "questions": [question]})
         )
@@ -272,6 +273,20 @@ class AgentJobTest(JobCase):
         self.assertEqual(outcome.output.get("verdict"), "approve", outcome.output)
         old = self.perform("agent", self.answer({**verdict, "reviewed_sha": self.base}), **spec)
         self.assertIs(old.cause, Cause.INVALID_OUTPUT)
+
+    def test_a_review_that_leaves_a_contest_unanswered_is_invalid(self) -> None:
+        tip = self.commit("work", {"b.txt": "b\n"}, self.base)
+        verdict = {"verdict": "APPROVE", "summary": "fine", "reviewed_sha": tip}
+        spec = {
+            "adapter": "agent",
+            "role": "code",
+            "access": "read",
+            "input": {"contested": [{"finding": "wrong total", "proof": "a test"}]},
+            "workspace": {"start_commit": tip, "expected_base": self.base},
+        }
+        outcome = self.perform("agent", self.answer(verdict), **spec)
+        self.assertIs(outcome.cause, Cause.INVALID_OUTPUT)
+        self.assertIn("contested_answers", outcome.output["reason"])
 
     def test_a_reviewer_of_pictures_sees_those_taken_of_its_commit(self) -> None:
         tip = self.commit("work", {"b.txt": "b\n"}, self.base)

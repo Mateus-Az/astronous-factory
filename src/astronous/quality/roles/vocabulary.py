@@ -29,5 +29,7 @@ REACHES = ("default", "optional", "test")
 ANCHOR_KINDS = ("reproduction", "criterion", "rule")
 AXES = ("criterion", "standard", "test", "protocol", "visual")
 OBSERVATION_KINDS = ("preexisting", "preference", "note")
+BLOCKERS = ("access", "license", "spending", "deletion", "environment", "owned_file")
+"""What may stop a builder: things outside its reach. Everything else it decides and records."""
 
 MIN_SHA_LENGTH = 7

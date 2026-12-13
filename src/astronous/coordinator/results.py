@@ -151,7 +151,14 @@ def _read_review(spec: Mapping[str, Any], result: Result) -> Ending:
     reason = _describe_findings(result.output.get("findings"))
     if verdict == "changes" and not reason:
         return _invalid("a verdict that asks for changes needs findings")
+    reason = "\n".join(filter(None, (reason, _refused_contests(result.output))))[:MAX_REASON]
     return Ending("finished", OK, reason, {f"verdict.{spec['item']}": (verdict, reason)})
+
+
+def _refused_contests(output: Mapping[str, Any]) -> str:
+    """Tell the builder why its contest was refused, so it does not repeat the same proof."""
+    answers = output.get("contested_answers") or ()
+    return "\n".join(f"contest refused: {item['reason']}" for item in answers if item["accepted"] is False)
 
 
 def _read_command(spec: Mapping[str, Any], result: Result) -> Ending:

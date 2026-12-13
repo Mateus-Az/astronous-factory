@@ -39,6 +39,7 @@ FINDING = {
 }
 IMAGE = {"file": "x.png", "seen": "a", "task_defect": "gone", "other_defect": "none", "delivery_proof": "yes"}
 QUESTION = {"question": "which?", "options": ["1 a", "2 b"], "recommended": "1 a", "reason": "because"}
+STOPPED = {**QUESTION, "blocker": "access"}
 DIFF = "diff --git a/src/a.py b/src/a.py\n+++ b/src/a.py\n+x\ndiff --git a/docs/b.md b/docs/b.md\n+++ b/docs/b.md\n+y\n"
 
 
@@ -609,7 +610,7 @@ class BuilderAndApproverTest(TemporaryDirectoryTest):
         self.assertIn("test_proofs[1]: missing result", result.errors)
 
     def test_blocked_with_a_closed_question_exits_one(self) -> None:
-        result = self.check("builder", {"verdict": "BLOCKED", "summary": "s", "questions": [QUESTION]})
+        result = self.check("builder", {"verdict": "BLOCKED", "summary": "s", "questions": [STOPPED]})
         self.assertEqual((result.valid, result.exit_code), (True, 1))
 
     def test_a_recommendation_outside_the_options_is_refused(self) -> None:
@@ -663,6 +664,50 @@ class BuilderAndApproverTest(TemporaryDirectoryTest):
             "criteria_checked": [{**self.met, "met": "yes"}],
         }
         self.assertIn("criteria_checked[].met must be true or false", self.check("approver", data).errors)
+
+
+class NamedBlockerTest(VerdictTest):
+    def test_blocked_without_a_listed_blocker_is_invalid_and_names_the_values(self) -> None:
+        for question in (QUESTION, {**QUESTION, "blocker": "ambiguous criterion"}):
+            answer = {"verdict": "BLOCKED", "summary": "s", "questions": [question]}
+            (error,) = self.check("builder", answer).errors
+            self.assertIn("access|license|spending|deletion|environment|owned_file", error)
+            self.assertIn("answer READY", error)
+
+    def test_the_builder_text_does_not_stop_for_an_ambiguous_criterion(self) -> None:
+        text = load_texts(self.config.role("builder"), self.config).body
+        stopping = text.split("## When to stop")[1].split("\n## ")[0]
+        self.assertNotIn("ambiguous", text)
+        self.assertNotIn("design decision", stopping)
+        self.assertIn("Everything else you decide yourself", stopping)
+
+    def test_the_rules_of_the_project_decide_how_new_behavior_comes(self) -> None:
+        for role in ("builder", "image"):
+            text = load_texts(self.config.role(role), self.config).body
+            self.assertIn("rules of the project decide whether new behavior comes on or off", text)
+
+    def test_a_contest_needs_its_proof(self) -> None:
+        answer = {"verdict": "READY", "summary": "s", "criteria_met": [{"criterion": "c", "evidence": "e"}]}
+        result = self.check("builder", {**answer, "contested": [{"finding": "f"}]})
+        self.assertIn("contested[1]: missing proof", result.errors)
+
+    def review(self, verdict: str, answers: list[dict[str, Any]]) -> tuple[str, ...]:
+        finding = {
+            **{"severity": "high", "reach": "default", "file": "a.py", "line": 1, "problem": "p"},
+            **{"fix": "f", "anchor_kind": "rule", "anchor": "a"},
+        }
+        data = {"verdict": verdict, "summary": "s", "contested_answers": answers}
+        data["findings"] = [finding] if verdict == "CHANGES" else []
+        return tuple(self.check("code", data, Expectations(contested_count=1)).errors)
+
+    def test_a_contest_stays_open_until_the_reviewer_accepts_it(self) -> None:
+        accepted = {"number": 1, "accepted": True, "reason": "the proof holds"}
+        refused = {**accepted, "accepted": False}
+        self.assertEqual(self.review("APPROVE", [accepted]), ())
+        self.assertEqual(self.review("CHANGES", [refused]), ())
+        self.assertIn("stays open", self.review("APPROVE", [refused])[0])
+        self.assertIn("1 to 1", self.review("APPROVE", [])[0])
+        self.assertIn("missing reason", self.review("APPROVE", [{**accepted, "reason": ""}])[0])
 
 
 class ShaAndExtractionTest(TemporaryDirectoryTest):

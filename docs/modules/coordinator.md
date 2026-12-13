@@ -45,7 +45,7 @@ it, and Git, builds and captures are jobs.
 | `cycle`, `planning`, `memory`, `waiting`, `free_places`, `facts`, `snapshot` | one cycle; `planning` is pure |
 | `ledger`, `orders`, `moves`, `batches`, `held_groups`, `people` | what an action changes |
 | `jobs`, `leases`, `sync`, `results`, `specs` | work of the machines; `results` and `specs` are pure |
-| `briefing`, `nearness`, `confirmed_lessons`, `lesson_keeper`, `rejections` | what an agent is told besides its request: earlier tries, [who works nearby](messaging.md), [lessons](lessons.md), notes of people; a reviewer also gets up to 20 evidence files of the present commit |
+| `briefing`, `nearness`, `confirmed_lessons`, `lesson_keeper`, `rejections` | what an agent is told besides its request: earlier tries, [who works nearby](messaging.md), [lessons](lessons.md), notes of people; a reviewer also gets what the builder [contested](roles.md) since it last judged and up to 20 evidence files of the present commit |
 | `capacity`, `fairness`, `placement` | limits, order and offers, all pure |
 | `slices`, `splitting` | which request is broad and whether its [plan](decomposer.md) is sound; opening what a person accepted |
 | `intake`, `queries`, `board`, `activation`, `blobs`, `retention`, `cleaner` | requests, reading, flows, evidence files, cleaning |

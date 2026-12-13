@@ -19,7 +19,7 @@ DELIVERED = {
 }
 
 
-class BriefingTest(WorldTest):
+class BriefingWorld(WorldTest):
     def setUp(self) -> None:
         super().setUp()
         self.world = self.make_world()
@@ -38,6 +38,8 @@ class BriefingTest(WorldTest):
         self.worker.finish(self.next_job(), commit=commit(number), output=DELIVERED)
         self.worker.finish(self.next_job())
 
+
+class BriefingTest(BriefingWorld):
     def test_the_first_agent_is_told_nothing_more(self) -> None:
         self.assertFalse({"attempts", "delivery", "reviewed"} & self.given(self.next_job()).keys())
 
@@ -77,6 +79,34 @@ class BriefingTest(WorldTest):
         self.worker.finish(builder, commit=commit(3), output=DELIVERED)
         self.worker.finish(self.next_job())
         self.assertIn("the total is wrong", str(self.given(self.next_job())["findings"]))
+
+
+CONTEST = {"finding": "the total is wrong", "proof": "test_total passes"}
+
+
+class ContestTest(BriefingWorld):
+    def contest(self) -> dict[str, Any]:
+        """Send the work back once, answer with a contest and return the job of the next review."""
+        self.build_and_pass_the_gate(1)
+        self.worker.finish(self.next_job(), output=REJECTED)
+        self.worker.finish(self.next_job(), commit=commit(2), output={**DELIVERED, "contested": [CONTEST]})
+        self.worker.finish(self.next_job())
+        return self.next_job()
+
+    def test_a_contest_reaches_the_next_review_until_that_role_answers(self) -> None:
+        review = self.contest()
+        self.assertEqual(self.given(review)["contested"], [CONTEST])
+        self.worker.finish(review, "invalid_output", output={"reason": "no answer to the contest"})
+        self.world.now += 300
+        self.worker = self.world.join()
+        self.assertEqual(self.given(self.next_job())["contested"], [CONTEST])
+
+    def test_a_refused_contest_goes_back_with_its_reason(self) -> None:
+        answers = [{"number": 1, "accepted": False, "reason": "the test misses tax"}]
+        self.worker.finish(self.contest(), output={**REJECTED, "contested_answers": answers})
+        builder = self.given(self.next_job())
+        self.assertIn("contest refused: the test misses tax", str(builder["findings"]))
+        self.assertNotIn("contested", builder)
 
 
 class EvidenceOfTest(unittest.TestCase):

@@ -14,7 +14,7 @@ Task, delivery and the list of images arrive in [[CONTEXT]], [[CRITERIA]], [[DEL
 7. A different camera, low resolution or a region outside the frame: say `cannot tell`, do not guess.
 
 ## Rules
-- An option declared off by default is not a defect for "not showing"; check the effect on without a new defect, and the image off equal to the base. A choice made by the owner goes in `observations` (`preference`).
+- The rules of the project decide whether new behavior comes on or off; only when they are silent is it off by default. An option that is off is then not a defect for "not showing"; check the effect on without a new defect, and the image off equal to the base. A choice made by the owner goes in `observations` (`preference`).
 - A defect present and equal on both sides goes in `observations` (`preexisting`).
 - In a finding, `file` is the path of the image, `line` is 0, `problem` says what is seen and where; it carries an anchor (`criterion` or `reproduction`).
 - Fill `images` with one entry per image you read. With no image in the input, answer `DOUBT`.
