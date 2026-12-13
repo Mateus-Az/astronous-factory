@@ -174,6 +174,17 @@ class TopicLessonTest(LessonCase):
         self.keeper.look()
         self.assertEqual(self.delivered(), {role, profile})
 
+    def test_a_lesson_whose_text_mentions_the_profile_or_role_is_not_delivered(self) -> None:
+        self.world.request("cart")
+        self.learn(
+            files=["docs/manual.md"],
+            topics=[],
+            rule="Keep the default timeout of the builder.",
+            source_id="note:1",
+        )
+        self.keeper.look()
+        self.assertEqual(self.delivered(), set())
+
     def test_a_lesson_about_a_machine_reaches_only_the_job_on_that_machine(self) -> None:
         self.world.request("cart")
         here = self.learn(topics=["catalog-a"], environments=["machine-a"], source_id="note:1")

@@ -69,7 +69,8 @@ because no job would receive it. `search --job J` remembers what job J received;
 - What ended in the last seconds before the coordinator crashed proposes nothing.
 - Matching is by words and path prefixes or globs, not meaning; a lesson whose files, topics and environments have nothing in
   common with the job is not found. A topic reaches a job only when it names its profile or role exactly, and an environment only
-  when it names its machine exactly.
+  when it names its machine exactly. The profile and role are compared with the lesson topics only, never with its rule or symptom
+  text, so a lesson that merely mentions the name is not handed out.
 - The store is one YAML file read whole (with libyaml when installed): 2,000 lessons with 10,000 occurrences load in about
   0.6 s; keep it to thousands of lessons, not millions.
 - Reading your own artifacts into failure records is an adapter outside this module.

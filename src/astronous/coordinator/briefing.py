@@ -47,7 +47,12 @@ def read_briefing(
     if action.arguments.get("item"):
         return found | {"delivery": _last_delivery(rows), **_last_review(mine)}
     lessons = (
-        find_lessons(connection, places_of(subject), _topics(action, subject), _machine(action))
+        find_lessons(
+            connection,
+            places_of(subject),
+            names=_names(action, subject),
+            environment=_machine(action),
+        )
         if subject and subject.plan
         else []
     )
@@ -57,7 +62,7 @@ def read_briefing(
     return found
 
 
-def _topics(action: Action, subject: SubjectRow) -> tuple[str, ...]:
+def _names(action: Action, subject: SubjectRow) -> tuple[str, ...]:
     """What a lesson about process can name: the profile of the request and the job that runs."""
     job = str(action.arguments.get("job", ""))
     role = str(action.arguments.get("item") or job)
