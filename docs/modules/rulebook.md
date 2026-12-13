@@ -70,9 +70,10 @@ astronous skills allow release-notes
 astronous rules check
 ```
 
-With `--folder PATH` it also names each path pattern that matches no file of that project, so an item that reaches no
-agent is not silently forgotten. `astronous rules edit NAME` opens an item in your editor, or changes it with the options of `add`;
-`--home` points at another data folder and `--json` prints any answer for a script.
+It also names each path pattern that matches no file of the projects it is for: the `repository` of each project in
+`astronous.yaml` that is a folder on this machine, and `--folder PATH` for a copy you point at. A pattern may be written
+before the folder exists, so it is a note, not a problem. `astronous rules edit NAME` opens an item in your editor, or
+changes it with the options of `add`; `--home` points at another data folder and `--json` prints any answer for a script.
 
 ## How it decides
 

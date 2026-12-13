@@ -1,4 +1,4 @@
-"""Reads `astronous.yaml` and everything it points to. The only part of the package that touches files."""
+"""Reads `astronous.yaml` and the files it points to. Turns text into values; the modules judge them."""
 
 import hashlib
 import stat
@@ -78,7 +78,7 @@ def _parse(root: Reader, path: Path, digest: str) -> Configuration:
             root.child("projects"), builder.names(), root.child("gates").chosen_names()
         ),
     )
-    check_parts(root, parts)
+    check_parts(root, parts, path.parent)
     return Configuration(
         path=path,
         hash=digest,

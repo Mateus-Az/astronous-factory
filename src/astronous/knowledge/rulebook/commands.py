@@ -39,12 +39,14 @@ from astronous.knowledge.rulebook.model import (
     RulebookError,
     Skill,
 )
+from astronous.knowledge.rulebook.paths import ProjectFiles
 from astronous.knowledge.rulebook.process import run_limited
 from astronous.knowledge.rulebook.select import Request
 from astronous.knowledge.rulebook.wiring import (
     OwnerRules,
     change_since,
     known_names,
+    local_project_files,
     project_files,
 )
 
@@ -173,13 +175,25 @@ def show(ctx: Context) -> Answer:
 
 def check(ctx: Context) -> Answer:
     book = ctx.owner.book(ctx.options.project, ctx.options.folder)
-    found = project_files(ctx.options.folder) if ctx.options.folder else None
-    notes = advise(book, known_names(ctx.home), found[1] if found else None, ctx.options.project)
+    notes = advise(book, known_names(ctx.home), _project_sources(ctx))
     lines = [*(f"PROBLEM {problem}" for problem in book.problems), *(f"note: {note}" for note in notes)]
     active = sum(item.state == ACTIVE for item in book.items)
     lines.append(f"{len(book.problems)} problem(s); {active} of {len(book.items)} rules and skills are on")
     data = {"problems": [asdict(one) for one in book.problems], "notes": notes}
     return Answer(data, "\n".join(lines), BLOCKED if book.problems else 0)
+
+
+def _project_sources(ctx: Context) -> ProjectFiles:
+    """Return the files a path pattern is judged by: the configured projects and the copy a person gave."""
+    by_name = local_project_files(ctx.home)
+    found = project_files(ctx.options.folder) if ctx.options.folder else None
+    if found and ctx.options.project:
+        by_name[ctx.options.project] = found[1]
+    elif found:
+        return ProjectFiles(by_name, found[1])
+    if ctx.options.project:
+        by_name = {name: files for name, files in by_name.items() if name == ctx.options.project}
+    return ProjectFiles(by_name)
 
 
 def explain(ctx: Context) -> Answer:
