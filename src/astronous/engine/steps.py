@@ -7,7 +7,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import replace
 
 from astronous.engine.actions import PLACED, RETRIED, Action, ActionKind
-from astronous.engine.facts import FactStatus, JsonValue, Operator
+from astronous.engine.facts import Fact, FactStatus, JsonValue, Operator, evaluate
 from astronous.engine.flow import Rule
 from astronous.engine.orders import Blocked, Exhausted, Job, Order, Step, build_action, next_try
 from astronous.engine.places import find_place
@@ -125,8 +125,26 @@ def _order_once(situation: Situation, rule: Rule, kind: ActionKind) -> Step:
     if kind is ActionKind.ASK_PERSON:
         arguments["people"] = list(situation.flow.people[rule.job])
         awaited = [condition.fact for condition in rule.when if condition.operator is Operator.ABSENT]
-        arguments["choices"] = [value for name in awaited for value in situation.flow.facts[name].values]
+        arguments["choices"] = [value for name in awaited for value in _useful_answers(situation, name)]
     return (build_action(situation, rule, Order(kind, key, reason, arguments=arguments)),)
+
+
+def _useful_answers(situation: Situation, name: str) -> list[JsonValue]:
+    """Return the answers that lead somewhere.
+
+    One that no rule of the stage reads, or whose every rule also waits for something false, would close the question
+    and leave the subject where it is.
+    """
+    useful: list[JsonValue] = []
+    for value in situation.flow.facts[name].values:
+        others = [
+            replace(rule, when=tuple(condition for condition in rule.when if condition.fact != name))
+            for rule in situation.stage.rules
+            if any(condition.fact == name and evaluate(condition, Fact(value)) for condition in rule.when)
+        ]
+        if any(situation.holds(rule) is not False for rule in others):
+            useful.append(value)
+    return useful
 
 
 def _order_job(situation: Situation, rule: Rule, slot: str) -> Step:

@@ -461,6 +461,19 @@ class FailureEventTest(unittest.TestCase):
         self.assertEqual(action.arguments["choices"], ["approve", "reject"])
         self.assertIn(COMMIT, action.key)
 
+    def test_an_answer_that_leads_nowhere_is_not_offered(self) -> None:
+        for result, choices in (("passed", ["retry", "accept", "cancel"]), ("failed", ["retry", "cancel"])):
+            with self.subTest(result):
+                (action,) = decide_one(subject("escalated"), gate_result=result)
+                self.assertEqual(action.arguments["choices"], choices)
+        for stage, choices in (
+            ("escalated", ["retry", "cancel"]),
+            ("unfinished", ["retry", "accept", "cancel"]),
+        ):
+            with self.subTest(stage):
+                (action,) = decide_one(subject(stage, kind="batch"))
+                self.assertEqual(action.arguments["choices"], choices)
+
 
 if __name__ == "__main__":
     unittest.main()
