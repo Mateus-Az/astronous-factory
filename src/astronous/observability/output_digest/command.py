@@ -24,7 +24,7 @@ def run_command(argv: Sequence[str]) -> Completed:
 
     SIGTERM and SIGINT sent to this process go to the whole group of the command, so stopping the caller leaves no
     orphan behind; the exit code is then 128 plus the signal. A command that cannot start exits 127 (not found) or
-    126 (not executable) with a message as its output.
+    126 (not executable, or in a format the system cannot run) with a message as its output.
     """
     try:
         process = subprocess.Popen(
@@ -34,6 +34,9 @@ def run_command(argv: Sequence[str]) -> Completed:
         return Completed(f"output_digest: command not found: {argv[0]}\n".encode(), EXIT_NOT_FOUND)
     except PermissionError:
         return Completed(f"output_digest: permission denied: {argv[0]}\n".encode(), EXIT_NOT_EXECUTABLE)
+    except OSError as error:
+        message = f"output_digest: cannot execute {argv[0]}: {error.strerror or error}\n"
+        return Completed(message.encode(), EXIT_NOT_EXECUTABLE)
     with _forwarding(process) as received:
         output, _ = process.communicate()
     return Completed(output, _exit_code(process.returncode, received))

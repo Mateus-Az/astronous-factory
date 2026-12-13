@@ -4,6 +4,7 @@ import argparse
 import os
 import sys
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -36,8 +37,7 @@ def main(
         runtime = Runtime(environ=environ)
         output, exit_code = _collect(command, args, stdin)
         result = digest(output, _request(args, exit_code), settings, runtime)
-        if args.json_output:
-            files.write_json(Path(args.json_output), result.to_dict())
+        result = _write_result(args.json_output, result)
     except AstronousError as error:
         print(f"output_digest: {error}", file=sys.stderr)
         return EXIT_USAGE
@@ -93,6 +93,17 @@ def _collect(command: Sequence[str], args: argparse.Namespace, stdin: BinaryIO |
         completed = run_command(command)
         return completed.output, completed.exit_code
     return (stdin or sys.stdin.buffer).read(), args.exit_code
+
+
+def _write_result(target: str | None, result: Digest) -> Digest:
+    """Write the result record; a failure becomes a warning, because the output of the command must still be shown."""
+    if not target:
+        return result
+    try:
+        files.write_json(Path(target), result.to_dict())
+    except OSError as error:
+        return replace(result, warnings=(*result.warnings, f"could not write {target} ({error})"))
+    return result
 
 
 def _show(result: Digest) -> None:

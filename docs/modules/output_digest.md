@@ -34,12 +34,12 @@ blocks:                         # an error spanning lines: start, indented lines
 ```
 
 Command line: `python -m astronous.observability.output_digest [--scope S] [--label L] [--] cmd args...`, or `--stdin --exit-code N`
-after a `tee` (the proof file stays whole). `--json-output FILE` writes the result. Task id: `ASTRONOUS_TASK`, else `--scope`.
+after a `tee` (the proof file stays whole). `--json-output FILE` writes the result; if that file cannot be written, the output is still shown and the exit code kept, with a warning on stderr. Task id: `ASTRONOUS_TASK`, else `--scope`.
 
 ## API
 
 `digest(data, Request(...), settings, runtime) -> Digest` is the whole decision; `run_command(argv)` runs a command in its own
-session and forwards SIGTERM and SIGINT to its group (exit 128 plus the signal; 127 not found; 126 not executable);
+session and forwards SIGTERM and SIGINT to its group (exit 128 plus the signal; 127 not found; 126 not executable or not a program the system can run);
 `load_settings(environ, overrides)`; `main(argv)` returns the exit code.
 
 ## Limits

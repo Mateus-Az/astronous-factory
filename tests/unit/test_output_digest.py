@@ -708,6 +708,13 @@ class CommandLineTest(TemporaryHome):
         self.assertTrue(record["shortened"])
         self.assertEqual([p.name for p in target.parent.iterdir()], ["result.json"])
 
+    def test_unwritable_json_output_still_shows_the_output_and_keeps_the_exit_code(self) -> None:
+        target = self.home / "taken"
+        target.mkdir()
+        code, out, err = self.run_main("--json-output", str(target), "--", "sh", "-c", "echo shown; exit 5")
+        self.assertEqual((code, out), (5, "shown\n"))
+        self.assertIn("could not write", err)
+
     def test_raw_flag_prints_everything_as_valid_json(self) -> None:
         payload = json.dumps({"items": list(range(300))}, indent=1)
         code, out, _ = self.run_main("--raw", "--stdin", stdin=payload.encode())
@@ -781,6 +788,22 @@ class CommandLineTest(TemporaryHome):
         except FileNotFoundError:
             return False
         return state != "Z"
+
+
+class RobustnessTest(TemporaryHome):
+    def test_tail_parser_keeps_a_record_whose_text_holds_a_unicode_line_separator(self) -> None:
+        line = history.Record(NOW, "a\u2028b", "t", 1, 1, 1, 1, "sig", None).to_line()
+        (record,) = history.parse_tail(line.encode() + b"\n")
+        self.assertEqual(record["name"], "a\u2028b")
+
+    def test_file_the_system_cannot_execute_exits_126_instead_of_crashing(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            script = Path(directory) / "no-interpreter"
+            script.write_bytes(b"\x00\x01\x02 not a program\n")
+            script.chmod(0o755)
+            done = run_command([str(script)])
+        self.assertEqual(done.exit_code, 126)
+        self.assertIn(b"cannot execute", done.output)
 
 
 if __name__ == "__main__":

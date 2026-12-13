@@ -27,9 +27,12 @@ class Record:
 
 
 def parse_tail(raw: bytes) -> list[Mapping[str, Any]]:
-    """Read records from the end of the index. A line cut by the start of the window or damaged is skipped."""
+    """Read records from the end of the index. A line cut by the start of the window or damaged is skipped.
+
+    Lines end at a newline only: `str.splitlines` would also cut a record at a Unicode separator inside its text.
+    """
     records: list[Mapping[str, Any]] = []
-    for line in raw.decode("utf-8", "replace").splitlines():
+    for line in raw.decode("utf-8", "replace").split("\n"):
         try:
             value = json.loads(line)
         except ValueError:
