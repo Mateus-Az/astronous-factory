@@ -71,6 +71,13 @@ def cancel(context: Context) -> Answer:
     return Answer(sent, f"{options.request} is cancelled as soon as its open work has stopped")
 
 
+def note(context: Context) -> Answer:
+    options = context.options
+    body = {"text": options.text, "by": _author(context)}
+    sent = _client(context).post("requests", options.request, "note", body=body)
+    return Answer(sent, f"noted for {options.request}")
+
+
 def status(context: Context) -> Answer:
     options, client = context.options, _client(context)
     if options.request:

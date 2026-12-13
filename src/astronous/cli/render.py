@@ -85,6 +85,7 @@ def request(found: Json, now: float) -> str:
         f"project  {_show(found, 'project')}",
         f"reason   {_show(found, 'reason')}",
     ]
+    lines += [f"note     {_show(note, 'by')}: {_show(note, 'text')}" for note in _items(found, "notes")]
     columns = ("kind", "status", "cause", "machine", "account", "sandbox")
     jobs = [tuple(_show(job, key) for key in columns) for job in _items(found, "jobs")]
     return "\n".join([*lines, *(["", table(columns, jobs)] if jobs else [])])

@@ -57,6 +57,7 @@ def show_request(connection: sqlite3.Connection, name: str) -> dict[str, Any]:
         "areas": list(row.state["areas"]),
         "depends_on": [key.partition("/")[2] for key in row.state["depends_on"]],
         "history": list(row.state["history"]),
+        "notes": list(row.record.get("notes", ())),
         "jobs": [dict(job) for job in jobs],
         "evidence": [dict(item) for item in evidence],
     }

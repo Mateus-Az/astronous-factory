@@ -11,7 +11,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from astronous.coordinator.confirmed_lessons import find_lessons
-from astronous.coordinator.nearness import places_of
+from astronous.coordinator.nearness import describe_note, places_of
 from astronous.coordinator.orders import split_key
 from astronous.coordinator.results import LOGIN, QUOTA
 from astronous.coordinator.rows import SubjectRow
@@ -42,6 +42,8 @@ def read_briefing(
     mine = [row for row in rows if row["slot"] == split_key(action)[0]]
     failed = _failed_since_last_answer(mine)
     found: dict[str, Any] = {"attempts": failed} if failed else {}
+    if subject and (notes := subject.record.get("notes")):
+        found["notes"] = [describe_note(note) for note in notes]
     if action.arguments.get("item"):
         return found | {"delivery": _last_delivery(rows), **_last_review(mine)}
     lessons = find_lessons(connection, places_of(subject)) if subject and subject.plan else []

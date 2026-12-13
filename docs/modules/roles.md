@@ -13,6 +13,8 @@ refuses a verdict with no anchor, a contradiction, or an old commit. It never ca
 - `assemble_next` is for a conversation that goes on: context, what else is known and open findings, without the role text, the criteria and the
   answer format, and with the path of the file that repeats them.
 - `pack_text` is a block for what else is known about the work. `diff_from` says that the diff starts at an earlier reviewed commit.
+- `notes` are what people added after the work was asked. They get a `NOTES` data block, also in the prompt of a later round,
+  and one instruction line that says to take them into account like the request.
 - Request, delivery, diff and images sit in data blocks whose marker has a new random suffix per prompt, so text that
   copies the marker cannot close its block. Diff files outside `scope_areas` become a warning and a block. A cut
   diff or delivery text says so in a warning. `result_file` sits outside a block, so it may not hold line breaks or backticks.
