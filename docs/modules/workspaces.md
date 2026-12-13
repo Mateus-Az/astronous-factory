@@ -1,0 +1,128 @@
+# workspaces
+
+Package `astronous.execution.workspaces`. An agent starts in seconds because its copy of the project, with dependencies installed, was
+made before it asked. Each copy serves one agent and is then deleted.
+
+## Use it in five minutes
+
+1. Say where the project is, how to install it, and which files decide the result. Put this in
+   `$ASTRONOUS_HOME/config/workspaces.yaml`:
+
+```yaml
+limits: {keep_free: 1GB}
+projects:
+  web-shop:
+    repository: /srv/web-shop        # a local Git repository
+    base: main                       # what new requests start from; default origin/main
+    prepare:                         # argument lists, run in order; no shell unless you name one
+      - [sh, -c, "mkdir -p installed && cp deps.lock installed/"]
+    key_files: [deps.lock]           # when one changes, everything is prepared again
+    ready: 2                         # copies waiting for an agent
+```
+
+   A real project would have `prepare: [[npm, ci]]` with `key_files: [package-lock.json]`, or
+   `prepare: [[python3, -m, venv, .venv], [.venv/bin/pip, install, -r, requirements.txt]]` with `key_files: [requirements.txt]`.
+
+2. Prepare, take a copy, return it:
+
+```console
+$ python -m astronous.execution.workspaces warm
+web-shop: template built, 2 ready
+$ python -m astronous.execution.workspaces lease web-shop --holder request-1
+/srv/factory/workspaces/copies/5f0c7be2a91d4c33/tree
+$ python -m astronous.execution.workspaces renew request-1
+renewed
+$ python -m astronous.execution.workspaces release request-1
+returned
+$ python -m astronous.execution.workspaces warm web-shop
+web-shop: template is current, 2 ready
+$ python -m astronous.execution.workspaces recover
+removed 0, kept 0 with unpublished work
+$ python -m astronous.execution.workspaces status
+web-shop: 2 ready
+  template 1b5c0d6f8e21: prepared in 0.1 s, 88.0 KB, copies share it
+  started ready 1 times: 0.02 s on average, 0.09 s without the pool
+  saved 0.1 s of waiting
+```
+
+3. Run `warm` whenever the base moves and after leases; run `recover` when the machine starts and every few minutes.
+
+`release` exits with 3 and keeps the copy when it has work that is not in the repository: edited or new files, commits on any branch,
+a stash. `status` lists kept copies; `discard ID` deletes one after you looked. Other exit codes: 1 the pool could not do it, 2 bad
+input or configuration.
+
+## How it works
+
+1. **Template.** `warm` checks out the base in a new folder, runs `prepare`, and stores the result under a key: a hash of the
+   repository, the commands, `environment`, the output of `versions`, and the content of `key_files`. A template never changes and no
+   agent receives it. Failed commands wait `retry_after` before they run again on the same files.
+2. **Ready copies.** Made from the template, sharing content on disk where the file system can (tested with one file, not guessed from
+   its name), really copied where it cannot. Hard links are never used: a write through one would change every copy. Scripts, settings
+   and links in which an installer wrote the absolute path of the template are corrected to name the copy.
+3. **Lease.** `ready`: a waiting copy moves to the commit asked for. `copied`: none was waiting, so the template is copied. `alone`:
+   the commit has other key files, so the commands run inside its own copy. If they fail the agent still gets a clean checkout and the
+   reason in `problem`, because it may be the one to fix it.
+4. **Return.** The copy is checked for unpublished work and deleted. It is never cleaned for the next agent: what was left behind
+   cannot be listed, so it cannot be proved gone.
+
+Each copy is a Git repository of its own that borrows the objects of the project's. A linked worktree would share configuration, hooks
+and branches, and what one agent wrote there would run for the next.
+
+**Caches.** `caches` maps the variable a tool reads to what agents get. `private`: an empty folder that goes with the copy.
+`read_only`: the shared one. Only the prepare commands of the base write to the shared cache; a request's commit never does. Temporary
+files (`TMPDIR`) are always private.
+
+**Limits.** `copies`, `disk` and `keep_free` hold for the machine. The oldest unused copy or template goes first. Copies in use or
+with unpublished work never go; when only those are left, the request is refused with the numbers. `warm` never takes ready copies of
+the current template of another project.
+
+**Crash.** The disk is the only memory. A folder being filled holds a kernel lock; without its process it is a leftover that no agent
+has seen. An interrupted return is checked again. A copy with a damaged record is kept and shown, never deleted.
+
+## Configuration
+
+Only `repository` is required. `defaults` takes every project key except `repository`. Unknown keys are refused.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `limits.copies`, `limits.disk`, `limits.keep_free` | `200`, `100GB`, `10GB` | Every copy, what templates and copies wrote, and free disk to leave |
+| `limits.cache` | `10GB` | Per project; a shared cache above it is emptied |
+| `lease` | `1d` | Without `renew` for this long, `recover` takes the copy back |
+| `retry_after` | `15m` | Pause after failed prepare commands |
+| `projects.*.key_files` | none | A name fits in any folder; with a `/` it fits the whole path; `*` is allowed. Required with `prepare` |
+| `projects.*.versions` | none | Commands such as `[node, --version]` whose output is part of the key |
+| `projects.*.ready`, `timeout` | `2`, `20m` | Copies waiting; limit of each prepare command |
+| `projects.*.environment`, `inherit` | none | Variables to set, and names to pass on. Nothing else of the factory's environment is passed |
+| `projects.*.caches` | `XDG_CACHE_HOME: private` | Variable to `private` or `read_only`, such as `npm_config_cache: read_only` |
+
+## API
+
+`Pool(root, settings, Ports(run_command))`, then `warm(project, base_commit)`, `lease(Request(project, commit, holder))`,
+`find(holder)`, `renew(holders)`, `release(holder)`, `discard(holder)`, `recover()`. All are safe from several threads and processes.
+`Ports.run` is where a sandbox goes: `Command.trusted` is false when the commit may come from an agent.
+
+## Measured
+
+One laptop, a generated project of 2,000 tracked files whose prepare command writes 20,000 files of 4 KB and then sleeps 10 s to stand
+for downloads; no agent ran.
+
+| | Btrfs, content shared | tmpfs, real copies |
+|---|---|---|
+| Without the pool: checkout and prepare | 12.2 s | 10.6 s |
+| `ready` | 0.02 s | 0.01 s |
+| `copied` | 1.1 s | 2.2 s |
+| Disk written per copy | 0 MB of content | 79 MB |
+
+A test leases 24 copies from 8 threads while 1,000 others are in use. `status` shows the same comparison for your own projects.
+
+## Limits
+
+- Agents run as the same user unless a sandbox holds them, so a hostile one can still reach another copy by its path, or give itself
+  write permission in a shared cache. Mount `Workspace.read_only` without write access and only `Workspace.path` with it.
+- Files that a tool compiled with an absolute path inside cannot be corrected; `template.json` counts them in `fixed_paths`. They fail
+  loudly, because the path no longer exists.
+- Disk use counts what the pool wrote, not what agents add later; `keep_free` covers that.
+- Ignored files are not work: what an agent leaves only there is deleted with the copy.
+- Sharing content on disk uses a Linux request; other systems make real copies.
+- The repository must keep its objects while copies exist: no shallow clones, and no pruning of commits in use.
+- Shared caches have no write permission between uses, so `rm -rf` on the pool's root needs `chmod -R u+w` first.

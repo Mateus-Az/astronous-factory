@@ -1,0 +1,157 @@
+"""The pool on disk: one folder per template and per copy, each with its record. The disk is the only memory.
+
+Records change only under `lock`. A folder being filled is claimed by a kernel lock, which a crash releases. Nothing
+outside the root is ever written or removed.
+"""
+
+import fcntl
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import AbstractContextManager, contextmanager
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
+
+from astronous.common.errors import StateError
+from astronous.common.files import exclusive_lock, read_json, write_json
+from astronous.execution.workspaces.cloning import remove_tree
+from astronous.execution.workspaces.model import Copy, State, Template
+
+_COPY, _TEMPLATE = "copy.json", "template.json"
+
+
+class Claim:
+    """Proof that a live process works on a folder. The kernel ends it when the process dies."""
+
+    def __init__(self, path: Path) -> None:
+        """Raises `BlockingIOError` when another claim is open."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self._stream = path.open("a")
+        try:
+            fcntl.flock(self._stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            self._stream.close()
+            raise
+
+    def end(self) -> None:
+        self._stream.close()
+
+
+@contextmanager
+def claimed(path: Path) -> Iterator[bool]:
+    """Hold a claim for the block; gives False when another process has it."""
+    try:
+        claim = Claim(path)
+    except BlockingIOError:
+        yield False
+        return
+    try:
+        yield True
+    finally:
+        claim.end()
+
+
+class Store:
+    def __init__(self, root: Path, new_id: Callable[[], str]) -> None:
+        self.root = root
+        self._new_id = new_id
+        for name in ("copies", "templates", "building", "trash"):
+            (root / name).mkdir(parents=True, exist_ok=True)
+
+    def lock(self) -> AbstractContextManager[None]:
+        """Hold it only to read and change records, never while files are copied or commands run."""
+        return exclusive_lock(self.root / "pool.lock")
+
+    def project_lock(self, project: str) -> Path:
+        return self.root / "locks" / project
+
+    def folder(self, copy_id: str) -> Path:
+        return self.root / "copies" / copy_id
+
+    def template_folder(self, key: str) -> Path:
+        return self.root / "templates" / key
+
+    def add(self, copy: Copy) -> tuple[Copy, Claim]:
+        """Create the folder of a copy, claimed by this process. The caller holds the lock and gives no id."""
+        record = Copy(**{**asdict(copy), "id": self._new_id()})
+        self.folder(record.id).mkdir()
+        claim = self.claim(record.id)
+        self.save(record)
+        return record, claim
+
+    def claim(self, copy_id: str) -> Claim:
+        return Claim(self.folder(copy_id) / "busy")
+
+    def is_busy(self, copy_id: str) -> bool:
+        try:
+            self.claim(copy_id).end()
+        except BlockingIOError:
+            return True
+        return False
+
+    def save(self, copy: Copy) -> None:
+        write_json(self.folder(copy.id) / _COPY, asdict(copy))
+
+    def copies(self) -> tuple[Copy, ...]:
+        """Return every copy, in the order of their ids. One with a damaged record counts as kept."""
+        return tuple(self._read_copy(path) for path in sorted((self.root / "copies").iterdir()))
+
+    def templates(self) -> dict[str, Template]:
+        """Return the usable templates. One with a damaged record is left out; it can be built again."""
+        found = {}
+        for path in sorted((self.root / "templates").iterdir()):
+            try:
+                found[path.name] = Template(**_mapping(path / _TEMPLATE))
+            except (StateError, TypeError):
+                continue
+        return found
+
+    def save_template(self, template: Template, folder: Path | None = None) -> None:
+        write_json((folder or self.template_folder(template.key)) / _TEMPLATE, asdict(template))
+
+    def new_building(self) -> tuple[Path, Claim]:
+        """Create a folder for a template. It moves to its final place only when complete."""
+        folder = self.root / "building" / self._new_id()
+        with self.lock():
+            return folder, Claim(folder / "busy")
+
+    def abandoned_buildings(self) -> tuple[Path, ...]:
+        """Return the template folders whose process died. The caller holds the lock."""
+        return tuple(path for path in sorted((self.root / "building").iterdir()) if _is_free(path / "busy"))
+
+    def damaged_templates(self) -> tuple[Path, ...]:
+        known = self.templates()
+        return tuple(path for path in sorted((self.root / "templates").iterdir()) if path.name not in known)
+
+    def discard(self, folder: Path) -> None:
+        """Take a folder out of the pool in one step. `empty_trash` deletes it, without the lock."""
+        if folder.exists():
+            if not folder.is_symlink():
+                folder.chmod(0o700)  # Without write permission a folder cannot move.
+            folder.rename(self.root / "trash" / f"{folder.name}-{self._new_id()}")
+
+    def empty_trash(self) -> int:
+        """Delete what was discarded. Returns how many folders could not be deleted yet."""
+        return sum(not remove_tree(path) for path in sorted((self.root / "trash").iterdir()))
+
+    def _read_copy(self, folder: Path) -> Copy:
+        path = folder / _COPY
+        if not path.exists():
+            # The process died between creating the folder and its record, so nobody received it.
+            return Copy(folder.name, "", State.BUILDING)
+        try:
+            values = _mapping(path)
+            return Copy(**{**values, "id": folder.name, "state": State(values["state"])})
+        except (StateError, TypeError, ValueError, KeyError) as error:
+            return Copy(folder.name, "", State.KEPT, reason=f"its record is damaged: {error}")
+
+
+def _mapping(path: Path) -> Mapping[str, Any]:
+    value = read_json(path)
+    if not isinstance(value, dict):
+        raise StateError(f"{path} is missing or is not a record")
+    return value
+
+
+def _is_free(path: Path) -> bool:
+    with claimed(path) as free:
+        return free
