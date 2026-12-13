@@ -8,6 +8,7 @@ import os
 import signal
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -57,7 +58,23 @@ def run(
     Runs on one worktree take turns: a second run waits, so it never mistakes a live run's mutation for a dead one's.
     """
     with files.exclusive_lock(journal.lock_path(config.state_dir, config.worktree)):
-        return _run_locked(config, environ, clock)
+        return _run_locked(config, environ, _forward_only(clock))
+
+
+def _forward_only(clock: Clock) -> Clock:
+    """A clock that starts at 0 and never goes back: a step back of the system clock cannot stretch the budget."""
+    previous: float | None = None
+    elapsed = 0.0
+
+    def read() -> float:
+        nonlocal previous, elapsed
+        now = clock()
+        if previous is not None and now > previous:
+            elapsed += now - previous
+        previous = now
+        return elapsed
+
+    return read
 
 
 def _run_locked(config: MutationConfig, environ: Mapping[str, str], clock: Clock) -> Report:
@@ -82,6 +99,8 @@ def _run_locked(config: MutationConfig, environ: Mapping[str, str], clock: Clock
     if outcome is None:
         return finish("skipped", "baseline_failed")
     items, reason = outcome
+    if not items:
+        return finish("skipped", reason or "nothing_tested")
     survived = any(item.status == SURVIVED for item in items)
     return finish("warning" if survived else "passed", reason, items)
 
@@ -115,7 +134,7 @@ def run_id(config: MutationConfig) -> str:
 
 def _read_source(worktree: Path, path: str) -> str | None:
     file = worktree / path
-    if file.is_symlink():
+    if file.is_symlink() or worktree.resolve() not in file.resolve().parents:
         return None
     try:
         return file.read_bytes().decode("utf-8", "surrogateescape")
@@ -158,14 +177,14 @@ def _mutate_all(
 ) -> tuple[list[MutationResult], str] | None:
     with tempfile.TemporaryDirectory(prefix="mutation-pyc-") as cache:
         env = {**environ, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPYCACHEPREFIX": cache}
-        started = clock()
         base_limit = config.base_time_limit_s or config.time_limit_s / 2
-        baseline = run_command(
-            expand_command(config.command, mutations[0].path), config.worktree, env, base_limit
-        )
-        if baseline.returncode != 0:
-            return None
-        budget = _Budget(deadline, clock() - started)
+        baseline_s = 0.0
+        for argv in dict.fromkeys(tuple(expand_command(config.command, m.path)) for m in mutations):
+            started = clock()
+            if run_command(list(argv), config.worktree, env, base_limit).returncode != 0:
+                return None
+            baseline_s = max(baseline_s, clock() - started)
+        budget = _Budget(deadline, baseline_s)
         with _sigterm_as_exit():
             return _run_each(config, mutations, env, clock, budget)
 
@@ -227,6 +246,9 @@ def _result(mutation: Mutation, status: str, returncode: int | None) -> Mutation
 @contextmanager
 def _sigterm_as_exit() -> Iterator[None]:
     """Turn SIGTERM into an exit so the `finally` that restores the file runs."""
+    if threading.current_thread() is not threading.main_thread():
+        yield  # Only the main thread can take a signal handler; a run in a worker thread keeps the default.
+        return
     previous = signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     try:
         yield

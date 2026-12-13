@@ -1,5 +1,6 @@
 """Settings of the mutation check: layered mappings in, one validated immutable value out."""
 
+import math
 import re
 import shlex
 from collections.abc import Mapping
@@ -109,7 +110,10 @@ def _command(value: Any) -> tuple[str, ...]:
     if not value:
         return ()
     if isinstance(value, str):
-        return tuple(shlex.split(value))
+        try:
+            return tuple(shlex.split(value))
+        except ValueError as error:
+            raise ConfigError(f"`command` is not valid shell text ({error}); close every quote") from error
     if isinstance(value, list) and all(isinstance(part, str) for part in value):
         return tuple(value)
     raise ConfigError("`command` must be a string or a list of strings; `{file}` stands for the changed file")
@@ -119,15 +123,22 @@ def _target(item: Any) -> Target:
     if isinstance(item, str):
         return Target(item)
     if isinstance(item, Mapping) and "name" in item:
-        return Target(str(item["name"]), item.get("sources"))
+        sources = item.get("sources")
+        if sources is not None and (isinstance(sources, bool) or not isinstance(sources, int) or sources < 0):
+            raise ConfigError(f"target {item['name']!r}: `sources` must be a whole number of 0 or more")
+        return Target(str(item["name"]), sources)
     raise ConfigError(f"each target must be a name or a mapping with `name` and `sources`, got {item!r}")
 
 
 def _number(settings: Mapping[str, Any], key: str, kind: type, minimum: float) -> Any:
     try:
+        if isinstance(settings[key], bool):
+            raise TypeError
         value = kind(settings[key])
     except (KeyError, TypeError, ValueError) as error:
         raise ConfigError(f"`{key}` must be a number") from error
+    if not math.isfinite(value):
+        raise ConfigError(f"`{key}` must be a finite number, got {value}")
     if value < minimum:
         raise ConfigError(f"`{key}` must be at least {minimum}, got {value}")
     return value
@@ -160,10 +171,13 @@ def _optional_path(value: Any) -> Path | None:
 def _language(name: str, rule: Mapping[str, Any]) -> LanguageRule:
     if rule.get("syntax") not in SYNTAXES:
         raise ConfigError(f"language {name}: `syntax` must be one of {', '.join(SYNTAXES)}")
+    extensions = rule.get("extensions") or ()
+    if not isinstance(extensions, list | tuple) or not all(isinstance(item, str) for item in extensions):
+        raise ConfigError(f"language {name}: `extensions` must be a list of file endings such as .go")
     return LanguageRule(
         name=name,
         syntax=rule["syntax"],
-        extensions=tuple(rule.get("extensions") or ()),
+        extensions=tuple(extensions),
         compiled=bool(rule.get("compiled")),
         compile_error_pattern=_pattern(rule.get("compile_error_pattern")),
     )

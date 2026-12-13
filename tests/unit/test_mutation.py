@@ -544,5 +544,196 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(Report("skipped", "x", (), 0.0).detection_rate_pct, 100.0)
 
 
+class ReviewDefectTest(TemporaryRepositoryCase):
+    def test_run_id_with_path_traversal_stays_inside_state_directory(self) -> None:
+        repo = self.calc_repo(STRONG_TEST)
+        escaped = self.root / "escaped.json"
+        for bad_id in ("../escaped", str(self.root / "abs_escaped")):
+            out, err = io.StringIO(), io.StringIO()
+            env = {**os.environ, "ASTRONOUS_HOME": str(self.root / "home")}
+            argv = [
+                "--worktree",
+                str(repo),
+                "--state-dir",
+                str(self.state),
+                "--list-only",
+                "--run-id",
+                bad_id,
+            ]
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = mutation.main(argv, env)
+            self.assertEqual(code, 0, err.getvalue())
+        self.assertFalse(escaped.exists())
+        self.assertFalse((self.root / "abs_escaped.json").exists())
+        self.assertTrue(list(self.state.glob("*.json")))
+
+    def test_symlinked_parent_directory_is_never_mutated_outside_worktree(self) -> None:
+        outside_dir = self.root / "outside_dir"
+        outside_dir.mkdir()
+        outside_file = outside_dir / "calc.py"
+        outside_file.write_text(LEAF)
+        repo = self.make_repo({"sub/calc.py": LEAF, "tests/check_calc.py": "pass\n"})
+        (repo / "sub" / "calc.py").unlink()
+        (repo / "sub").rmdir()
+        (repo / "sub").symlink_to(outside_dir)
+        config = mutation.build_config(settings(repo, self.state, command=COMMAND), os.environ)
+        self.assertEqual(mutation.discover(config), [])
+        self.assertEqual(outside_file.read_text(), LEAF)
+
+    def test_exhausted_budget_with_zero_tested_mutations_is_skipped_not_passed(self) -> None:
+        ticks = iter([0.0, 5.0, 20.0, 30.0, 35.0])
+        repo = self.calc_repo(STRONG_TEST)
+        config = mutation.build_config(
+            settings(repo, self.state, command=COMMAND, time_limit_s=25), os.environ
+        )
+        report = mutation.run(config, clock=lambda: next(ticks))
+        self.assertEqual(report.tested, 0)
+        self.assertEqual(report.verdict, "skipped")
+
+    def test_baseline_checks_every_distinct_file_command(self) -> None:
+        check = "import sys\nsys.exit(0 if sys.argv[1] == 'a.py' else 1)\n"
+        repo = self.make_repo({"a.py": "x = a == b\n", "b.py": "y = c == d\n", "tests/check_one.py": check})
+        report = self.run_check(repo, command=[sys.executable, "tests/check_one.py", "{file}"])
+        self.assertEqual((report.verdict, report.reason, report.tested), ("skipped", "baseline_failed", 0))
+
+    def test_missing_input_file_and_non_mapping_config_exit_two(self) -> None:
+        repo = self.calc_repo(STRONG_TEST)
+        env = {**os.environ, "ASTRONOUS_HOME": str(self.root / "home")}
+        missing = self.root / "does_not_exist.yaml"
+        bad_yaml = self.root / "list.yaml"
+        bad_yaml.write_text("- item1\n- item2\n")
+        for target in (missing, bad_yaml):
+            out, err = io.StringIO(), io.StringIO()
+            argv = ["--worktree", str(repo), "--state-dir", str(self.state), "--input", str(target)]
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = mutation.main(argv, env)
+            self.assertEqual(code, 2, f"expected exit 2 for {target.name}, got {code}: {out.getvalue()}")
+
+    def test_inline_block_comments_triple_quoted_strings_and_string_comment_markers(self) -> None:
+        self.assertEqual(operators("int x = 1; /* a == b */", "c_like"), {})
+        self.assertEqual(operators("int x = 1; /* start a == b", "c_like"), {})
+        self.assertEqual(operators('"""check "a == b" here"""', "python"), {})
+        self.assertEqual(
+            dead_lines('const char *glob = "/*";\nif (a == b) {\n    return 1;\n}\n', "c_like"), set()
+        )
+        self.assertEqual(dead_lines("// note /*\nif (a == b) {\n", "c_like"), set())
+
+    def test_clock_going_backwards_does_not_give_negative_duration_or_extra_budget(self) -> None:
+        # Step backwards by 500s right after baseline; remaining budget must still expire after 20s total elapsed.
+        ticks = iter([1000.0, 1005.0, 1010.0, 500.0, 508.0] + [520.0 + 10.0 * i for i in range(20)])
+        repo = self.calc_repo(STRONG_TEST)
+        config = mutation.build_config(
+            settings(repo, self.state, command=COMMAND, time_limit_s=20), os.environ
+        )
+        report = mutation.run(config, clock=lambda: next(ticks))
+        self.assertGreaterEqual(report.duration_s, 0.0)
+        self.assertEqual(report.reason, "partial_budget")
+        self.assertLess(report.tested, 7)
+
+    def test_running_mutation_from_a_worker_thread_does_not_crash(self) -> None:
+        repo = self.make_repo(
+            {"calc.py": LEAF, "tests/check_calc.py": HEAD + "assert first_above([5], 5) == -1\n"}
+        )
+        config = mutation.build_config(
+            settings(repo, self.state, command=COMMAND, max_mutations=1), os.environ
+        )
+        errors: list[BaseException] = []
+        reports: list[mutation.Report] = []
+
+        def worker() -> None:
+            try:
+                reports.append(mutation.run(config))
+            except BaseException as exc:  # noqa: BLE001
+                errors.append(exc)
+
+        thread = threading.Thread(target=worker)
+        thread.start()
+        thread.join(timeout=15)
+        self.assertEqual(errors, [])
+        self.assertEqual(reports[0].verdict, "passed")
+
+    def test_large_command_output_reads_only_tail_and_missing_binary_reports_error(self) -> None:
+        import tracemalloc
+
+        from astronous.quality.mutation.process import run_command
+
+        noisy = [sys.executable, "-c", "import sys; sys.stdout.write('x' * (6 * 1024 * 1024) + 'TAIL')"]
+        tracemalloc.start()
+        self.addCleanup(tracemalloc.stop)
+        result = run_command(noisy, self.root, os.environ, 10.0)
+        _, peak = tracemalloc.get_traced_memory()
+        self.assertEqual(result.returncode, 0)
+        self.assertTrue(result.output_tail.endswith("TAIL"))
+        self.assertLess(peak, 1_500_000)
+
+        repo = self.calc_repo(STRONG_TEST)
+        out, err = io.StringIO(), io.StringIO()
+        env = {**os.environ, "ASTRONOUS_HOME": str(self.root / "home")}
+        argv = [
+            "--worktree",
+            str(repo),
+            "--state-dir",
+            str(self.state),
+            "--command",
+            "no-such-binary-xyz-999",
+        ]
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = mutation.main(argv, env)
+        self.assertEqual(code, 2)
+
+    def test_select_mutations_ignores_input_dict_and_line_order(self) -> None:
+        sources = {"a.py": "x = a == b\ny = c < d\n", "b.py": "z = e == f\n"}
+        config = mutation.build_config(settings(self.root, self.state, max_mutations=2), os.environ)
+        ordered = {
+            "a.py": [AddedLine(1, "x = a == b"), AddedLine(2, "y = c < d")],
+            "b.py": [AddedLine(1, "z = e == f")],
+        }
+        shuffled = {
+            "b.py": [AddedLine(1, "z = e == f")],
+            "a.py": [AddedLine(2, "y = c < d"), AddedLine(1, "x = a == b")],
+        }
+        self.assertEqual(
+            select_mutations(ordered, sources.get, config),
+            select_mutations(shuffled, sources.get, config),
+        )
+
+    def test_corrupt_unresolved_or_symlinked_journal_is_handled_safely(self) -> None:
+        repo = self.calc_repo(WEAK_TEST)
+        journal.journal_path(self.state, repo.resolve()).parent.mkdir(parents=True, exist_ok=True)
+        journal.journal_path(self.state, repo.resolve()).write_text("[1, 2]\n")
+        with self.assertRaises(StateError):
+            journal.recover(self.state, repo.resolve())
+        journal.clear(self.state, repo.resolve())
+
+        original = (repo / "calc.py").read_bytes()
+        rel_repo = Path(os.path.relpath(repo, Path.cwd()))
+        journal.record(self.state, rel_repo, "calc.py", original)
+        (repo / "calc.py").write_bytes(b"mutated")
+        self.assertEqual(journal.recover(self.state, rel_repo), 1)
+        self.assertEqual((repo / "calc.py").read_bytes(), original)
+
+        other = repo / "other.py"
+        other.write_bytes(b"keep-me")
+        journal.record(self.state, repo.resolve(), "calc.py", original)
+        (repo / "calc.py").unlink()
+        (repo / "calc.py").symlink_to(other)
+        with self.assertRaises(StateError):
+            journal.recover(self.state, repo.resolve())
+        self.assertEqual(other.read_bytes(), b"keep-me")
+
+    def test_nan_boolean_and_malformed_config_values_raise_config_error(self) -> None:
+        bad_cases: list[dict[str, object]] = [
+            {"time_limit_s": float("nan")},
+            {"time_limit_s": float("inf")},
+            {"max_mutations": True},
+            {"targets": [{"name": "core", "sources": "26"}]},
+            {"command": "pytest 'unclosed"},
+            {"languages": {"go": {"syntax": "c_like", "extensions": ".go"}}},
+        ]
+        for overrides in bad_cases:
+            with self.subTest(overrides), self.assertRaises(ConfigError):
+                mutation.build_config(settings(self.root, self.state, **overrides), os.environ)
+
+
 if __name__ == "__main__":
     unittest.main()

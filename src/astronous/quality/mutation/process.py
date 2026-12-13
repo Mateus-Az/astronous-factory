@@ -29,8 +29,10 @@ def git(worktree: Path, *args: str) -> str:
     Raises:
         MutationError: Git failed; the message holds the end of its error output.
     """
-    command = ["git", "-C", str(worktree), "-c", "core.quotepath=false", *args]
-    done = subprocess.run(command, capture_output=True, text=True, errors="surrogateescape", check=False)
+    command = ["git", "-C", str(worktree), "-c", "core.quotepath=false", "-c", "core.fsmonitor=false", *args]
+    done = subprocess.run(
+        command, capture_output=True, encoding="utf-8", errors="surrogateescape", check=False
+    )
     if done.returncode:
         raise MutationError(f"git {' '.join(args[:2])} failed: {done.stderr.strip()[-200:]}")
     return done.stdout
@@ -46,23 +48,26 @@ def run_command(
 ) -> CommandResult:
     """Run a command in its own process group and kill the whole group at the limit or on interruption."""
     with tempfile.TemporaryFile() as output:
-        process = subprocess.Popen(
-            list(argv),
-            cwd=cwd,
-            env=dict(environ),
-            stdout=output,
-            stderr=subprocess.STDOUT,
-            stdin=subprocess.DEVNULL,
-            start_new_session=True,
-        )
+        try:
+            process = subprocess.Popen(
+                list(argv),
+                cwd=cwd,
+                env=dict(environ),
+                stdout=output,
+                stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+        except OSError as error:
+            raise MutationError(f"could not start {argv[0]!r} ({error}); check `command`") from error
         try:
             returncode: int | None = process.wait(timeout=max(timeout_s, 0.05))
         except subprocess.TimeoutExpired:
             returncode = None
         finally:
             _kill_group(process)
-        output.seek(0)
-        tail = output.read()[-OUTPUT_TAIL_BYTES:].decode("utf-8", "replace")
+        output.seek(max(0, output.seek(0, os.SEEK_END) - OUTPUT_TAIL_BYTES))
+        tail = output.read().decode("utf-8", "replace")
     return CommandResult(returncode, tail)
 
 

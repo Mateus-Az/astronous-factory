@@ -66,7 +66,7 @@ def select_mutations(
     """
     everything = (
         mutation
-        for path, lines in added.items()
+        for path, lines in sorted(added.items())
         for mutation in _file_mutations(path, lines, read_source, config)
     )
     return list(islice(everything, config.max_mutations))
@@ -85,7 +85,7 @@ def _file_mutations(
     body = [line.rstrip("\r") for line in source.split("\n")]
     dead = dead_lines(source, rule.syntax)
     seen: set[tuple[int, str]] = set()
-    for added in lines:
+    for added in sorted(lines, key=lambda item: item.number):
         if not _is_current(added, body, dead, config):
             continue
         for operator, new_text in mutate_line(added.text, rule.syntax):

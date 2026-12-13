@@ -22,7 +22,7 @@ def lock_path(state_dir: Path, worktree: Path) -> Path:
 
 
 def _worktree_key(worktree: Path) -> str:
-    return hashlib.sha1(str(worktree).encode()).hexdigest()[:10]
+    return hashlib.sha1(str(worktree.resolve()).encode()).hexdigest()[:10]
 
 
 def record(state_dir: Path, worktree: Path, relative_path: str, original: bytes) -> None:
@@ -49,13 +49,15 @@ def recover(state_dir: Path, worktree: Path) -> int:
     stored = files.read_json(journal_path(state_dir, worktree))
     if stored is None:
         return 0
+    worktree = worktree.resolve()
     try:
         original = base64.b64decode(stored["bytes"])
-        target = (worktree / stored["path"]).resolve()
+        link = worktree / stored["path"]
+        target = link.resolve()
         intact = hashlib.sha256(original).hexdigest() == stored["sha256"]
-    except (KeyError, ValueError) as error:
+    except (KeyError, ValueError, TypeError) as error:
         raise StateError(f"{journal_path(state_dir, worktree)} is damaged; remove it") from error
-    if not intact or worktree not in target.parents:
+    if not intact or worktree not in target.parents or link.is_symlink():
         raise StateError(f"{journal_path(state_dir, worktree)} does not match this worktree; remove it")
     if target.is_file():
         target.write_bytes(original)

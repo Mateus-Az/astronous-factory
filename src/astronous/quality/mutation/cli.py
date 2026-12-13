@@ -62,24 +62,34 @@ def _settings(args: argparse.Namespace, environ: Mapping[str, str]) -> dict[str,
     if args.input and not Path(args.input).is_file():
         raise ConfigError(f"{args.input} does not exist; pass a YAML or JSON settings file with --input")
     layers = [
-        files.read_yaml(DEFAULTS_FILE) or {},
-        files.read_yaml(paths.config_path("mutation", environ)) or {},
-        files.read_yaml(Path(args.input)) or {} if args.input else {},
+        _mapping(files.read_yaml(DEFAULTS_FILE), DEFAULTS_FILE),
+        _mapping(
+            files.read_yaml(paths.config_path("mutation", environ)), paths.config_path("mutation", environ)
+        ),
+        _mapping(files.read_yaml(Path(args.input)), Path(args.input)) if args.input else {},
         {key: value for key, value in vars(args).items() if key != "input" and value is not None},
     ]
     return merge_settings(*layers)
 
 
+def _mapping(value: Any, source: Path) -> dict[str, Any]:
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ConfigError(f"{source} must hold a mapping of settings, not {type(value).__name__}")
+    return value
+
+
 def _write_outputs(config: MutationConfig, report: Report) -> None:
-    default = config.state_dir / f"{runner.run_id(config)}.json"
-    files.write_json(config.output_json or _safe_name(default), report.to_dict())
+    default = config.state_dir / _plain_name(f"{runner.run_id(config)}.json")
+    files.write_json(config.output_json or default, report.to_dict())
     if config.output_md:
         files.write_text(config.output_md, report.to_markdown())
 
 
-def _safe_name(path: Path) -> Path:
-    cleaned = "".join(char if char.isalnum() or char in "._-" else "_" for char in path.name)
-    return path.with_name(cleaned)
+def _plain_name(name: str) -> str:
+    """A file name that cannot leave its folder: anything but letters, digits, dot, dash and underscore becomes `_`."""
+    return "".join(char if char.isalnum() or char in "._-" else "_" for char in name)
 
 
 def _exit_code(config: MutationConfig, report: Report) -> int:

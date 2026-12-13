@@ -14,11 +14,12 @@ MASK = "\x01"
 _FSTRING_START = getattr(tokenize, "FSTRING_START", -1)
 _FSTRING_END = getattr(tokenize, "FSTRING_END", -1)
 
-_COMMENT_MARKER = {"python": "#", "c_like": "//"}
+_STRING = r"\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'"
 _LITERAL = {
-    syntax: re.compile(rf"\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|{re.escape(marker)}.*$")
-    for syntax, marker in _COMMENT_MARKER.items()
+    "python": re.compile(rf"\"\"\".*?\"\"\"|\'\'\'.*?\'\'\'|{_STRING}|#.*$"),
+    "c_like": re.compile(rf"{_STRING}|/\*.*?\*/|/\*.*$|//.*$"),
 }
+_C_LINE_PART = re.compile(rf"{_STRING}|//.*$")
 
 Rule = tuple[str, re.Pattern[str], str]
 
@@ -109,9 +110,10 @@ def _block_comment_lines(source: str) -> set[int]:
     for number, line in enumerate(source.split("\n"), 1):
         if inside:
             dead.add(number)
-        if line.rfind("/*") > line.rfind("*/"):
+        code = _C_LINE_PART.sub("", line)
+        if code.rfind("/*") > code.rfind("*/"):
             inside = True
-        elif "*/" in line:
+        elif "*/" in code:
             inside = False
     return dead
 
