@@ -2,6 +2,7 @@
 
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -28,6 +29,9 @@ class GuideTest(unittest.TestCase):
             work = Path(temporary)
             (work / "bin").mkdir()
             (work / "bin" / "python").symlink_to(sys.executable)
+            program = work / "bin" / "astronous"
+            program.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} -m astronous.cli "$@"\n')
+            program.chmod(0o755)
             env = {
                 **os.environ,
                 "PATH": f"{work / 'bin'}:{os.environ['PATH']}",

@@ -17,7 +17,7 @@ DEFAULT_URL = "http://127.0.0.1:7410"
 def init(context: Context) -> Answer:
     created = [str(path) for path in create_home(context.home)]
     lines = [f"created {path}" for path in created] or [f"nothing to do: {context.home} is complete"]
-    lines.append(f"next: edit {context.configuration_file}, then run `astronous validate`")
+    lines.append("next: run `astronous add PROJECT_FOLDER`, then `astronous validate`")
     return Answer({"created": created}, "\n".join(lines))
 
 

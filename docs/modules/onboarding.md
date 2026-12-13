@@ -17,7 +17,7 @@ touch web-shop/db/migrate/001_users.sql
 Read it and see the proposal. Nothing is written:
 
 ```sh
-python -m astronous.interface.onboarding add web-shop --repository ssh://git.example/web-shop.git
+astronous add web-shop --repository ssh://git.example/web-shop.git
 ```
 
 Every line of the proposal ends with why it is there and how sure the reading was, for example
@@ -25,20 +25,20 @@ Every line of the proposal ends with why it is there and how sure the reading wa
 safe defaults if you have none (accounts start disabled; a person enables them):
 
 ```sh
-python -m astronous.interface.onboarding add web-shop --repository ssh://git.example/web-shop.git --yes
+astronous add web-shop --repository ssh://git.example/web-shop.git --yes
 ```
 
 Prove that the commands work, in a temporary copy of the project. Without `--allow-run` it only lists what it would run:
 
 ```sh
-python -m astronous.interface.onboarding check web-shop --allow-run
+astronous check web-shop --allow-run
 ```
 
 Check the installation. The first configuration names a placeholder agent program, so this ends with one fix to make
 (edit `adapters.my-agent.start`):
 
 ```sh
-python -m astronous.interface.onboarding doctor # exits 1
+astronous doctor # exits 1
 ```
 
 Then `astronous validate` and `astronous start`.

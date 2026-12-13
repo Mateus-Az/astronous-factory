@@ -25,7 +25,6 @@ from astronous.interface.onboarding.write import Machine, add_to_file
 OK, REFUSED, UNANSWERED = 0, 1, 3
 COMMAND_FLAGS = ("configure", "build", "lint", "test")
 GIB = 1024**3
-PROGRAM = "python -m astronous.interface.onboarding"
 
 
 @dataclass(frozen=True)
@@ -118,7 +117,7 @@ def _finish_add(options: Options, proposal: Proposal, host: Host, terminal: Term
         return OK
     written = add_to_file(options.config, proposal, _machine(host))
     terminal.say(f"Written: {written.path}" + (" (new file)" if written.created else ""))
-    terminal.say(f"Next: astronous validate, then {PROGRAM} check {options.path}")
+    terminal.say(f"Next: astronous validate, then astronous check {options.path}")
     return OK
 
 

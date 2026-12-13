@@ -14,6 +14,17 @@ class ForwardedTest(CommandTest):
         self.assertIn("totals", self.run_command("skills", "list")[1])
         self.assertTrue((self.home / "rulebook" / "rules" / "totals.md").is_file())
 
+    def test_a_new_home_and_a_project_folder_give_a_valid_configuration(self) -> None:
+        self.assertIn("astronous add", self.run_command("init")[1])
+        project = self.home.parent / "web-shop"
+        project.mkdir()
+        (project / "Makefile").write_text("test:\n\t@echo tests pass\n")
+        repository = ("--repository", "ssh://git.example/web-shop.git")
+        code, text, _ = self.run_command("add", str(project), *repository, "--yes")
+        self.assertEqual(code, 0)
+        self.assertIn(f"astronous check {project}", text)
+        self.assertEqual(self.run_command("validate")[0], 0)
+
     def test_every_forwarded_command_has_a_module_with_its_own_help(self) -> None:
         for name in FORWARDED:
             with self.subTest(name):

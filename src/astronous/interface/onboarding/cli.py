@@ -18,7 +18,7 @@ from astronous.interface.onboarding.terminal import Terminal
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="python -m astronous.interface.onboarding", description=__doc__)
+    parser = argparse.ArgumentParser(prog="astronous", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     add = sub.add_parser("add", help="read a project and propose its configuration")
     _project_flags(add)
