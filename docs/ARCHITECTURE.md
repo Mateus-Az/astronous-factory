@@ -86,7 +86,7 @@ flowchart TD
 | Configuration and secrets | A person | `$ASTRONOUS_HOME`, outside every repository | `astronous init`, then edited by hand |
 | Who is due, who waits for a place | Coordinator | Memory only | Rebuilt from the tables at every start (`memory.py`) |
 
-The database is SQLite in WAL mode. The engine never opens it: it receives values and returns actions.
+The database is SQLite in WAL mode. `decide` never opens it: it receives values and returns actions.
 
 ## The engine
 
@@ -182,7 +182,7 @@ not results. No claim about throughput or latency at 1,000 agents is made until 
 
 | Failure | What happens |
 |---|---|
-| Coordinator stops in a cycle | Decisions, moves and jobs are one transaction: all stored or none. A job created in a cycle is held until that decision is on disk |
+| Coordinator stops in a cycle | Decisions, moves and jobs are one transaction: all stored or none. A job created in a cycle is held until that decision is on disk. `tests/e2e/test_load.py` kills the coordinator with 16 requests on two machines and expects each to land once with one builder start |
 | Same order produced twice | The action key is unique (`<subject>/<job>/e<stay>/<basis>/a<try>`); a stored key is not ordered again |
 | Order sent, outcome unknown | `engine.runner` asks the executor `find` before it performs again |
 | Worker stops renewing | After the lease plus `lease_grace` the engine orders `close_work`; only then may another worker start the job |
@@ -198,6 +198,8 @@ not results. No claim about throughput or latency at 1,000 agents is made until 
 | Loops | `moves_without_person` (40) sends a subject to `escalated` |
 
 ## Security boundaries
+
+What an agent can reach while it runs is covered in [THREAT_MODEL.md](THREAT_MODEL.md). The boundaries of the factory itself:
 
 - **Agents do not decide.** A verdict is read from a file the agent must write in a fixed format; what it prints is never an answer.
 - **Approval cannot be skipped.** A flow whose `merge` rule does not require a person's `approve` bound to the commit is refused at load.
@@ -218,9 +220,10 @@ not results. No claim about throughput or latency at 1,000 agents is made until 
 
 ## What is not built yet
 
-- The coordinator's local HTTP API and `astronous start`: `coordinator/service.py` does not exist, so `start`, `submit`, `status`,
-  `why`, `questions`, `answer`, `pause`, `resume`, `reload` and `activate` cannot run end to end.
-- A scale measurement (`docs/SCALE.md`, `tests/load/`).
-- Batches and watched things have a mover and a source only inside the coordinator; the standalone `engine.runner` moves requests only.
-- Known limits, each written where it lives: areas match by exact name (`ui` does not block `ui/menu`); the journal is never pruned;
-  a squashed or rebased merge reads as not merged; `engine.state` finds processes through `/proc`, so it runs on Linux only.
+- **A scale measurement.** There is no `docs/SCALE.md`, and `tests/load/` is empty.
+- **One path to the engine.** The coordinator calls `decide` from `coordinator/cycle.py` and stores through `ledger.py`. `engine.runner`
+  and `engine.journal` are a second, standalone loop with the same rules (ports, `find` before `perform`, replay); only tests use it.
+- **Batches in the command line.** `status` and `why` accept request ids only, so a batch is read through its requests.
+- **Known limits, each written where it lives.** Areas match by exact name (`ui` does not block `ui/menu`); the journal is never
+  pruned; a squashed or rebased merge reads as not merged; the adapters use `pidfd_open` and `engine.state` reads `/proc`, so
+  the factory runs on Linux only.
