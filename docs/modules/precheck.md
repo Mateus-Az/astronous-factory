@@ -17,6 +17,9 @@ rule on the added and removed lines. A rule gives `ok`, `warning` or `rejected`;
 | `conflict_marker` | An added line starts with `<<<<<<<`, `>>>>>>>` or `|||||||` |
 | `protected_file`, `focused_test`, `disabled_test` | A protected file changed; a test was focused or switched off without `reason:` (`test_integrity` warns when a test file loses assertions) |
 
+After checking declarations, selection scans the sources once for all remaining names made of word characters
+and hyphens. Names containing other punctuation get individual boundary checks so overlapping names still count.
+
 The verdict carries a `stamp`: a hash of the commit, merge base and changed files, taken before any content is read. `--verify`
 exits 3 when the tree no longer matches, so a verdict is never trusted after another branch landed or a file was edited meanwhile.
 The user's Git settings and the variables of a Git hook do not change the result.

@@ -13,6 +13,8 @@ from astronous.common.errors import AstronousError
 # Inherited from a hook, these would point every command at the wrong repository or change what a hunk looks like.
 _PLACE_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_DIFF_OPTS")
 _STORAGE_VARIABLES = ("GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES")
+# An agent can write to the repository's settings, and a file system monitor there is a program Git starts.
+_GLOBAL_OPTIONS = ("--no-optional-locks", "-c", "core.quotepath=off", "-c", "core.fsmonitor=false")
 # Every option here undoes a setting that the user's own Git configuration may hold.
 _PLAIN_DIFF = (
     "diff",
@@ -125,7 +127,7 @@ class Git:
             limit.cancel()
 
     def _command(self, args: tuple[str, ...]) -> list[str]:
-        return ["git", "--no-optional-locks", "-c", "core.quotepath=off", "-C", str(self._folder), *args]
+        return ["git", *_GLOBAL_OPTIONS, "-C", str(self._folder), *args]
 
 
 def _environment() -> dict[str, str]:

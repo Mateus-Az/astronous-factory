@@ -12,6 +12,8 @@ from astronous.quality.precheck.globs import matches
 from astronous.quality.precheck.model import Check, Item, rejecting, warning
 from astronous.quality.precheck.text import mentions
 
+_TOKEN = re.compile(r"[\w-]+")
+
 
 def required_by_mirrors(mirrors: tuple[Mirror, ...], changed: list[str]) -> dict[str, str]:
     """Map each required test to the first changed file that requires it."""
@@ -44,9 +46,12 @@ def classify_requested(
     A name found by `declaration` is a real test and appears in neither list.
     """
     declared = {match[1] for text in texts for match in declaration.finditer(text)}
-    undeclared = sorted(requested - declared)
-    only_text = [name for name in undeclared if any(mentions(text, name) for text in texts)]
-    return [name for name in undeclared if name not in only_text], only_text
+    undeclared = requested - declared
+    tokens = {name for name in undeclared if _TOKEN.fullmatch(name)}
+    only_text = {name for name in undeclared - tokens if any(mentions(text, name) for text in texts)}
+    if tokens:
+        only_text.update(match[0] for text in texts for match in _TOKEN.finditer(text) if match[0] in tokens)
+    return sorted(undeclared - only_text), sorted(only_text)
 
 
 def _unknown_tests(context: Context) -> tuple[list[Item], list[Item]]:

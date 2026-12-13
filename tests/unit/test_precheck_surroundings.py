@@ -54,6 +54,15 @@ class GitConfigurationTest(shared.RepoTestCase):
         with mock.patch.dict(os.environ, {"GIT_DIR": str(other / ".git")}):
             self.assertEqual(self.states(self.check()), {"conflict_marker": "rejected"})
 
+    def test_program_named_in_the_settings_of_the_repository_never_runs(self) -> None:
+        program, trace = self.scratch / "watch", self.scratch / "ran"
+        program.write_text(f"#!/bin/sh\ntouch {trace}\n")
+        program.chmod(0o755)
+        self.git("config", "core.fsmonitor", str(program))
+        self.write("notes.md", MARKER)
+        self.assertEqual(self.states(self.check()), {"conflict_marker": "rejected"})
+        self.assertFalse(trace.exists())
+
     def test_git_that_hangs_is_an_error_and_not_an_endless_check(self) -> None:
         programs = self.scratch / "programs"
         programs.mkdir()
