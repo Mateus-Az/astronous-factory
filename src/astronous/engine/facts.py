@@ -17,6 +17,7 @@ OFFERS = "offers"
 """Shared fact `offers/<job>/<profile>`: the places where a job may run, best first."""
 LIMIT = "limit"
 """Shared fact `limit/<resource>`: how much of a resource may be in use at once."""
+_DECLARED = ".declared"
 
 
 class FactStatus(StrEnum):
@@ -142,6 +143,11 @@ def has_valid_value(definition: FactDefinition, value: JsonValue) -> bool:
             return isinstance(value, list)
         case ValueType.TEXT:
             return isinstance(value, str) and (not definition.values or value in definition.values)
+
+
+def declared_job(name: str) -> str:
+    """Return the job that a fact `<job>.declared` asks about; empty for any other fact."""
+    return name.removesuffix(_DECLARED) if name.endswith(_DECLARED) else ""
 
 
 def shared_key(name: str, *path: str) -> str:

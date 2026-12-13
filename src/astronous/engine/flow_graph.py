@@ -19,7 +19,7 @@ def targets(subject: SubjectFlow, stage: Stage) -> Iterator[tuple[str, str]]:
         return
     if stage.on_exhausted not in ("", ALERT):
         yield stage.on_exhausted, "on_exhausted"
-    if stage.name not in (subject.rework, subject.escalation):
+    if not stage.landed and stage.name not in (subject.rework, subject.escalation):
         yield subject.escalation, "moves_without_person"
 
 

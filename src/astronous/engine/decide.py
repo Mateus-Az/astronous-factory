@@ -101,7 +101,8 @@ def _choose(situation: Situation) -> tuple[Rule, Step]:
 
 def _moved_too_often(situation: Situation) -> bool:
     subject, stage, subject_flow = situation.subject, situation.stage, situation.subject_flow
-    exempt = stage.ended or stage.follows or stage.name in (subject_flow.escalation, subject_flow.rework)
+    closed = stage.ended or stage.landed or stage.follows
+    exempt = closed or stage.name in (subject_flow.escalation, subject_flow.rework)
     return not exempt and subject.moves >= situation.flow.limits.moves_without_person
 
 

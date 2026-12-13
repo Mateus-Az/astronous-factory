@@ -64,6 +64,8 @@ class Stage:
     """Kind of subject that moves this one; the stage decides nothing by itself."""
     members_at: str = ""
     """Stage the members of a batch enter together with it."""
+    landed: bool = False
+    """The work is on its target, so nothing leads back from here and no other work waits for this one."""
     ended: bool = False
 
 

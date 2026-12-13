@@ -221,7 +221,14 @@ def _check_graph(flow: Flow, subject: SubjectFlow) -> None:
     _refuse_if(bool(stuck), subject.kind, f"no ended stage can be reached from {', '.join(stuck)}")
     for stage in subject.stages.values():
         for target, cause in targets(subject, stage):
-            _refuse_if(target == stage.name, f"{subject.kind}.{stage.name} ({cause})", "it moves to itself")
+            where = f"{subject.kind}.{stage.name} ({cause})"
+            _refuse_if(target == stage.name, where, "it moves to itself")
+            leads_back = stage.landed and not _is_final(subject.stages[target])
+            _refuse_if(leads_back, where, "a landed stage may only lead to one that is landed or ended")
+
+
+def _is_final(stage: Stage) -> bool:
+    return stage.landed or stage.ended
 
 
 def _check_escalation(flow: Flow, subject: SubjectFlow) -> None:
@@ -233,7 +240,7 @@ def _check_escalation(flow: Flow, subject: SubjectFlow) -> None:
     restarts = (
         rule
         for rule in subject.always
-        if stage.name not in rule.excluded and rule.to and not subject.stages[rule.to].ended
+        if stage.name not in rule.excluded and rule.to and not _is_final(subject.stages[rule.to])
     )
     for rule in (*stage.rules, *restarts):
         answered = any(
