@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from astronous.common.errors import ConfigError
+from astronous.common.errors import AstronousError, ConfigError
 from astronous.safety.sandbox import (
     Level,
     Sandbox,
@@ -183,6 +183,16 @@ class ChoiceTest(SandboxTestCase):
         ):
             sandbox.run(task, Streams(io.BytesIO(), io.BytesIO()))
         self.assertFalse(marker.exists())
+
+    def test_a_mistake_in_the_request_is_told_before_a_missing_backend(self) -> None:
+        config = dataclasses.replace(small_config(), minimum=Level.ISOLATED)
+        sandbox = Sandbox(config, os.environ, [PLAIN])
+        for task, message in (
+            (Task("builder", Path("/"), ("true",)), "grant"),
+            (Task("builder", self.workspace, ("true",), hosts=("*",)), "is not a host"),
+        ):
+            with self.subTest(message), self.assertRaisesRegex(AstronousError, message):
+                sandbox.run(task, Streams(io.BytesIO(), io.BytesIO()))
 
     def test_a_task_raises_the_required_level_and_never_lowers_it(self) -> None:
         config = dataclasses.replace(small_config(), minimum=Level.PLAIN)

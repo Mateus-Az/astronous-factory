@@ -17,6 +17,7 @@ from astronous.safety.sandbox.environment import allowed_environment
 from astronous.safety.sandbox.errors import SandboxError, UnavailableError
 from astronous.safety.sandbox.gate import Gate
 from astronous.safety.sandbox.grants import Grants, Refusals, resolve_grants
+from astronous.safety.sandbox.hosts import parse_host
 from astronous.safety.sandbox.machine import Finding, inspect, run_folder
 from astronous.safety.sandbox.model import (
     Backend,
@@ -87,12 +88,14 @@ class Sandbox:
             SandboxError: The task asks for something that is never granted, or the command cannot start.
         """
         role = self._role(task)
-        backend = self.backend(minimum)
         refusals = Refusals(
             self._config.hidden, (Path("/"), Path.home(), factory_home(self._caller).absolute())
         )
         grants = resolve_grants(task, role, refusals)
         hosts = tuple(sorted({*role.hosts, *task.hosts}))
+        for host in hosts:
+            parse_host(host)
+        backend = self.backend(minimum)
         with run_folder() as folder:
             closed = Protection.NETWORK in backend.protections
             gate = Gate(folder / "gate", hosts) if hosts and closed else None
