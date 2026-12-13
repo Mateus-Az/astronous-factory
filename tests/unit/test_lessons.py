@@ -93,6 +93,8 @@ class IntakeTest(StoreCase):
             raw(files=["*"], topics=[]),
             raw(state="promoted"),
             raw(minutes=-3),
+            raw(minutes=True),
+            raw(occurred_at=True),
             raw(files="a", topics=3),
         ]
         for item in refused:
@@ -121,6 +123,14 @@ class RecordTest(StoreCase):
     def test_a_different_rule_in_the_same_scope_is_a_new_lesson(self) -> None:
         self.add()
         self.add(source_id="batch:2", rule="Run the mirror script after changing a layout.")
+        self.assertEqual(len(self.store.lessons()), 2)
+
+    def test_re_registering_after_archiving_creates_a_new_live_lesson(self) -> None:
+        first = self.add()
+        service.mark(self.store, first, "archived", NOW + 1, None, None)
+        update = service.register(self.store, raw(source_id="batch:2"), SETTINGS, NOW + 2)
+        self.assertEqual(update.outcome, "created")
+        self.assertNotEqual(update.lesson_id, first)
         self.assertEqual(len(self.store.lessons()), 2)
 
     def test_registering_the_id_of_a_replaced_lesson_is_refused(self) -> None:
@@ -158,6 +168,26 @@ class SearchTest(StoreCase):
         self.add(files=["*.inc"], topics=[])
         self.assertEqual(len(self.ids(files=("src/deep/catalog.inc",))), 1)
         self.assertEqual(self.ids(files=("src/deep/catalog.cpp",)), [])
+
+    def test_search_strips_dot_slash_checks_word_starts_and_keeps_path_globs_scoped(self) -> None:
+        prefix = self.add(
+            files=["src/config/catalog_"],
+            topics=[],
+            symptom="build broke",
+            rule="Keep layout tidy.",
+        )
+        scoped = self.add(
+            files=["other/catalog.inc"],
+            topics=["other"],
+            symptom="concatenation failed",
+            rule="Fix the build.",
+            source_id="b:2",
+        )
+        self.assertEqual(self.ids(files=("./src/config/catalog_a.inc",)), [prefix])
+        self.assertEqual(self.ids(files=("src/catalog.inc",)), [])
+        self.assertEqual(self.ids(topics=("b",)), [])
+        self.assertEqual(self.ids(topics=("cat",)), [])
+        self.assertEqual(self.ids(topics=("con",)), [scoped])
 
     def test_a_word_only_in_the_symptom_finds_a_lesson_ignoring_case_and_accents(self) -> None:
         self.add(symptom="The naïve parser failed", topics=["layout"])
@@ -293,6 +323,29 @@ class LifeCycleTest(StoreCase):
             with self.subTest(state=state), self.assertRaises(LessonError):
                 service.mark(self.store, target, state, NOW, None, None)
 
+    def test_replacing_an_already_replaced_lesson_is_refused(self) -> None:
+        old = self.add(id="old")
+        service.replace(self.store, old, raw(source_id="b:2", rule="Use the generator."), SETTINGS, NOW)
+        with self.assertRaisesRegex(LessonError, "already replaced"):
+            service.replace(
+                self.store, old, raw(source_id="b:3", rule="Use another tool."), SETTINGS, NOW + 1
+            )
+
+    def test_re_marking_preserves_original_applied_at_ref_and_note(self) -> None:
+        lesson_id = self.add(now=NOW)
+        service.mark(self.store, lesson_id, "ignored", NOW + 5, "PR-1", "paused")
+        service.mark(self.store, lesson_id, "active", NOW + 10, None, None)
+        lesson = self.lesson(lesson_id)
+        self.assertEqual((lesson.applied_at, lesson.ref, lesson.note), (NOW, "PR-1", "paused"))
+
+    def test_list_lessons_filters_by_state(self) -> None:
+        active = self.add(id="live")
+        proposal = self.add(
+            id="draft", state="proposal", topics=["other"], rule="Other rule.", source_id="b:2"
+        )
+        self.assertEqual([item.id for item in service.list_lessons(self.store, "proposal")], [proposal])
+        self.assertEqual([item.id for item in service.list_lessons(self.store, None)], [active, proposal])
+
 
 class AuditTest(StoreCase):
     def audit(self, now: float = NOW, path_exists: Callable[[str], bool] | None = None) -> AuditReport:
@@ -416,6 +469,65 @@ class AuditTest(StoreCase):
             transaction.lessons = (broken,)
         self.assertEqual(len(self.audit().integrity), 1)
 
+    def test_effectiveness_deduplicates_injections_and_ignores_passing_or_other_failures(self) -> None:
+        lesson_a = self.add(id="lesson-a")
+        lesson_b = self.add(id="lesson-b", topics=["other"], rule="Other rule.", source_id="b:2")
+        self.store.add_events(
+            [
+                {"type": "injected", "lesson_id": lesson_a, "job_id": "j1", "at": NOW + 1},
+                {"type": "injected", "lesson_id": lesson_a, "job_id": "j1", "at": NOW + 2},
+                {"type": "outcome", "job_id": "j1", "passed": False, "repeated": [lesson_a], "at": NOW + 3},
+                {"type": "injected", "lesson_id": lesson_a, "job_id": "j2", "at": NOW + 4},
+                {"type": "outcome", "job_id": "j2", "passed": False, "repeated": [lesson_b], "at": NOW + 5},
+                {"type": "injected", "lesson_id": lesson_a, "job_id": "j3", "at": NOW + 6},
+                {"type": "outcome", "job_id": "j3", "passed": True, "repeated": [lesson_a], "at": NOW + 7},
+            ]
+        )
+        report = self.audit()
+        self.assertEqual(report.ineffective, ())
+        effect = report.effectiveness[lesson_a]
+        self.assertEqual((effect.injected, effect.repeated, effect.successes), (3, 1, 1))
+
+    def test_non_warnings_are_not_promoted_and_recurring_or_glob_lessons_are_not_obsolete(self) -> None:
+        automated = self.add(level="test", now=NOW)
+        self.add(id=automated, source_id="b:2", occurred_at=NOW + 10, now=NOW + 10)
+        glob_only = self.add(
+            files=["src/config/*.inc"],
+            topics=[],
+            rule="Glob scoped rule.",
+            source_id="b:3",
+            now=NOW + 39 * DAY,
+        )
+        report = self.audit(now=NOW + 40 * DAY, path_exists=lambda path: path == "src/config/catalog_")
+        self.assertEqual(report.promote, ())
+        self.assertNotIn(automated, report.obsolete)
+        self.assertNotIn(glob_only, report.obsolete)
+
+    def test_triage_stays_false_at_the_ceiling_and_summary_counts_triaged_auto_lessons(self) -> None:
+        for number in range(SETTINGS.audit.triage_above):
+            self.add(
+                id=f"p-{number}",
+                state="proposal",
+                automatic=True,
+                topics=[f"t{number}"],
+                rule=f"Rule {number} for t{number}.",
+                source_id=f"s:{number}",
+            )
+        self.assertFalse(self.audit().triage)
+        service.mark(self.store, "p-0", "active", NOW + 1, None, None)
+        self.assertEqual(self.audit().summary["triaged"], 1)
+
+    def test_integrity_flags_unknown_level_and_dangling_replaced_by(self) -> None:
+        first = self.add(id="bad-level")
+        second = self.add(id="dangling", topics=["other"], rule="Other rule.", source_id="b:2")
+        lessons = (
+            replace(self.lesson(first), level="bogus"),
+            replace(self.lesson(second), replaced_by="bad-level"),
+        )
+        report = audit(lessons, [], SETTINGS.audit, NOW)
+        self.assertIn("bad-level: unknown level or state", report.integrity)
+        self.assertIn("dangling: names a replacement but is not replaced", report.integrity)
+
     def test_search_with_a_job_records_what_the_job_received(self) -> None:
         lesson_id = self.add()
         service.find(self.store, query(topics=("catalog",)), SETTINGS, NOW + 1, job_id="job-9")
@@ -535,6 +647,26 @@ class ExtractionTest(StoreCase):
         self.assertEqual(submission["topics"] if submission else None, ["machine"])
         self.assertIsNone(extraction.to_raw_submission(unknown, SETTINGS.causes))
 
+    def test_automatic_scope_is_capped_and_replaced_auto_lesson_does_not_abort_extract(self) -> None:
+        batch = [{"source_id": f"r{n}", "text": f"duplicate setting in src/d{n}/file.py"} for n in range(10)]
+        source = self.write_records("records.jsonl", batch)
+        service.extract(self.store, [source], SETTINGS, NOW)
+        self.assertEqual(len(self.lesson("auto-duplicate").files), 8)
+        service.replace(
+            self.store,
+            "auto-duplicate",
+            raw(source_id="manual:1", rule="Use the generator for settings."),
+            SETTINGS,
+            NOW + 1,
+        )
+        batch += [
+            {"source_id": "r10", "text": "duplicate setting again"},
+            {"source_id": "r11", "text": "no space left on device"},
+        ]
+        self.write_records("records.jsonl", batch)
+        report = service.extract(self.store, [source], SETTINGS, NOW + 2)
+        self.assertEqual((report.created, report.ignored), (1, 11))
+
 
 class HostileInputTest(StoreCase):
     def test_minutes_and_moment_that_are_not_finite_numbers_are_refused(self) -> None:
@@ -602,6 +734,17 @@ class HostileInputTest(StoreCase):
                 (self.store.directory / "lessons.yaml").write_text(body)
                 with self.assertRaises(StateError):
                     self.store.lessons()
+
+    def test_corrupt_yaml_store_and_event_lines_are_state_errors(self) -> None:
+        self.store.directory.mkdir(parents=True)
+        (self.store.directory / "lessons.yaml").write_text("lessons: [unclosed\n", encoding="utf-8")
+        with self.assertRaises(StateError):
+            self.store.lessons()
+        for bad_line in ("{not json\n", '{"job_id": "j1"}\n'):
+            with self.subTest(bad_line=bad_line):
+                (self.store.directory / "events.jsonl").write_text(bad_line, encoding="utf-8")
+                with self.assertRaises(StateError):
+                    self.store.events()
 
     def test_a_negative_limit_returns_nothing_instead_of_all_but_one(self) -> None:
         self.add()

@@ -55,10 +55,15 @@ def find(
     """Search; with `job_id`, remember which lessons that job received, so `audit` can tell if they worked."""
     result = search(store.lessons(), query, settings.search.weights)
     if job_id:
-        store.add_events(
-            [{"type": "injected", "lesson_id": hit.id, "job_id": job_id, "at": now} for hit in result.hits]
-        )
+        note_given(store, [hit.id for hit in result.hits], job_id, now)
     return result
+
+
+def note_given(store: Store, lesson_ids: Sequence[str], job_id: str, now: float) -> None:
+    """Remember which lessons a job received, whoever chose them."""
+    store.add_events(
+        [{"type": "injected", "lesson_id": item, "job_id": job_id, "at": now} for item in lesson_ids]
+    )
 
 
 def record_outcome(store: Store, job_id: str, passed: bool, repeated: Sequence[str], now: float) -> None:
