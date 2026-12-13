@@ -24,15 +24,15 @@ roles:
 # runs_agents: executions may start here       waits_for_person: a decision here resets the rework count
 # before_delivery: work of the round is open   bound_to_commit: earlier checks cover one commit only
 stages:
-  queue: {next: [build, cancelled], before_delivery: true}
-  build: {next: [gate, escalated], runs_agents: true, before_delivery: true}
-  gate: {next: [review, batch, rework, escalated], verdict_for: [review, batch], runs_agents: true}
-  review: {next: [batch, rework, escalated], verdict_for: [batch], runs_agents: true, bound_to_commit: true}
-  batch: {next: [tests, rework, gate], bound_to_commit: true}
-  tests: {next: [evidence, batch, rework], verdict_for: [evidence], runs_agents: true, bound_to_commit: true}
-  evidence: {next: [approval, batch, rework], verdict_for: [approval], runs_agents: true, bound_to_commit: true}
+  queue: {next: [build, cancelled, escalated], before_delivery: true}
+  build: {next: [gate, escalated, cancelled], runs_agents: true, before_delivery: true}
+  gate: {next: [review, batch, rework, escalated, cancelled], verdict_for: [review, batch], runs_agents: true}
+  review: {next: [batch, rework, escalated, cancelled], verdict_for: [batch], runs_agents: true, bound_to_commit: true}
+  batch: {next: [tests, rework, gate, escalated, cancelled], bound_to_commit: true}
+  tests: {next: [evidence, batch, rework, cancelled], verdict_for: [evidence], runs_agents: true, bound_to_commit: true}
+  evidence: {next: [approval, batch, rework, cancelled], verdict_for: [approval], runs_agents: true, bound_to_commit: true}
   approval: {next: [batch, rework, escalated, cancelled], waits_for_person: true, bound_to_commit: true}
-  rework: {next: [queue, build]}
+  rework: {next: [queue, build, cancelled]}
   escalated: {next: [queue, build, batch, cancelled], waits_for_person: true}
   main: {}
   cancelled: {}
