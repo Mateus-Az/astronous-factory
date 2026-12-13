@@ -13,7 +13,9 @@ class DifferenceTest(ConfigurationTest):
         new = self.load(THREE_PROJECTS.replace("limits: {agents: 4}", "limits: {agents: 1}"))
         busy = Busy(projects=frozenset({"date-library"}))
         change = difference(self.load(), new, busy)
-        self.assertEqual(change.changes, ("projects.date-library.agents: 4 -> 1",))
+        # The second one follows the first while the project does not write its own.
+        expected = ("projects.date-library.agents: 4 -> 1", "projects.date-library.open_requests: 4 -> 1")
+        self.assertEqual(change.changes, expected)
         self.assertEqual(change.refusals, ())
 
     def test_only_an_account_without_open_work_may_disappear(self) -> None:
