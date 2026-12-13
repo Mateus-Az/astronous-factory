@@ -8,7 +8,6 @@ from typing import Any, cast
 from astronous.coordinator.briefing import _evidence_of
 from astronous.coordinator.rows import SubjectRow
 from astronous.coordinator.schema import SCRIPT
-
 from tests.unit.test_coordinator_flow import REJECTED, observe_base, only_job
 from tests.unit.test_coordinator_world import WorldTest, commit, complete_stages
 
