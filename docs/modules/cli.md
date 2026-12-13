@@ -1,0 +1,65 @@
+# cli
+
+Packages `astronous.cli` (the `astronous` command) and `astronous.config` (`astronous.yaml`). The command checks the configuration, starts
+the processes and asks the coordinator over HTTP. It takes no decision about a request and opens no database.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `init` | Writes `astronous.yaml` and two secrets (mode 0600) in `$ASTRONOUS_HOME`. Replaces nothing |
+| `validate [FILE]` | Lists every problem of the configuration with its line |
+| `simulate PROJECT [--requests N] [--fail JOB]` | Shows each decision for pretend requests |
+| `start` | Runs the coordinator until it is interrupted |
+| `worker MACHINE [--url URL] [--secret FILE]` | Runs the worker of one machine; it needs no `astronous.yaml` |
+| `submit PROJECT TITLE --done-when TEXT` | Sends a request. Also `--text` (`-` reads standard input), `--area`, `--after`, `--priority`, `--risk`, `--id` |
+| `cancel REQUEST --reason TEXT` | Gives up on it; its agents are stopped |
+| `status [REQUEST]`, `status --project P --stage S` | The factory, one request, or a list |
+| `why REQUEST` | Every decision about it: rule, facts and reason |
+| `questions`, `answer ID ANSWER --basis B` | What waits for a person, and the answer |
+| `pause`, `resume` `account\|machine NAME --reason TEXT` | No new work there; what runs goes on |
+| `reload` | Checks the file again and uses it if nothing is wrong |
+| `activate FLOW` | Lets a changed flow decide, as it is in the file now |
+
+`--json` prints the answer as data. Exit codes: 0 done, 1 refused with the reason on standard error, 2 wrong usage, 130 interrupted.
+
+- **`submit` twice is safe.** Each request carries a key. When the answer is lost, the error shows the `--id` that repeats it without a
+  second request.
+- **An answer is about what was shown.** `questions` prints the `--basis`, usually a commit. If the work changed, the coordinator refuses.
+- **`status`, `pause` and the others read only the `factory` section**, so they work while the rest of the file is being edited.
+
+## Simulate
+
+Runs the real `decide`, the real configuration and the coordinator's own placement over a pretend world: agents deliver, checks pass,
+people approve, every machine is connected and every account has quota. `--fail gate|reviewer|tests|evidence` makes the first result of
+that job a bad one, to see the way back. It starts no process and opens no connection. Lengths of time are assumed, so it answers "which
+way, where and why", never "how long".
+
+## Configuration package
+
+```python
+from astronous.config import Busy, difference, load
+loaded = load(path)                          # ConfigError with every problem, one per line
+loaded.configuration.projects["web-shop"]    # immutable values: seconds, bytes, tuples
+difference(active, new, Busy(accounts=...))  # changes, refusals, what needs a restart
+```
+
+| File | Does |
+|---|---|
+| `document` | YAML to values that remember their line; refuses repeated keys and aliases |
+| `resolve` | `defaults` and `extends` |
+| `reader`, `sections`, `units` | Typed values out of each section |
+| `flows` | Assembles each flow; the engine judges it |
+| `rules` | Gives `rules.<module>` to the parser of that module |
+| `checks` | What sections must agree on |
+| `loader` | The only one that reads files |
+| `reload` | Difference between two configurations |
+
+All keys: [CONFIGURATION.md](../CONFIGURATION.md).
+
+## Limits
+
+- Settings of `cleanup`, `lessons`, `loop_guard`, `merge_train`, `messaging`, `metrics`, `mutation`, `output_digest`, `precheck`, `roles`,
+  `secrets_gate` and `usage` are accepted as written; their modules check them when they start.
+- A flow reports its first defect only; every other section reports all.
+- `--by` is a name, not a proof: whoever can read the operator's secret can use any. Run agents as another system user.

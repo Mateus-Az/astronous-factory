@@ -1,0 +1,338 @@
+"""Loading of `astronous.yaml`: what is completed, and what is refused with file, line, path, defect and fix."""
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from astronous.common.errors import ConfigError
+from astronous.config import Configuration, load, load_factory
+from tests.unit.test_cli_home import make_home
+
+THREE_PROJECTS = """\
+version: 1
+factory:
+  listen: 127.0.0.1:7410
+  secrets: {worker: secrets/worker, operator: secrets/operator}
+  lease: 5m
+  heartbeat: 10s
+  limits: {agents: 40, queued_requests: 10000}
+people: {approve_batch: [owner], answer_request: [owner, maintainer], enable_account: [owner], spend: [owner]}
+defaults:
+  project: {flow: standard, base: origin/main, weight: 1, limits: {agents: 10}, reviewers: [code]}
+  machine: {keep_free: {memory: 4GB, disk: 10GB}}
+  account: {enabled: false, limits: {agents: 3}}
+  gate: {uses: {cpu: 2, memory: 2GB}, timeout: 20m}
+adapters:
+  agent-events:
+    start: [agent-cli, run, --json, --model, "{model}", --effort, "{effort}"]
+    resume: [agent-cli, resume, "{session}", --json]
+    input: stdin
+    environment: {AGENT_CLI_HOME: "{account_home}"}
+    events: json_lines
+    session: {field: session_id}
+    ended: {event: {type: result}}
+    quota: {event: {type: error, code: usage_limit}, reset_field: resets_at, pause: 1h}
+    login: {event: {type: error, code: unauthorized}}
+    usage: {event: {type: result}, field: usage}
+    silence: 20m
+  agent-text:
+    start: [other-agent, --model, "{model}", --prompt-file, "{input_file}"]
+    input: file
+    events: none
+    quota: {exit: [75], error_output: usage limit reached, pause: 1h}
+providers:
+  provider-a: {adapter: agent-events, models: [model-large, model-small], limits: {agents: 30}, uses: {memory: 1GB}}
+  provider-b: {adapter: agent-text, models: [model-b], limits: {agents: 6}, uses: {memory: 1GB}}
+accounts:
+  account-a: {provider: provider-a, enabled: true, home: ~/.agent-a, machines: [machine-a, machine-b], limits: {agents: 6}}
+  account-b: {provider: provider-a, home: ~/.agent-b, machines: [machine-a]}
+  account-c: {provider: provider-b, enabled: true, home: ~/.agent-c, machines: [machine-a]}
+machines:
+  machine-a: {capacity: {agent: 12, cpu: 16, memory: 32GB}, reference: true, wrap: [systemd-run, -p, "MemoryMax={memory}"]}
+  machine-b: {capacity: {agent: 2, cpu: 8, memory: 24GB, gpu: 1}, paid: true}
+flows:
+  standard: {builtin: standard}
+  careful: {extends: standard, limits: {reworks: 1}, stages: {request.review: {deadline: 2h, attempts: 3}}}
+gates:
+  site-fast: {steps: {types: [npm, run, types], unit: [npm, test]}}
+  site-full: {steps: {end-to-end: [npm, run, e2e]}, uses: {cpu: 4, memory: 6GB}, timeout: 45m}
+  site-pages: {steps: {capture: [npm, run, capture, "{variant}"]}, variants: [desktop, phone], files: "captures/{variant}/*.png"}
+  library-fast: {steps: {check: [bash, scripts/check.sh]}}
+  game-scenes: {steps: {capture: [python3, tools/capture.py, "{variant}"]}, variants: [default], uses: {gpu: 1}}
+projects:
+  web-shop:
+    repository: ssh://git.example/web-shop.git
+    weight: 2
+    reviewers: [code, image]
+    profiles: {ui: {areas: ["src/ui/**"]}, server: {areas: ["src/server/**"]}}
+    gates: {gate: site-fast, tests: site-full, evidence: site-pages}
+  date-library:
+    extends: web-shop
+    repository: ssh://git.example/date-library.git
+    limits: {agents: 4}
+    reviewers: [code]
+    gates: {gate: library-fast}
+  puzzle-game:
+    repository: ssh://git.example/puzzle-game.git
+    flow: careful
+    gates: {gate: library-fast, tests: library-fast, evidence: game-scenes}
+rules:
+  guard: {protected_branches: [main]}
+  model_policy: {provider_priority: [provider-a, provider-b]}
+"""
+
+REFUSALS = (
+    (
+        "flow: careful",
+        "flow: carefull",
+        'projects.puzzle-game.flow: unknown flow "carefull"; did you mean "careful"? Known: careful, standard',
+    ),
+    (
+        "    weight: 2",
+        "    wieght: 2",
+        'projects.web-shop.wieght: unknown key "wieght"; did you mean "weight"?',
+    ),
+    (
+        "    weight: 2",
+        "    weight: 2\n    weight: 3",
+        "projects.web-shop.weight: repeated key; the first one is on line 54",
+    ),
+    (
+        "    weight: 2",
+        "    weight: true",
+        "projects.web-shop.weight: must be a whole number, 1 or more, not True",
+    ),
+    (
+        "[npm, test]",
+        "npm test",
+        "gates.site-fast.steps.unit: must be a list of arguments, such as [npm, test]; no shell runs it",
+    ),
+    ('--effort, "{effort}"', '"{efort}"', "adapters.agent-events.start: unknown placeholder 'efort'"),
+    (
+        "MemoryMax={memory}",
+        "MemoryMax={model}",
+        'machines.machine-a.wrap: unknown placeholder "model". Known: memory',
+    ),
+    (
+        "uses: {gpu: 1}",
+        "uses: {gpu: 2}",
+        "gates.game-scenes.uses: no machine can offer gpu: 2; the most is 1",
+    ),
+    (
+        "uses: {gpu: 1}",
+        "uses: {tpu: 1}",
+        "gates.game-scenes.uses: no machine can offer tpu: 1; the most is 0",
+    ),
+    (
+        "uses: {gpu: 1}",
+        "uses: {gpu: 1, cpu: 12}",
+        "gates.game-scenes.uses: no single machine can offer all of it at once",
+    ),
+    (
+        "uses: {cpu: 4, memory: 6GB}",
+        "uses: {gpu: 1}",
+        "gates.site-full.uses: no machine can offer gpu: 1; the most is 0, among the reference machines",
+    ),
+    (
+        "memory: 32GB",
+        "memory: 32",
+        "machines.machine-a.capacity.memory: must be a size such as 512MB or 4GB, not 32",
+    ),
+    (", reference: true", "", "machines: none has `reference: true`"),
+    (
+        "listen: 127.0.0.1:7410",
+        "listen: server-a:7410",
+        "factory.listen: server-a is reachable from other computers",
+    ),
+    ("lease: 5m", "lease: 20s", "factory.lease: must be at least 3 heartbeats"),
+    ("lease: 5m", "lease: five", "factory.lease: must be a duration such as 30s, 5m, 2h or 1d, not 'five'"),
+    (
+        "adapter: agent-text",
+        "adapter: agent-txt",
+        'providers.provider-b.adapter: unknown adapter "agent-txt"; did you mean "agent-text"?',
+    ),
+    (
+        "machines: [machine-a, machine-b]",
+        "machines: [machine-c]",
+        'accounts.account-a.machines: unknown machine "machine-c"',
+    ),
+    ("extends: standard", "extends: careful", "flows.careful: careful -> careful is a circle"),
+    (
+        "extends: web-shop",
+        "extends: date-library",
+        "projects.date-library.extends: date-library -> date-library is a circle",
+    ),
+    (
+        "request.review:",
+        "request.revew:",
+        'flows.careful: stages: unknown stage "request.revew"; did you mean "request.review"?',
+    ),
+    ("{reworks: 1}", "{rework: 1}", "flows.careful: limits: unknown key rework"),
+    ("approve_batch: [owner]", "approve_batch: []", "people.approve_batch"),
+    (
+        "gates: {gate: library-fast, tests: library-fast, ",
+        "gates: {gate: library-fast, ",
+        "projects.puzzle-game.gates: flow careful runs tests; name a gate for each",
+    ),
+    (
+        "evidence: game-scenes}",
+        "evidence: game-scenes, lint: library-fast}",
+        "projects.puzzle-game.gates.lint: flow careful never runs this job",
+    ),
+    (
+        "guard: {protected_branches: [main]}",
+        "guards: {}",
+        'rules.guards: unknown module "guards"; did you mean "guard"?',
+    ),
+    (
+        "guard: {protected_branches: [main]}",
+        "guard: {protected: [main]}",
+        "rules.guard: unknown guard setting(s): protected",
+    ),
+    (
+        "  machine: {keep_free",
+        "  machines: {keep_free",
+        'defaults.machines: unknown section "machines"; did you mean "machine"?',
+    ),
+    ("  web-shop:", "  ../web-shop:", "projects.../web-shop: a name starts with a letter or digit"),
+    (
+        "ssh://git.example/puzzle-game.git",
+        "--upload-pack=x",
+        "projects.puzzle-game.repository: must not start with `-`",
+    ),
+    ('files: "captures/{variant}/*.png"', "files: captures/*.png", "gates.site-pages.files: needs {variant}"),
+    ("version: 1", "version: 2", "version: must be 1"),
+    ("version: 1\n", "version: 1\nx: &x [*x]\n", "not valid YAML: an alias (*name) is not accepted"),
+    ("version: 1", "version: [", "not valid YAML"),
+)
+
+
+class ConfigurationTest(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.home = Path(folder.name)
+
+    def load(self, text: str = THREE_PROJECTS) -> Configuration:
+        return load(make_home(self.home, text)).configuration
+
+    def problems(self, text: str) -> list[str]:
+        with self.assertRaises(ConfigError) as caught:
+            self.load(text)
+        return str(caught.exception).splitlines()
+
+
+class LoadTest(ConfigurationTest):
+    def test_three_projects_of_different_kinds_share_one_file(self) -> None:
+        configuration = self.load()
+        self.assertEqual(list(configuration.projects), ["web-shop", "date-library", "puzzle-game"])
+        self.assertEqual(configuration.factory.lease, 300)
+        self.assertEqual(configuration.machines["machine-a"].capacity["memory"], 32 * 1024**3)
+        self.assertEqual(configuration.machines["machine-b"].keep_free["disk"], 10 * 1024**3)
+        self.assertEqual([step.name for step in configuration.gates["site-fast"].steps], ["types", "unit"])
+        self.assertEqual(configuration.rules["guard"], {"protected_branches": ["main"]})
+
+    def test_mappings_merge_and_lists_and_scalars_replace(self) -> None:
+        library = self.load().projects["date-library"]
+        self.assertEqual(
+            dict(library.gates), {"gate": "library-fast", "tests": "site-full", "evidence": "site-pages"}
+        )
+        self.assertEqual((library.weight, library.agents, library.reviewers), (2, 4, ("code",)))
+        self.assertEqual(library.repository, "ssh://git.example/date-library.git")
+
+    def test_account_is_disabled_unless_a_person_enables_it(self) -> None:
+        text = THREE_PROJECTS.replace("  account: {enabled: false, ", "  account: {")
+        self.assertFalse(self.load(text).accounts["account-b"].enabled)
+
+    def test_home_of_an_account_is_not_expanded_here(self) -> None:
+        self.assertEqual(self.load().accounts["account-a"].home, "~/.agent-a")
+
+    def test_flow_keeps_its_parent_and_lays_its_changes_over_it(self) -> None:
+        flows = self.load().flows
+        careful, standard = flows["careful"], flows["standard"]
+        self.assertEqual((standard.limits.reworks, careful.limits.reworks), (2, 1))
+        self.assertEqual(careful.subjects["request"].stages["review"].deadline, 7200)
+        self.assertEqual(careful.limits.retry_first, standard.limits.retry_first)
+        self.assertNotEqual(careful.hash, standard.hash)
+
+    def test_flow_from_a_file_next_to_the_configuration(self) -> None:
+        (self.home / "flow.yaml").write_text("version: 1\n")
+        text = THREE_PROJECTS.replace("extends: standard", "file: flow.yaml")
+        self.assertIn("flows.careful: ", self.problems(text)[0])
+        missing = THREE_PROJECTS.replace("extends: standard", "file: other.yaml")
+        self.assertIn("other.yaml cannot be read", self.problems(missing)[0])
+
+    def test_warns_when_a_quota_or_a_disabled_account_will_stop_the_work(self) -> None:
+        warnings = load(
+            make_home(self.home, THREE_PROJECTS.replace("enabled: true", "enabled: false"))
+        ).warnings
+        self.assertIn(
+            "accounts: none is enabled, so web-shop, date-library, puzzle-game will wait", warnings[1]
+        )
+        self.assertIn("providers.provider-b: has 1 account; its work stops when that quota ends", warnings[0])
+
+    def test_file_with_a_broken_project_still_gives_the_address(self) -> None:
+        path = make_home(self.home, THREE_PROJECTS.replace("flow: careful", "flow: none"))
+        self.assertEqual(load_factory(path).port, 7410)
+
+
+class RefusalTest(ConfigurationTest):
+    def test_each_defect_names_line_path_and_fix(self) -> None:
+        for before, after, message in REFUSALS:
+            with self.subTest(after):
+                self.assertIn(before, THREE_PROJECTS)
+                text = THREE_PROJECTS.replace(before, after, 1)
+                found = self.problems(text)
+                matching = [line for line in found if message in line]
+                self.assertTrue(matching, found)
+                self.assertRegex(matching[0], r"^astronous\.yaml:\d+: ")
+
+    def test_line_is_where_the_value_was_written_even_when_inherited(self) -> None:
+        text = THREE_PROJECTS.replace("project: {flow: standard, ", "project: {flow: standart, ")
+        line = 1 + text[: text.index("standart")].count("\n")
+        found = self.problems(text)
+        self.assertEqual(len([item for item in found if item.startswith(f"astronous.yaml:{line}: ")]), 2)
+
+    def test_three_defects_give_three_messages_in_file_order(self) -> None:
+        text = THREE_PROJECTS.replace("lease: 5m", "lease: 1s").replace("flow: careful", "flow: none")
+        found = self.problems(text.replace("[npm, test]", "npm test"))
+        self.assertEqual(
+            [item.split(": ")[1] for item in found],
+            ["factory.lease", "gates.site-fast.steps.unit", "projects.puzzle-game.flow"],
+        )
+
+    def test_secret_written_in_the_file_is_refused_without_repeating_it(self) -> None:
+        value = "ghp" + "_" + "a1B2" * 10
+        found = self.problems(THREE_PROJECTS.replace('AGENT_CLI_HOME: "{account_home}"', f"TOKEN: {value}"))
+        self.assertEqual(
+            found, ["astronous.yaml:19: looks like a secret; keep it in a file and write its path here"]
+        )
+
+    def test_secret_file_readable_by_others_or_missing_is_refused(self) -> None:
+        path = make_home(self.home, THREE_PROJECTS)
+        (self.home / "secrets" / "worker").chmod(0o644)
+        (self.home / "secrets" / "operator").unlink()
+        with self.assertRaises(ConfigError) as caught:
+            load(path)
+        message = str(caught.exception)
+        self.assertIn("factory.secrets.worker: ", message)
+        self.assertIn("run: chmod 600", message)
+        self.assertIn("`astronous init` creates it", message)
+
+    def test_module_settings_in_two_places_are_refused(self) -> None:
+        (self.home / "config").mkdir()
+        (self.home / "config" / "guard.yaml").write_text("{}")
+        self.assertIn("rules.guard: config/guard.yaml exists too", self.problems(THREE_PROJECTS)[0])
+
+    def test_text_that_is_not_a_configuration_gives_a_message_not_a_crash(self) -> None:
+        for text in (
+            "",
+            "- a",
+            "just text",
+            "version: 1\nprojects: [a]",
+            "version: 1\nfactory: 3",
+            "a: \x00",
+            "!!python/name:os.system x",
+        ):
+            with self.subTest(text):
+                self.assertTrue(self.problems(text))

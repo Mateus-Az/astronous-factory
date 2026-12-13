@@ -1,0 +1,123 @@
+"""Commands that ask the coordinator. Each one is a request, and a text made from the answer."""
+
+import getpass
+import secrets
+import sys
+
+from astronous.cli import render
+from astronous.cli.client import Client, CoordinatorError, connect
+from astronous.cli.context import Answer, Context
+from astronous.common.errors import ConfigError
+from astronous.config import load, load_factory
+from astronous.config.problems import unknown
+
+_ROUTES = {
+    ("pause", "account"): ("accounts", "pause"),
+    ("pause", "machine"): ("machines", "drain"),
+    ("resume", "account"): ("accounts", "resume"),
+    ("resume", "machine"): ("machines", "resume"),
+}
+
+
+def submit(context: Context) -> Answer:
+    options = context.options
+    key = options.id or f"r-{secrets.token_hex(5)}"
+    body = {
+        "project": options.project,
+        "title": options.title,
+        "text": sys.stdin.read() if options.text == "-" else options.text or options.title,
+        "done_when": options.done_when,
+        "areas": options.area,
+        "depends_on": options.after,
+        "priority": options.priority,
+        "risk": options.risk,
+        "request_id": key,
+    }
+    try:
+        sent = _client(context).post("requests", body=body)
+    except CoordinatorError as error:
+        raise CoordinatorError(
+            f"{error}\nto send it again without making a second request, add: --id {key}"
+        ) from error
+    return Answer(sent, f"{sent.get('id', '-')} is in {sent.get('stage', '-')}")
+
+
+def cancel(context: Context) -> Answer:
+    options, client = context.options, _client(context)
+    version = client.get("requests", options.request).get("version")
+    sent = client.post(
+        "requests", options.request, "cancel", body={"version": version, "reason": options.reason}
+    )
+    return Answer(sent, f"{options.request} is cancelled as soon as its open work has stopped")
+
+
+def status(context: Context) -> Answer:
+    options, client = context.options, _client(context)
+    if options.request:
+        found = client.get("requests", options.request)
+        return Answer(found, render.request(found, context.clock()))
+    if options.project or options.stage:
+        page = client.get("requests", project=options.project, stage=options.stage)
+        return Answer(page, render.request_list(page, context.clock()))
+    overview = client.get("status")
+    return Answer(overview, render.overview(overview, context.clock()))
+
+
+def why(context: Context) -> Answer:
+    found = _client(context).get("requests", context.options.request, "explain")
+    return Answer(found, render.decisions(found))
+
+
+def questions(context: Context) -> Answer:
+    found = _client(context).get("questions")
+    return Answer(found, render.questions(found, context.clock()))
+
+
+def answer(context: Context) -> Answer:
+    options = context.options
+    body = {"answer": options.answer, "by": _author(context), "basis": options.basis}
+    if options.note:
+        body["note"] = options.note
+    sent = _client(context).post("questions", options.question, "answer", body=body)
+    return Answer(sent, f"{options.question}: {options.answer}, by {body['by']}")
+
+
+def pause(context: Context) -> Answer:
+    return _switch(context, "takes no new work; what runs there goes on")
+
+
+def resume(context: Context) -> Answer:
+    return _switch(context, "takes work again")
+
+
+def reload(context: Context) -> Answer:
+    sent = _client(context).post("config", "reload", body={"by": _author(context)})
+    return Answer(sent, render.changes(sent))
+
+
+def activate(context: Context) -> Answer:
+    """Activate the flow as this computer has it on file; the coordinator refuses one that it did not load."""
+    name, flows = context.options.flow, load(context.configuration_file).configuration.flows
+    if name not in flows:
+        raise ConfigError(unknown("flow", name, flows))
+    sent = _client(context).post("flows", flows[name].hash, "activate", body={"by": _author(context)})
+    return Answer(sent, f"flow {name} decides from now on")
+
+
+def _switch(context: Context, effect: str) -> Answer:
+    options = context.options
+    section, action = _ROUTES[options.command, options.kind]
+    body = {"reason": options.reason, "by": _author(context)}
+    sent = _client(context).post(section, options.name, action, body=body)
+    return Answer(sent, f"{options.kind} {options.name} {effect}")
+
+
+def _author(context: Context) -> str:
+    try:
+        return str(context.options.by or getpass.getuser())
+    except (OSError, KeyError, ImportError) as error:
+        raise ConfigError("your user has no name on this computer; say who decides with --by") from error
+
+
+def _client(context: Context) -> Client:
+    return connect(load_factory(context.configuration_file))
