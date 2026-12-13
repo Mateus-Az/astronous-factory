@@ -269,6 +269,12 @@ class LoadTest(ConfigurationTest):
         self.assertEqual([step.name for step in configuration.gates["site-fast"].steps], ["types", "unit"])
         self.assertEqual(configuration.rules["guard"], {"protected_branches": ["main"]})
 
+    def test_open_requests_are_as_many_as_the_agents_unless_written(self) -> None:
+        for project in self.load().projects.values():
+            self.assertEqual(project.open_requests, project.agents)
+        text = THREE_PROJECTS.replace("limits: {agents: 10}", "limits: {agents: 7, open_requests: 3}")
+        self.assertEqual(self.load(text).projects["web-shop"].open_requests, 3)
+
     def test_mappings_merge_and_lists_and_scalars_replace(self) -> None:
         library = self.load().projects["date-library"]
         self.assertEqual(

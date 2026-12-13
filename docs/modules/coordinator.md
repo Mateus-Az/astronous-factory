@@ -13,8 +13,10 @@ it, and Git, builds and captures are jobs.
 3. **Lease per machine.** One row renews every job of a machine, so a heartbeat is one write. A result needs the token of its job; a late
    or unknown one changes no row, and the same one twice has one effect. Lost work is released after the lease and the flow's `lease_grace`.
 4. **Limits.** `factory`, `project:`, `provider:`, `account:` and `machine:<id>/<resource>`. An agent uses all of them, a command only its
-   machine. A machine takes nothing while its worker is silent for three heartbeats, or below `keep_free`. What its owner keeps with
-   `hold` has a limit of 0 until the worker reports that it is free, and the reason is in `status`.
+   machine. `open_requests:<project>` is held by a request and not by its jobs: from the order of its first builder until it ends, or until
+   that one ends without having run. It is counted again from the tables at every start. A machine takes nothing while its worker is
+   silent for three heartbeats, or below `keep_free`. What its owner keeps with `hold` has a limit of 0 until the worker reports that it is
+   free, and the reason is in `status`.
 5. **Fair order.** Work in progress first, which includes a request that is back in the queue after its builder ran; then the project with the
    least in use for its weight; inside it requests that really started, then waiting time, with one point of priority worth 30 minutes. A
    freed place wakes a few candidates, not the whole queue.

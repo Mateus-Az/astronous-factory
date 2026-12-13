@@ -163,11 +163,20 @@ The keys of a flow are in [engine](modules/engine.md). Moves that the request st
 | `weight` | `1` | Share of the places when projects compete |
 | `workspace` | | Every job gets a copy from the [pool](modules/workspaces.md) instead of a checkout of its own. `{}` is enough; `prepare` and `key_files` install dependencies once. For large projects |
 | `limits.agents` | `10` | Agents on this project at the same time |
+| `limits.open_requests` | as `limits.agents` | Requests that started and are not in main yet, whether an agent works on them or not |
 | `reviewers` | `[code]` | Roles that must approve. A role that judges pictures needs a gate for `preview`, or the request has none before its batch |
 | `profiles` | | Kind of work to the files it covers: `{ui: {areas: ["src/ui/**"]}}` |
 | `enabled` | `true` | |
 | `areas` | `optional` | `required` refuses a request that a person sends or edits without areas. Issues and signals name none and are still taken |
 | `extends` | | Another project to start from |
+
+**Finish before starting.** A request is open from the first time its builder really runs until it reaches main or is cancelled: also while
+a check runs, while it waits for its batch, and while a person has to answer. With `limits.open_requests` open, a request that never started
+stays in the queue and `astronous why` says so. One that started is never held back by this limit, also when you lower it. A start that the
+machine could not make (`launch`) does not count. The default is the number of agents, because what is open beyond that only waits for one.
+Raise it when much of the time goes to long checks or to people who answer late: a project with `agents: 1` starts nothing new while its
+only open request waits for an approval. A factory from before this key gets the default when it is updated; to keep what it did, write a
+number as large as `queued_requests`.
 
 **Pictures of each request.** `gates: {..., evidence: shots, preview: shots}` runs the gate `shots` on each request after its `gate`
 passes and before its reviewers, on the request's own commit. Its files go to the reviewers with the diff, so a role that judges pictures,

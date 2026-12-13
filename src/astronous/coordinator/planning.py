@@ -123,8 +123,14 @@ def is_news(action: Action, last_reasons: Mapping[str, str]) -> bool:
 
 
 def _uses(action: Action) -> dict[str, int]:
-    uses = action.arguments.get("uses")
-    return {str(name): int(count) for name, count in uses.items()} if isinstance(uses, Mapping) else {}  # type: ignore[arg-type]
+    """Return what an action takes: for its job, and for its request."""
+    taken = [action.arguments.get(key) for key in ("uses", "holds")]
+    return {
+        str(name): int(count)  # type: ignore[arg-type]
+        for uses in taken
+        if isinstance(uses, Mapping)
+        for name, count in uses.items()
+    }
 
 
 def _relevant(used: Mapping[str, int], subject: Subject, facts: Mapping[str, Fact]) -> dict[str, int]:

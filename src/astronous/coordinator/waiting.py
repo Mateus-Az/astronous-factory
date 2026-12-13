@@ -16,7 +16,8 @@ from astronous.coordinator.fairness import Candidate, Share, Turn, take_turns
 class Waiter:
     candidate: Candidate
     pools: frozenset[str]
-    """Keys of the offers it waits for, such as `offers/builder/web-shop/ui`."""
+    """Keys of the offers it waits for, such as `offers/builder/web-shop/ui`, and `limit/open_requests:web-shop` when it
+    also needs room there to start."""
     areas: frozenset[str] = frozenset()
     """Resources that only one job may hold, and that it needs."""
 

@@ -21,11 +21,12 @@ from astronous.coordinator.results import (
     Result,
     read_ending,
 )
-from astronous.coordinator.rows import SubjectRow, dump, select_subjects, store_fact
+from astronous.coordinator.rows import SubjectRow, dump, is_open, select_subjects, store_fact
 from astronous.coordinator.store import Change
 from astronous.engine.actions import ActionKind
 from astronous.engine.facts import Binding, Fact
 from astronous.engine.flow import Flow
+from astronous.engine.subjects import BUILDER_SLOT
 
 PER_CLAIM = 8
 UNTIL_A_PERSON = 1e17
@@ -109,7 +110,8 @@ def accept_result(change: Change, flows: Mapping[str, Flow], machine: str, resul
 
 def close_job(change: Change, key: str, status: str, cause: str, reason: str) -> None:
     """End a job and give back what it used. The token stays, so that the same answer is recognized later."""
-    row = change.connection.execute("SELECT subject, status FROM jobs WHERE key = ?", (key,)).fetchone()
+    query = "SELECT subject, slot, status FROM jobs WHERE key = ?"
+    row = change.connection.execute(query, (key,)).fetchone()
     if row["status"] not in ("queued", "leased"):
         return
     change.connection.execute(
@@ -117,6 +119,8 @@ def close_job(change: Change, key: str, status: str, cause: str, reason: str) ->
         (status, cause, reason, change.now, key),
     )
     change.released.append(key)
+    if row["slot"] == BUILDER_SLOT and not is_open(change.connection, row["subject"]):
+        change.released.append(row["subject"])
     change.due.add(row["subject"])
 
 

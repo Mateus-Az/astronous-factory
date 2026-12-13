@@ -19,8 +19,9 @@ It never builds, reviews, tests or merges, and never calls a language model: it 
    costs none, unless that time is already past. `reworks` counts returns caused by the work itself.
 6. **Work ends before its stage does.** Leaving asks open work to stop, and the move follows. A merge is never interrupted.
 7. **Places are reserved while deciding.** An offer lists what it uses, and one that does not is never taken. An unknown limit counts as 0.
-   Builders share no area. At equal priority a request that started goes first. When one item of an `each` rule has no
-   tries left, the places of the others are free again.
+   Builders share no area. The first builder of a request also needs room in `limit/open_requests:<project>`, when that fact is given; the
+   action says so in `holds`, which the request keeps after the job ends. At equal priority a request that started goes first. When
+   one item of an `each` rule has no tries left, the places of the others are free again.
 8. **People approve.** A flow with a `merge` rule that does not read `[approval.answer, ==, approve]`, answered by a person about
    that commit, is refused at load. No action enables an account or spends money; they only ask.
 

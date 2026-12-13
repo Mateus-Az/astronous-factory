@@ -86,6 +86,7 @@ class World:
         self._population.change(subject.key, issued=subject.issued | {action.key})
         if action.to:
             self._population.move(action, now)
+            self._release_ended(subject.key)
         if action.kind is ActionKind.CREATE_BATCH:
             self._population.create_batch(now)
         elif action.kind is ActionKind.STOP_WORK:
@@ -100,7 +101,16 @@ class World:
         uses = action.arguments.get("uses")
         amounts = uses.items() if isinstance(uses, Mapping) else ()
         self._pools.take(action.key, {name: count for name, count in amounts if isinstance(count, int)})
+        holds = action.arguments.get("holds")
+        if isinstance(holds, Mapping):
+            self._pools.take(action.subject, holds)  # type: ignore[arg-type]
         self._pending[action.key] = Pending(now + self._minutes(_job(action)) * 60, action)
+
+    def _release_ended(self, subject: str) -> None:
+        """Give back the place of a request that ended, alone or with its batch."""
+        open_subjects = {item.key for item in self._population.open()}
+        for key in {subject, *self._population.members(subject)} - open_subjects:
+            self._pools.release(key)
 
     def _end(self, key: str, now: float) -> Action:
         action = self._pending.pop(key).action

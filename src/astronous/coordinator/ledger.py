@@ -158,6 +158,9 @@ class Ledger:
         insert_job(order, "queued", spec=dump(spec), machine=machine, not_before=HELD if is_merge else 0.0)
         uses = action.arguments.get("uses")
         order.change.taken[action.key] = dict(uses) if isinstance(uses, Mapping) else {}  # type: ignore[arg-type]
+        holds = action.arguments.get("holds")
+        if isinstance(holds, Mapping):
+            order.change.taken[action.subject] = dict(holds)  # type: ignore[arg-type]
         order.change.machines.add(machine)
         order.change.has_held_jobs |= is_merge
         order.change.due.add(action.subject)

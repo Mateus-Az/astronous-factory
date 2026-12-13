@@ -193,6 +193,7 @@ def parse_projects(section: Reader, flows: Names, gates: Names) -> dict[str, Pro
 
 def _parse_project(name: str, entry: Reader, flows: Names, gates: Names) -> Project:
     limits, chosen, profiles = entry.child("limits"), entry.child("gates"), entry.child("profiles")
+    agents = limits.whole("agents", 10)
     project = Project(
         name=name,
         repository=entry.text("repository"),
@@ -200,7 +201,8 @@ def _parse_project(name: str, entry: Reader, flows: Names, gates: Names) -> Proj
         flow=entry.text("flow", "standard"),
         gates={job: chosen.text(job) for job in chosen.chosen_names()},
         weight=entry.whole("weight", 1),
-        agents=limits.whole("agents", 10),
+        agents=agents,
+        open_requests=limits.whole("open_requests", agents),
         reviewers=entry.names("reviewers", ("code",)),
         profiles=_parse_profiles(profiles),
         workspace=_parse_workspace(name, entry),
