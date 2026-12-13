@@ -5,6 +5,13 @@ A script in Python rather than a `.sql` file, so that it is installed with the p
 
 VERSION = "1"
 
+ADDITIONS = """
+CREATE TABLE IF NOT EXISTS quota_readings (
+  account TEXT NOT NULL, window_name TEXT NOT NULL, read_at REAL NOT NULL, used_percent REAL NOT NULL,
+  resets_at REAL, PRIMARY KEY (account, window_name, read_at)) WITHOUT ROWID;
+"""
+"""Tables that came after version 1. Each opening adds the missing ones, and an older release ignores them."""
+
 SCRIPT = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
 

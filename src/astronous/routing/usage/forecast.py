@@ -38,6 +38,7 @@ class AccountForecast:
     allowed_pace_pct_per_hour: float | None = None
     """The pace that would use exactly the headroom by the renewal."""
     hours_to_ceiling: float | None = None
+    """Counted from now, not from the reading, like `hours_to_renewal`; zero once that moment passed."""
     hours_to_renewal: float | None = None
     run_pct_p50: float | None = None
     run_pct_p75: float | None = None
@@ -131,7 +132,8 @@ def _with_prediction(
     raw_renewal = (latest.resets_at - now) / 3600 if latest.resets_at else None
     hours_to_renewal = None if raw_renewal is None else round(raw_renewal, 1)
     speed, source = pace(series, rules)
-    raw_ceiling = headroom / speed if speed else None
+    age_hours = max(0.0, now - latest.read_at) / 3600
+    raw_ceiling = max(0.0, headroom / speed - age_hours) if speed else None
     p50, p75 = median(shares), upper_quartile(shares)
     prediction = replace(
         base,

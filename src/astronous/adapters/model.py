@@ -22,7 +22,7 @@ _KEYS = frozenset(
 )
 _SIGNAL_KEYS = {"event", "reset_field", "exit", "error_output", "pause"}
 _READING_KEYS = {"command", "every", "windows"}
-_WINDOW_KEYS = {"event", "used", "resets", "full"}
+_WINDOW_KEYS = {"event", "used", "resets", "full", "length"}
 _LEAST_PAUSE_S = 60.0
 """Between two questions about one account: the program usually asks its provider, which counts that too."""
 
@@ -57,6 +57,8 @@ class WindowRule:
     event: Match | None = None
     full: float = 100.0
     """What the provider writes when nothing is left: 100 for a percentage, 1 for a fraction."""
+    length_s: float | None = None
+    """From one renewal to the next; None when not declared."""
 
 
 @dataclass(frozen=True)
@@ -292,13 +294,17 @@ def _quota_reading(value: Any) -> QuotaReadingRule:
 def _window(name: Any, value: Any) -> WindowRule:
     if not isinstance(value, dict) or set(value) - _WINDOW_KEYS or not isinstance(value.get("used"), str):
         raise ConfigError(
-            f"window {name} needs `used`, the field with the used share, and may have: event, full, resets"
+            f"window {name} needs `used`, the field with the used share, "
+            "and may have: event, full, length, resets"
         )
     full = value.get("full", 100)
     if type(full) not in (int, float) or not full > 0:
         raise ConfigError(f"`full` of window {name} must be a number above 0, such as 1 for a fraction")
     event = _match(value["event"]) if "event" in value else None
-    return WindowRule(value["used"], str(value.get("resets", "")), event, float(full))
+    length_s = parse_duration(value["length"]) if "length" in value else None
+    if length_s == 0:
+        raise ConfigError(f"`length` of window {name} must be above zero, such as 7d")
+    return WindowRule(value["used"], str(value.get("resets", "")), event, float(full), length_s)
 
 
 def _contradictions(definition: AdapterDefinition) -> list[str]:

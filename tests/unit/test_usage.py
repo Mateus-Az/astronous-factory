@@ -456,6 +456,11 @@ class ForecastTest(unittest.TestCase):
         series = [reading(NOW - 5 * HOUR, 10, 20), reading(NOW, 12, 20)]
         self.assertEqual(self.one(series).status, "ok")
 
+    def test_the_hours_to_the_ceiling_count_from_now_not_from_the_reading(self) -> None:
+        series = [reading(NOW - 15 * HOUR, 40, 16), reading(NOW - 10 * HOUR, 50, 16)]
+        result = self.one(series)
+        self.assertEqual((result.hours_to_ceiling, result.status), (7.5, "watch"))
+
     def test_the_allowed_pace_is_the_headroom_over_the_hours_to_renewal(self) -> None:
         result = self.one([reading(NOW, 25, 30)])
         self.assertEqual(result.allowed_pace_pct_per_hour, 2.0)

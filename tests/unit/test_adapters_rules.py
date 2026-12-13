@@ -77,6 +77,10 @@ class DeclarationTest(unittest.TestCase):
                 **TEXT,
                 "quota_reading": {"command": ["limits", "{model}"], "windows": {"week": {"used": "used"}}},
             },
+            "quota_reading: `length` of window week must be above zero": {
+                **TEXT,
+                "quota_reading": {"command": ["limits"], "windows": {"week": {"used": "u", "length": "0d"}}},
+            },
             "events: must be json_lines, because": {
                 **TEXT,
                 "quota_reading": {"windows": {"week": {"used": "used"}}},

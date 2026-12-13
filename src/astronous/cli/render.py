@@ -57,10 +57,23 @@ def _quota(account: Json, now: float) -> str:
     """Show every window with its ceiling and the age of its reading, such as `week 47% of 85% (4m ago)`."""
     windows = [
         f"{_show(item, 'window')} {item.get('used_percent'):g}% of {item.get('ceiling_percent'):g}% "
-        f"({_since(item, 'read_at', now)} ago)"
+        f"({_since(item, 'read_at', now)} ago{_pace(item, now)})"
         for item in _items(account, "quota")
     ]
     return ", ".join(windows) or "no quota reading"
+
+
+def _pace(item: Json, now: float) -> str:
+    """Write the pace of one window, such as `; 32.4%/day, 6.5%/day lasts, ends in 23h`; nothing without one."""
+    pace, lasting, ends_at = (
+        item.get(key) for key in ("pace_percent_per_day", "allowed_percent_per_day", "ends_at")
+    )
+    if pace is None:
+        return ""
+    text = f"; {pace:g}%/day"
+    if lasting is not None:
+        text += f", {lasting:g}%/day lasts"
+    return f"{text}, ends in {age(ends_at - now)}" if ends_at else text
 
 
 def request_list(page: Json, now: float) -> str:
