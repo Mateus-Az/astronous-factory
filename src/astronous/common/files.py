@@ -98,9 +98,21 @@ def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 def append_line(path: Path, line: str) -> None:
     """Append one record to a journal; concurrent writers never interleave."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as stream:
+    record = memoryview((line.rstrip("\n") + "\n").encode("utf-8"))
+    with path.open("ab", buffering=0) as stream:
         fcntl.flock(stream, fcntl.LOCK_EX)
-        stream.write(line.rstrip("\n") + "\n")
+        start = stream.seek(0, os.SEEK_END)
+        remaining = record
+        try:
+            while remaining:
+                written = stream.write(remaining)
+                if not written:
+                    raise OSError(f"cannot append to {path}; check free disk space")
+                remaining = remaining[written:]
+        except OSError:
+            if len(remaining) < len(record):
+                stream.truncate(start)  # the next record must not follow a fragment
+            raise
 
 
 @contextmanager

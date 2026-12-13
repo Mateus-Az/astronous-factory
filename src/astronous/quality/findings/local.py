@@ -4,7 +4,7 @@ import os
 import shlex
 import tempfile
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -22,6 +22,8 @@ from astronous.quality.findings.settle import Case, Tools
 from astronous.quality.findings.tree import CommandPolicy, FolderTree
 from astronous.quality.roles import RolesConfig
 from astronous.safety.guard import Guard
+
+CheckOut = Callable[[Path, str, Path], None]
 
 
 @dataclass(frozen=True)
@@ -43,14 +45,20 @@ class Settler:
     roles: RolesConfig
     environ: Mapping[str, str] = field(default_factory=lambda: dict(os.environ))
 
-    def settle(self, reviewed: Reviewed, wrap: tuple[str, ...] = ()) -> Round:
-        """Check the proof of every finding and decide. `wrap` is put before each command of a reviewer."""
+    def settle(self, reviewed: Reviewed, wrap: tuple[str, ...] = (), check_out: CheckOut = export) -> Round:
+        """Check the proof of every finding and decide.
+
+        Args:
+            reviewed: The commit and its reviews.
+            wrap: Put before each command of a reviewer.
+            check_out: Puts the files of a commit in a folder; another one than `export` can share their content.
+        """
         change = read_change(reviewed.repository, reviewed.base, reviewed.commit)
         case = Case(reviewed.request, reviewed.risk, reviewed.requirement, change, reviewed.reviews)
         with tempfile.TemporaryDirectory(prefix="astronous-findings-") as scratch:
             trees = {name: Path(scratch) / name for name in ("change", "base")}
-            export(reviewed.repository, change.commit, trees["change"])
-            export(reviewed.repository, change.base, trees["base"])
+            check_out(reviewed.repository, change.commit, trees["change"])
+            check_out(reviewed.repository, change.base, trees["base"])
             tools = Tools(
                 self._tree(trees["change"], wrap),
                 self._tree(trees["base"], wrap),
