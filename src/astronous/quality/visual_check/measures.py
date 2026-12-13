@@ -86,9 +86,12 @@ def broken_reason(measured: Radiometry, sanity: Sanity) -> str | None:
 def region_indices(box: Box | None) -> list[int]:
     """List the grid positions inside a box; no box means the whole frame."""
     left, top, right, bottom = box or (0.0, 0.0, 1.0, 1.0)
-    first_column, first_row = int(left * GRID_WIDTH), int(top * GRID_HEIGHT)
-    last_column = max(int(right * GRID_WIDTH), first_column + 1)
-    last_row = max(int(bottom * GRID_HEIGHT), first_row + 1)
+    first_column, first_row = (
+        min(int(left * GRID_WIDTH), GRID_WIDTH - 1),
+        min(int(top * GRID_HEIGHT), GRID_HEIGHT - 1),
+    )
+    last_column = min(max(int(right * GRID_WIDTH), first_column + 1), GRID_WIDTH)
+    last_row = min(max(int(bottom * GRID_HEIGHT), first_row + 1), GRID_HEIGHT)
     return [
         row * GRID_WIDTH + column
         for row in range(first_row, last_row)

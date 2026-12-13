@@ -122,12 +122,12 @@ def _check_log(catalog: Catalog, draft: _Draft) -> None:
     crash = catalog.exit_pattern.search(log)
     if crash:
         draft.failures.append(f"process_failed: {crash[0]}")
-    summary = catalog.validation_pattern.search(log)
-    if summary is None:
+    summaries = list(catalog.validation_pattern.finditer(log))
+    if not summaries:
         draft.gaps.append("no_validation_summary: the log has no validation summary; that is not zero errors")
         return
-    draft.validation_errors = int(summary["errors"])
-    draft.validation_warnings = int(summary.groupdict().get("warnings") or 0)
+    draft.validation_errors = max(int(summary["errors"]) for summary in summaries)
+    draft.validation_warnings = max(int(summary.groupdict().get("warnings") or 0) for summary in summaries)
     if draft.validation_errors:
         draft.failures.append(f"validation_errors: {draft.validation_errors} validation errors")
 

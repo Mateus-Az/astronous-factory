@@ -65,6 +65,8 @@ def _decode_png(data: bytes) -> Frame:
     width, height, depth, color, _, _, interlace = header
     if depth != 8 or color not in _PNG_CHANNELS or interlace:
         raise ImageError("PNG must be 8-bit gray, RGB or RGBA without interlacing")
+    if width < 1 or height < 1:
+        raise ImageError(f"PNG says its size is {width} by {height}")
     channels = _PNG_CHANNELS[color]
     stride = width * channels
     raw = _inflate(compressed, height * (stride + 1))
@@ -92,17 +94,23 @@ def _read_png_chunks(data: bytes) -> tuple[tuple[int, ...], bytes]:
     header: tuple[int, ...] | None = None
     parts: list[bytes] = []
     offset = len(_PNG_SIGNATURE)
+    ended = False
     try:
-        while offset < len(data):
+        while offset < len(data) and not ended:
             length, kind = struct.unpack_from(">I4s", data, offset)
+            if offset + 12 + length > len(data):
+                raise ImageError("PNG is truncated: a chunk goes past the end of the file")
             body = data[offset + 8 : offset + 8 + length]
             offset += 12 + length
+            ended = kind == b"IEND"
             if kind == b"IHDR":
                 header = struct.unpack(">IIBBBBB", body)
             elif kind == b"IDAT":
                 parts.append(body)
     except struct.error as error:
         raise ImageError("PNG is truncated or damaged") from error
+    if not ended:
+        raise ImageError("PNG is truncated: it has no end chunk")
     if header is None:
         raise ImageError("PNG has no header chunk")
     return header, b"".join(parts)

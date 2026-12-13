@@ -1,17 +1,23 @@
 """Turns a `BatchResult` into JSON-ready data and a short text a person or an agent can read in one look."""
 
 import dataclasses
+from collections.abc import Mapping
 from typing import Any
 
-from astronous.quality.visual_check.evaluate import BatchResult, SceneResult
+from astronous.quality.visual_check.evaluate import PASS, BatchResult, SceneResult
 
 _MAX_LINES = 25
 _MAX_NOTE = 150
 _ATTENTION = {state: rank for rank, state in enumerate(("failed", "environment", "warning", "passed"))}
 
 
-def to_dict(result: BatchResult) -> dict[str, Any]:
-    return dataclasses.asdict(result)
+def to_dict(result: BatchResult, commits: Mapping[str, str]) -> dict[str, Any]:
+    """Return the result as evidence. `commits` maps each request of the batch to its commit; frames cannot say it."""
+    return {
+        **dataclasses.asdict(result),
+        "passed": result.verdict == PASS,
+        "commits": dict(commits),
+    }
 
 
 def to_markdown(result: BatchResult) -> str:
@@ -45,11 +51,15 @@ def _attention_rank(scene: SceneResult) -> int:
 
 def _scene_entry(scene: SceneResult) -> list[str]:
     notes = (scene.problems + scene.warnings)[:2]
-    return [_scene_line(scene), *(f"    ! {note[:_MAX_NOTE]}" for note in notes)]
+    return [_scene_line(scene), *(f"    ! {_one_line(note)[:_MAX_NOTE]}" for note in notes)]
+
+
+def _one_line(text: str) -> str:
+    return " ".join(text.split())
 
 
 def _scene_line(scene: SceneResult) -> str:
-    line = f"- {scene.id} [{scene.profile}/{scene.mode}] {scene.state} validation_errors={scene.validation_errors}"
+    line = f"- {scene.id} [{_one_line(scene.profile)}/{scene.mode}] {scene.state} validation_errors={scene.validation_errors}"
     if scene.comparison:
         line += f" vs_reference={scene.comparison.triage}"
     return line

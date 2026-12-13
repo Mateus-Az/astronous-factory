@@ -3,6 +3,7 @@
 It only parses configuration. Capturing, measuring and deciding live in other modules.
 """
 
+import math
 import re
 from collections import Counter
 from collections.abc import Mapping
@@ -160,7 +161,7 @@ def _presence(raw: Any, scene_where: str) -> Presence:
         name=name,
         kind=kind,
         box=_box(raw.get("box"), where),
-        target=raw.get("target"),
+        target=_optional_text(raw, "target", where),
         min_percent=_number(raw, "min_percent", _DEFAULT_MIN_PERCENT[kind], where),
         lsb_threshold=_integer(raw, "lsb_threshold", 8, where),
         min_luma=_number(raw, "min_luma", 0.1, where),
@@ -260,18 +261,18 @@ def _text(raw: Mapping[str, Any], key: str, where: str) -> str:
 
 
 def _is_number(value: Any) -> bool:
-    return isinstance(value, int | float) and not isinstance(value, bool)
+    return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
 
 
 def _number(raw: Mapping[str, Any], key: str, default: float, where: str) -> float:
     value = raw.get(key, default)
-    if not _is_number(value):
-        raise ConfigError(f"{where} needs a number for '{key}', got {value!r}")
+    if not _is_number(value) or value < 0:
+        raise ConfigError(f"{where} needs a number of 0 or more for '{key}', got {value!r}")
     return float(value)
 
 
 def _integer(raw: Mapping[str, Any], key: str, default: int, where: str) -> int:
     value = raw.get(key, default)
-    if not isinstance(value, int) or isinstance(value, bool):
-        raise ConfigError(f"{where} needs a whole number for '{key}', got {value!r}")
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise ConfigError(f"{where} needs a whole number of 0 or more for '{key}', got {value!r}")
     return value

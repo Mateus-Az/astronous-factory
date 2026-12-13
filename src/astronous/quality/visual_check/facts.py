@@ -25,14 +25,19 @@ def read_facts(catalog: Catalog, captures: Path, reference: Path | None = None) 
 def find_frame(root: Path, scene: Scene) -> Path | None:
     for extension in _EXTENSIONS:
         candidate = root / scene.id / "frames" / f"frame-{scene.frame}.{extension}"
-        if candidate.is_file():
+        if _is_inside_file(root, candidate):
             return candidate
     return None
 
 
+def _is_inside_file(root: Path, path: Path) -> bool:
+    """A regular file that stays under `root` once every link is followed: a link must not lead a check elsewhere."""
+    return path.is_file() and path.resolve().is_relative_to(root.resolve())
+
+
 def _scene_facts(scene: Scene, captures: Path, reference: Path | None) -> SceneFacts:
     log_path = captures / scene.id / "log.txt"
-    log = _read_log(log_path) if log_path.is_file() else None
+    log = _read_log(log_path) if _is_inside_file(captures, log_path) else None
     image = find_frame(captures, scene)
     frame, frame_error = _read_frame(image) if image else (None, None)
     reference_image = find_frame(reference, scene) if reference else None
@@ -47,11 +52,14 @@ def _scene_facts(scene: Scene, captures: Path, reference: Path | None) -> SceneF
     )
 
 
-def _read_log(path: Path) -> str:
-    with path.open("rb") as stream:
-        stream.seek(0, os.SEEK_END)
-        stream.seek(max(0, stream.tell() - LOG_TAIL_BYTES))
-        return stream.read().decode("utf-8", "replace")
+def _read_log(path: Path) -> str | None:
+    try:
+        with path.open("rb") as stream:
+            stream.seek(0, os.SEEK_END)
+            stream.seek(max(0, stream.tell() - LOG_TAIL_BYTES))
+            return stream.read().decode("utf-8", "replace")
+    except OSError:
+        return None
 
 
 def _read_frame(path: Path) -> tuple[Frame | None, str | None]:

@@ -53,8 +53,23 @@ def _parser() -> argparse.ArgumentParser:
     checker.add_argument(
         "--reference", type=Path, help="folder with the same layout from the last accepted batch"
     )
+    checker.add_argument(
+        "--commit",
+        type=_commit,
+        action="append",
+        default=[],
+        metavar="REQUEST=HASH",
+        help="a request of the batch and its commit, so that the result is evidence for it; repeat for each",
+    )
     checker.add_argument("--out", type=Path, help="folder for the JSON and text results")
     return parser
+
+
+def _commit(text: str) -> tuple[str, str]:
+    request, separator, commit = text.rpartition("=")
+    if not (separator and request and commit):
+        raise argparse.ArgumentTypeError(f"expected REQUEST=HASH, not {text!r}")
+    return request, commit
 
 
 def _catalog_path(given: Path | None, environ: Mapping[str, str]) -> Path | None:
@@ -79,7 +94,7 @@ def _run_check(arguments: argparse.Namespace, catalog: Catalog, environ: Mapping
     collected = facts.read_facts(catalog, arguments.captures, arguments.reference)
     result = evaluate.evaluate(catalog, arguments.batch, collected)
     folder = arguments.out or paths.home(environ) / "visual_check" / arguments.batch
-    files.write_json(folder / "visual_check.json", report.to_dict(result))
+    files.write_json(folder / "visual_check.json", report.to_dict(result, dict(arguments.commit)))
     text = report.to_markdown(result)
     files.write_text(folder / "visual_check.md", text)
     print(text, end="")

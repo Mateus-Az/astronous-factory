@@ -136,10 +136,24 @@ class ImagesTest(unittest.TestCase):
 
     def test_unsupported_or_damaged_images_are_rejected_with_a_reason(self) -> None:
         good = encode_png(4, 4, striped_rows(4, 4, 3))
+        bad_filter = HostileImagesTest.png_with(4, 4, bytes([9] + [0] * 12) * 4)
+        short_payload = HostileImagesTest.png_with(4, 4, bytes(10))
+        no_eof_stream = zlib.compress(bytes(4 * (4 * 3 + 1)))[:-4]
+        no_eof = (
+            b"\x89PNG\r\n\x1a\n"
+            + struct.pack(">I4sIIBBBBB4s", 13, b"IHDR", 4, 4, 8, 2, 0, 0, 0, b"\0\0\0\0")
+            + struct.pack(">I4s", len(no_eof_stream), b"IDAT")
+            + no_eof_stream
+            + b"\0\0\0\0"
+        )
         cases = {
             "interlaced": encode_png(4, 4, striped_rows(4, 4, 3), interlace=1),
             "16-bit": encode_png(4, 4, striped_rows(4, 4, 3), depth=16),
             "truncated": good[:30],
+            "short png payload": short_payload,
+            "missing zlib eof": no_eof,
+            "unknown row filter": bad_filter,
+            "zero width ppm": b"P6\n0 4\n255\n",
             "not an image": b"hello",
             "short ppm": b"P6\n4 4\n255\nabc",
         }
@@ -204,6 +218,10 @@ class MeasuresTest(unittest.TestCase):
         frame = with_patch(frame_from(lambda x, y: (0, 0, 0)), (0, 0, 0.01, 0.01), (255, 255, 255))
         self.assertEqual(self.reason(frame), "black frame")
 
+    def test_flat_frame_with_small_bright_speck_is_still_flat(self) -> None:
+        frame = with_patch(frame_from(lambda x, y: (120, 120, 120)), (0, 0, 0.1, 0.1), (255, 255, 255))
+        self.assertEqual(self.reason(frame), "flat frame")
+
     def test_region_covers_at_least_one_point(self) -> None:
         self.assertEqual(len(measures.region_indices((0.5, 0.5, 0.5, 0.5))), 1)
         self.assertEqual(len(measures.region_indices(None)), GRID_WIDTH * GRID_HEIGHT)
@@ -250,6 +268,8 @@ class CatalogTest(unittest.TestCase):
             {"scenes": "a"},
             {"sanity": ["x"], "scenes": [{"id": "a"}]},
             {"all_on_file": 5, "scenes": [{"id": "a"}]},
+            {"noise": True, "scenes": [{"id": "a"}]},
+            {"frame": True, "scenes": [{"id": "a"}]},
         ]
         for raw in bad:
             with self.subTest(raw), self.assertRaises(ConfigError):
@@ -264,9 +284,15 @@ class CatalogTest(unittest.TestCase):
                     {"id": "a", "presences": [{"name": "p", "kind": "region", "box": [0.5, 0, 0.2, 1]}]}
                 ]
             },
+            {
+                "scenes": [
+                    {"id": "a", "presences": [{"name": "p", "kind": "region", "box": [0, 0.8, 1, 0.2]}]}
+                ]
+            },
             {"scenes": [{"id": "a", "presences": [{"name": "p", "kind": "must_differ", "target": "zzz"}]}]},
             {"scenes": []},
             {"validation_pattern": "no group", "scenes": [{"id": "a"}]},
+            {"exit_pattern": "no group", "scenes": [{"id": "a"}]},
         ]
         for raw in bad:
             with self.subTest(raw), self.assertRaises(ConfigError):
@@ -388,15 +414,19 @@ class EvaluateTest(unittest.TestCase):
         self.assertEqual(result.verdict, "FAIL")
 
     def test_panel_without_activity_in_its_region_fails_even_with_valid_image(self) -> None:
-        dark_corner = with_patch(healthy(shift=3), (0.6, 0.55, 1.0, 1.0), (4, 4, 4))
-        result = self.run_batch(**{"new-panel": SceneFacts(log=GOOD_LOG, image_path="x", frame=dark_corner)})
-        self.assertEqual(result.verdict, "FAIL")
-        self.assertTrue(
-            any(
-                p.startswith("missing_expected: panel is drawn")
-                for p in self.scene(result, "new-panel").problems
-            )
-        )
+        for label, paint in (("dark", (4, 4, 4)), ("flat bright", (200, 90, 220))):
+            with self.subTest(label):
+                bad_corner = with_patch(healthy(shift=3), (0.6, 0.55, 1.0, 1.0), paint)
+                result = self.run_batch(
+                    **{"new-panel": SceneFacts(log=GOOD_LOG, image_path="x", frame=bad_corner)}
+                )
+                self.assertEqual(result.verdict, "FAIL")
+                self.assertTrue(
+                    any(
+                        p.startswith("missing_expected: panel is drawn")
+                        for p in self.scene(result, "new-panel").problems
+                    )
+                )
 
     def test_panel_identical_to_the_classic_one_fails(self) -> None:
         classic = clean_facts()["all-features"]
@@ -418,20 +448,25 @@ class EvaluateTest(unittest.TestCase):
     def test_report_mode_scene_never_turns_failures_into_a_verdict(self) -> None:
         catalog = parse_catalog({"scenes": [{"id": "a", "mode": "report"}, {"id": "b"}]})
         facts_ = {
-            "a": SceneFacts(log="validation summary: errors=5", image_path="x", frame=healthy()),
+            "a": SceneFacts(log="validation summary: errors=5"),
             "b": SceneFacts(log=GOOD_LOG, image_path="x", frame=healthy()),
         }
         result = evaluate.evaluate(catalog, "1", facts_)
         self.assertEqual(result.verdict, "PASS")
         self.assertEqual((result.scenes[0].state, result.scenes[0].problems), ("warning", ()))
-        self.assertEqual(result.required, ("b",))
+        self.assertEqual((result.required, result.missing), (("b",), ()))
         self.assertEqual(result.summary.validation_errors_total, 5)
 
     def test_reference_triage_ignores_noise_and_flags_change(self) -> None:
         catalog = parse_catalog({"noise": 0.5, "scenes": [{"id": "a"}]})
         base = healthy()
         noisy = frame_from(lambda x, y: tuple(min(255, c + (x + y) % 2) for c in scene_pixel(x, y)))
-        for frame, triage in ((noisy, "same"), (healthy(shift=40), "changed")):
+        local_defect = with_patch(
+            base,
+            (0.0, 0.0, 0.05, 0.1),
+            lambda x, y: tuple(c + 30 if c < 200 else c - 30 for c in scene_pixel(x, y)),
+        )
+        for frame, triage in ((noisy, "same"), (healthy(shift=40), "changed"), (local_defect, "changed")):
             with self.subTest(triage):
                 item = SceneFacts(log=GOOD_LOG, image_path="x", frame=frame, reference=base)
                 result = evaluate.evaluate(catalog, "1", {"a": item})
@@ -463,11 +498,39 @@ class EvaluateTest(unittest.TestCase):
             }
         )
         base = healthy()
-        for frame, verdict in ((base, "PASS"), (with_patch(base, (0.2, 0.2, 0.6, 0.6), (250, 0, 0)), "FAIL")):
-            with self.subTest(verdict):
+        local_defect = with_patch(
+            base,
+            (0.0, 0.0, 0.05, 0.1),
+            lambda x, y: tuple(c + 30 if c < 200 else c - 30 for c in scene_pixel(x, y)),
+        )
+        for label, frame, verdict in (
+            ("identical", base, "PASS"),
+            ("large patch", with_patch(base, (0.2, 0.2, 0.6, 0.6), (250, 0, 0)), "FAIL"),
+            ("small localized patch", local_defect, "FAIL"),
+        ):
+            with self.subTest(label):
                 item = SceneFacts(log=GOOD_LOG, image_path="x", frame=frame, reference=base)
                 result = evaluate.evaluate(catalog, "1", {"a": item})
                 self.assertEqual(result.verdict, verdict)
+
+    def test_report_mode_presence_with_missing_target_warns_instead_of_blocking(self) -> None:
+        catalog = parse_catalog(
+            {
+                "scenes": [
+                    {"id": "a", "mode": "report"},
+                    {
+                        "id": "b",
+                        "presences": [
+                            {"name": "vs a", "kind": "must_differ", "target": "a", "mode": "report"}
+                        ],
+                    },
+                ]
+            }
+        )
+        result = evaluate.evaluate(
+            catalog, "1", {"b": SceneFacts(log=GOOD_LOG, image_path="x", frame=healthy())}
+        )
+        self.assertEqual((result.verdict, self.scene(result, "b").state), ("PASS", "warning"))
 
     def test_missing_target_scene_blocks_but_missing_reference_only_warns(self) -> None:
         catalog = parse_catalog(
@@ -519,10 +582,18 @@ class PresenceTest(unittest.TestCase):
 
     def test_saturation_filter_ignores_gray_light(self) -> None:
         gray = frame_from(lambda x, y: (200, 200, 200))
+        dark_red = frame_from(lambda x, y: (10, 0, 0))
         colored = frame_from(lambda x, y: (200, 40, 40))
         rule = self.make(min_saturation=0.5)
         self.assertFalse(presence.measure_presence(rule, gray, {}, None, 0.5).passed)
+        self.assertFalse(presence.measure_presence(rule, dark_red, {}, None, 0.5).passed)
         self.assertTrue(presence.measure_presence(rule, colored, {}, None, 0.5).passed)
+
+    def test_must_match_honors_configured_max_mean_difference(self) -> None:
+        base = healthy()
+        shifted = frame_from(lambda x, y: tuple(c + 3 if c < 252 else c - 3 for c in scene_pixel(x, y)))
+        rule = self.make(kind="must_match", max_mean_difference=4.0)
+        self.assertTrue(presence.measure_presence(rule, shifted, {}, base, 0.5).passed)
 
     def test_comparison_with_another_resolution_is_not_measurable(self) -> None:
         rule = self.make(kind="must_differ")
@@ -558,8 +629,12 @@ class FilesAndCommandTest(unittest.TestCase):
 
     def test_reads_log_and_frame_of_each_scene_and_flags_what_is_missing(self) -> None:
         captures = self.capture("now")
-        found = facts.read_facts(load_catalog(self.catalog_path), captures)["main-view"]
+        reference = self.root / "ref" / "main-view" / "frames"
+        reference.mkdir(parents=True)
+        (reference / "frame-3.ppm").write_bytes(b"P6\n2 2\n255\n" + bytes(12))
+        found = facts.read_facts(load_catalog(self.catalog_path), captures, self.root / "ref")["main-view"]
         self.assertIsNotNone(found.frame)
+        self.assertIsNotNone(found.reference)
         self.assertIn("errors=0", found.log)
         empty = facts.read_facts(load_catalog(self.catalog_path), self.root / "nothing")["main-view"]
         self.assertEqual((empty.log, empty.image_path, empty.frame), (None, None, None))
@@ -601,6 +676,19 @@ class FilesAndCommandTest(unittest.TestCase):
         self.assertEqual(json.loads((written / "visual_check.json").read_text())["batch"], "9")
         self.assertIn("Visual check of batch 9", (written / "visual_check.md").read_text())
         self.assertEqual(code, 1 if "FAIL" in text else 0)
+        custom_out = self.root / "custom-out"
+        self.run_cli(
+            "check",
+            "--batch",
+            "9",
+            "--catalog",
+            str(self.catalog_path),
+            "--captures",
+            str(captures),
+            "--out",
+            str(custom_out),
+        )
+        self.assertEqual(json.loads((custom_out / "visual_check.json").read_text())["batch"], "9")
 
     def test_check_without_captures_asks_to_capture_again(self) -> None:
         code, text = self.run_cli(
@@ -623,9 +711,17 @@ class FilesAndCommandTest(unittest.TestCase):
         self.assertEqual(code, 1)
 
     def test_plan_prints_json_for_each_scene(self) -> None:
-        code, text = self.run_cli("plan", "--batch", "4", "--catalog", str(self.catalog_path))
+        self.catalog_path.write_text(
+            "settings_prefix: APP_\nscenes:\n  - {id: main-view, frame: 3, all_on: true}\n"
+        )
+        all_on = self.root / "features.env"
+        all_on.write_text("BLOOM=1\n")
+        code, text = self.run_cli(
+            "plan", "--batch", "4", "--catalog", str(self.catalog_path), "--all-on-file", str(all_on)
+        )
         self.assertEqual(code, 0)
-        self.assertEqual(json.loads(text)["captures"][0]["id"], "main-view")
+        capture = json.loads(text)["captures"][0]
+        self.assertEqual((capture["id"], capture["settings"]), ("main-view", {"APP_BLOOM": "1"}))
 
     def test_batch_name_cannot_escape_the_results_folder(self) -> None:
         code, _ = self.run_cli("plan", "--batch", "../x", "--catalog", str(self.catalog_path))
@@ -665,14 +761,107 @@ class ReportTest(unittest.TestCase):
     def test_nothing_is_said_about_hidden_scenes_when_all_fit(self) -> None:
         text = report.to_markdown(evaluate.evaluate(load_catalog(), "5", clean_facts()))
         self.assertNotIn("not shown", text)
+        exact = parse_catalog({"scenes": [{"id": f"s{n:02d}"} for n in range(11)]})
+        exact_facts = {f"s{n:02d}": SceneFacts(log=GOOD_LOG) for n in range(11)}
+        exact_text = report.to_markdown(evaluate.evaluate(exact, "5", exact_facts))
+        self.assertEqual(len(exact_text.splitlines()), 25)
+        self.assertNotIn("not shown", exact_text)
 
     def test_dictionary_form_is_plain_data(self) -> None:
         result = evaluate.evaluate(load_catalog(), "5", clean_facts())
-        data = report.to_dict(result)
+        data = report.to_dict(result, {"one": "a" * 40})
         self.assertEqual(json.loads(json.dumps(data))["verdict"], "PASS")
         self.assertEqual(list(data["required"]), [scene.id for scene in result.scenes])
         self.assertTrue(dataclasses.is_dataclass(result))
         self.assertTrue(DEFAULT_CATALOG.is_file())
+
+
+class ReviewDefectTest(unittest.TestCase):
+    def test_symlinks_escaping_captures_or_reference_are_ignored(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            outside = root / "outside"
+            outside.mkdir()
+            (outside / "log.txt").write_text(GOOD_LOG)
+            (outside / "frame-3.png").write_bytes(encode_png(16, 16, striped_rows(16, 16, 3)))
+            captures = root / "captures"
+            scene_dir = captures / "main-view"
+            (scene_dir / "frames").mkdir(parents=True)
+            (scene_dir / "log.txt").symlink_to(outside / "log.txt")
+            (scene_dir / "frames" / "frame-3.png").symlink_to(outside / "frame-3.png")
+            ref_dir = root / "ref"
+            (ref_dir / "main-view").mkdir(parents=True)
+            (ref_dir / "main-view" / "frames").symlink_to(outside)
+
+            catalog = parse_catalog({"scenes": [{"id": "main-view", "frame": 3}]})
+            collected = facts.read_facts(catalog, captures, ref_dir)["main-view"]
+            self.assertIsNone(collected.log)
+            self.assertIsNone(collected.frame)
+            self.assertIsNone(collected.image_path)
+            self.assertIsNone(collected.reference)
+
+    def test_later_validation_summary_with_errors_fails_even_after_clean_summary(self) -> None:
+        catalog = parse_catalog({"scenes": [{"id": "a"}]})
+        log = "validation summary: errors=0 warnings=1\nvalidation summary: errors=7 warnings=2\n"
+        result = evaluate.evaluate(catalog, "1", {"a": SceneFacts(log=log, image_path="x", frame=healthy())})
+        self.assertEqual((result.verdict, result.exit_code), ("FAIL", 1))
+        self.assertEqual(result.scenes[0].validation_errors, 7)
+        self.assertEqual(result.summary.validation_errors_total, 7)
+
+    def test_truncated_png_chunk_or_missing_iend_is_rejected(self) -> None:
+        good = encode_png(4, 4, striped_rows(4, 4, 3))
+        cases = {
+            "missing_iend": good[:-12],
+            "truncated_iend": good[:-1],
+            "truncated_trailing_chunk": good[:-12] + struct.pack(">I4s", 100, b"tEXt") + b"abc",
+        }
+        for name, data in cases.items():
+            with self.subTest(name), self.assertRaises(images.ImageError):
+                images.decode_image(data)
+
+    def test_zero_width_png_with_huge_height_is_refused_without_inflating(self) -> None:
+        bomb = HostileImagesTest.png_with(0, 20_000_000, bytes(20_000_000))
+        tracemalloc.start()
+        self.addCleanup(tracemalloc.stop)
+        with self.assertRaises(images.ImageError):
+            images.decode_image(bomb)
+        self.assertLess(tracemalloc.get_traced_memory()[1], 1_000_000)
+
+    def test_nan_infinity_negative_and_unhashable_target_are_refused_in_catalog(self) -> None:
+        bad = [
+            {"sanity": {"min_mean_luma": float("nan")}, "scenes": [{"id": "a"}]},
+            {"noise": float("inf"), "scenes": [{"id": "a"}]},
+            {"noise": -1.0, "scenes": [{"id": "a"}]},
+            {"frame": -1, "scenes": [{"id": "a"}]},
+            {"scenes": [{"id": "a", "presences": [{"name": "p", "kind": "must_differ", "target": ["a"]}]}]},
+        ]
+        for raw in bad:
+            with self.subTest(raw), self.assertRaises(ConfigError):
+                parse_catalog(raw)
+
+    def test_unreadable_log_does_not_crash_read_facts(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            scene_dir = root / "main-view"
+            scene_dir.mkdir(parents=True)
+            (scene_dir / "log.txt").write_text(GOOD_LOG)
+            catalog = parse_catalog({"scenes": [{"id": "main-view", "frame": 3}]})
+            with mock.patch.object(Path, "open", side_effect=PermissionError("denied")):
+                collected = facts.read_facts(catalog, root)["main-view"]
+            self.assertIsNone(collected.log)
+
+    def test_edge_region_indices_stay_in_bounds_and_multiline_notes_keep_markdown_limit(self) -> None:
+        edge = measures.region_indices((1.0, 1.0, 1.0, 1.0))
+        self.assertEqual(len(edge), 1)
+        self.assertLess(edge[0], GRID_WIDTH * GRID_HEIGHT)
+        base = healthy()
+        self.assertEqual(measures.difference(base.pixels, base.pixels, edge, 8), (0.0, 0.0))
+
+        catalog = parse_catalog(
+            {"scenes": [{"id": f"s{n}", "profile": "p\nline2\nline3"} for n in range(15)]}
+        )
+        result = evaluate.evaluate(catalog, "5", {})
+        self.assertLessEqual(len(report.to_markdown(result).splitlines()), 25)
 
 
 if __name__ == "__main__":
