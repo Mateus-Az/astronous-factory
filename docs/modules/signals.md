@@ -109,7 +109,8 @@ measurement (see Budgets).
 3. An open case: count the occurrence and tell the request at most once per `add_interval_s` (`add` operation).
 4. A resolved fact closes an open case (`close` operation); for anything else it is ignored.
 5. Floods: at most `max_opens_per_window` new requests per `window_s` and `max_open` open at once. The rest are `held`, most severe
-   kept first, and come back next cycle because sources repeat what is still true.
+   kept first, and come back next cycle because sources repeat what is still true. Open cases are counted once per batch; a
+   closing frees a slot for a later cause of the same batch but leaves its opening in the window count.
 6. The request id is `sig-<hash of the cause>-<generation>` and the id of an operation never depends on the clock, so a cycle that
    crashed after sending and before saving repeats the same files instead of opening a second request.
 

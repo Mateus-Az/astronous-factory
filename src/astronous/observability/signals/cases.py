@@ -37,6 +37,7 @@ def merge_facts(facts: Iterable[Fact]) -> dict[str, Fact]:
 def decide(ledger: Ledger, facts: Iterable[Fact], now: float, limits: Limits) -> Plan:
     """Return the operations to send and the ledger that holds once they are sent."""
     cases = dict(ledger.cases)
+    open_count = sum(case.status == OPEN for case in cases.values())
     opened = [moment for moment in ledger.opened if moment > now - limits.window_s]
     operations: list[Operation] = []
     held: list[str] = []
@@ -45,14 +46,17 @@ def decide(ledger: Ledger, facts: Iterable[Fact], now: float, limits: Limits) ->
         fact, case = merged[cause], cases.get(cause)
         if case is not None and case.status == OPEN:
             updated, operation = _seen_while_open(case, fact, now, limits)
+            if updated.status == CLOSED:
+                open_count -= 1
         elif fact.resolved:
             continue
-        elif _flooded(cases, opened, now, limits):
+        elif len(opened) >= limits.max_opens_per_window or open_count >= limits.max_open:
             held.append(cause)
             continue
         else:
             updated, operation = _open(case, fact, now)
             opened.append(now)
+            open_count += 1
         cases[cause] = updated
         if operation is not None:
             operations.append(operation)
@@ -67,11 +71,6 @@ def close_request(ledger: Ledger, wanted: str, now: float) -> tuple[Ledger, tupl
             updated, operation = _close(case, now)
             return replace(ledger, cases={**ledger.cases, cause: updated}), (operation,)
     return ledger, ()
-
-
-def _flooded(cases: dict[str, Case], opened: list[float], now: float, limits: Limits) -> bool:
-    open_now = sum(1 for case in cases.values() if case.status == OPEN)
-    return len(opened) >= limits.max_opens_per_window or open_now >= limits.max_open
 
 
 def _open(previous: Case | None, fact: Fact, now: float) -> tuple[Case, Operation]:
