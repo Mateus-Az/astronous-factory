@@ -6,6 +6,7 @@ efforts: [minimal, low, medium, high, max]
 ladders:                              # a retry climbs one step on these, never past the end
   effort: [low, medium, high]
   model: [model-small, model-large]
+escalate_after: 1                     # failed rounds that buy one step: the effort first, then the model
 required: []                          # owner rules that force a provider, model or effort
 forbidden:                            # owner vetoes; a model matches when it contains a listed term
   - id: no-tiny-models-in-review

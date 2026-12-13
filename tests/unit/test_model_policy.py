@@ -206,6 +206,25 @@ class RetryAndDiffTest(ChooserCase):
         decision = self.decide(build_request(attempt=2), history=history)
         self.assertEqual(("model-large", "high"), (decision.model, decision.effort))
 
+    def test_each_failed_attempt_climbs_one_step_effort_first(self) -> None:
+        history = outcomes(("provider-a", "model-small", "medium"), 6, 0)
+        found = [self.decide(build_request(attempt=number), history=history) for number in range(1, 5)]
+        self.assertEqual(
+            [(item.model, item.effort) for item in found],
+            [
+                ("model-small", "medium"),
+                ("model-small", "high"),
+                ("model-large", "high"),
+                ("model-large", "high"),
+            ],
+        )
+
+    def test_policy_says_how_many_failures_buy_a_step(self) -> None:
+        efforts = [
+            self.decide(build_request(attempt=number), escalate_after=2).effort for number in (1, 2, 3)
+        ]
+        self.assertEqual(efforts, ["medium", "medium", "high"])
+
     def test_retry_never_goes_past_the_top_of_the_ladders(self) -> None:
         history = outcomes(("provider-a", "model-large", "high"), 6, 0)
         decision = self.decide(build_request(attempt=3), history=history)

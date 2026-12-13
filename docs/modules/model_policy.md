@@ -15,7 +15,8 @@ Each step may only refine the one before it. Rules are never overridden by data.
 3. **Default matrix.** Without a qualified setting, `defaults[role][risk]` applies, forced fields written over it.
 4. **Exploration.** One task in `exploration_every`, chosen by a hash of its id, runs one effort step lower, so history can learn
    whether less is enough. Never at the strict risk, on a retry, or when an effort is forced.
-5. **Retry.** From attempt 2, effort climbs one step on `ladders.effort`; at the top, the model climbs on `ladders.model`.
+5. **Retry.** Every `escalate_after` failed attempts (1) climb one step: the effort on `ladders.effort`, and from its top the model on
+   `ladders.model`. Forced fields stay and a forbidden model is never reached.
 6. **Diff size.** A review with a known diff moves to the top model when it is large or critical, to the bottom one when it is
    small and the risk is not strict.
 7. **Accounts.** Several accounts work at the same time; none is drained before the next.
@@ -30,6 +31,14 @@ Each step may only refine the one before it. Rules are never overridden by data.
      otherwise the decision is `wait`.
 
    Using several accounts must respect each provider's terms. Only a person enables an account; this module never does.
+
+## In the running factory
+
+The coordinator asks for every agent it starts. The attempt is the round of the request: a failed gate, a review that asks for changes, a
+rejected batch or a `retry` of a person begins the next one; a crash or a lost machine does not. So a request that came back gets the
+stronger effort or model by itself, and `astronous why` shows the change. The conversation goes on when the `resume` of the adapter names
+what changed; otherwise the stronger builder starts a new one from the commit and the findings. Put the models of your providers in
+`defaults` and `ladders`: a model no provider has falls back to the first one its provider lists.
 
 ## Configuration
 

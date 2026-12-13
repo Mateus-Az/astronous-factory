@@ -261,8 +261,16 @@ def _bucket(task_id: str, every: int) -> int:
 
 
 def _escalate(context: _Context, plan: _Plan) -> _Plan:
-    if context.request.attempt < 2:
-        return plan
+    """Climb one step for every `escalate_after` attempts that failed: the effort first, then the model."""
+    for _ in range((context.request.attempt - 1) // context.policy.escalate_after):
+        higher = _step_higher(context, plan)
+        if higher is plan:
+            break
+        plan = higher
+    return plan
+
+
+def _step_higher(context: _Context, plan: _Plan) -> _Plan:
     policy, forced = context.policy, context.constraints.forced
     effort = None if "effort" in forced else _step_up(plan.choice.effort, policy.effort_ladder)
     if effort:

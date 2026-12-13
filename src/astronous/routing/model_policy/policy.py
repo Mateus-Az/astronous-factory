@@ -81,6 +81,8 @@ class Policy:
     expected_use_per_task: float = 2.0
     affinity_tolerance_pct: float = 5.0
     cache_ttl_minutes: float = 60.0
+    escalate_after: int = 1
+    """Failed attempts that buy one step on the ladders."""
 
     @property
     def strict_risk(self) -> str:
@@ -141,6 +143,7 @@ def parse_policy(data: object) -> Policy:
         expected_use_per_task=_amount(root, "expected_use_per_task", Policy.expected_use_per_task),
         affinity_tolerance_pct=_amount(root, "affinity_tolerance_pct", Policy.affinity_tolerance_pct),
         cache_ttl_minutes=_amount(root, "cache_ttl_minutes", Policy.cache_ttl_minutes),
+        escalate_after=_count(root.get("escalate_after", 1), "escalate_after", minimum=1),
     )
 
 
