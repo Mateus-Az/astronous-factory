@@ -70,6 +70,10 @@ roles:
     # Git on the host would run what these files say.
     protected: [.git/config, .git/config.worktree, .git/hooks, .git/commondir]
     hosts: []
+  tester: # the checks of a gate, and the command that proves a finding
+    workspace: write
+    protected: [.git/config, .git/config.worktree, .git/hooks, .git/commondir]
+    hosts: []
   reviewer:
     workspace: read
     protected: []
