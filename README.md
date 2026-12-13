@@ -148,9 +148,9 @@ Complete files: [web site](examples/web-site/astronous.yaml), [library](examples
 | Part | State |
 |---|---|
 | Engine, coordinator, worker, adapters and the `astronous` command | On `main`, with tests on every push |
-| The libraries they call | On `main`, each with its own tests; the last connections between them are being made |
-| Rules and skills of a person | On `main`: every agent receives the ones that match, and a rule may block the gate |
-| Code host, local panel, prepared copies, agent evaluation | On `main` as libraries with a command; the running factory does not call them yet |
+| Rules and skills, sandbox, prepared copies, proof of findings | On `main`; each one works once its settings exist |
+| Code host, notices, signals, local panel | On `main`; the code host has only met an imitation of the service |
+| Quota forecast, lessons, context pack, decomposer, precheck, collision, visual check | On `main` with their own command; the running factory does not call them by itself yet |
 | One request from start to `main` | Works with real agents on a small project, one machine and one provider; not proven yet on many machines |
 | 1,000 agents at the same time | The design target, not a result. Numbers will be in `docs/SCALE.md` with the method |
 
