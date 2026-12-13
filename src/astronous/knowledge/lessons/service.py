@@ -37,6 +37,31 @@ def register(store: Store, raw: Mapping[str, Any], settings: Settings, now: floa
         return transaction.apply(ledger.record(transaction.lessons, submission, now))
 
 
+def propose(store: Store, raws: Sequence[Mapping[str, Any]], settings: Settings, now: float) -> list[str]:
+    """Store what went wrong as proposals; return the id of the lesson each one is about, or empty for none.
+
+    A proposal that repeats a lesson counts as one more occurrence of it. One that is refused, or is new while
+    `max_proposals` wait for a person, is left out.
+    """
+    found = []
+    with store.transaction() as transaction:
+        waiting = sum(lesson.state == "proposal" for lesson in transaction.lessons)
+        for raw in raws:
+            try:
+                submission = parse_submission({**raw, "state": "proposal"}, settings.max_rule_chars)
+                update = ledger.record(transaction.lessons, submission, now)
+            except LessonError:
+                found.append("")
+                continue
+            is_new = update.outcome == "created"
+            if is_new and waiting >= settings.max_proposals:
+                found.append("")
+                continue
+            waiting += is_new
+            found.append(transaction.apply(update).lesson_id)
+    return found
+
+
 def replace(store: Store, old_id: str, raw: Mapping[str, Any], settings: Settings, now: float) -> Update:
     """Create a lesson and retire the one it replaces."""
     submission = parse_submission(raw, settings.max_rule_chars)

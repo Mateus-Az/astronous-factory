@@ -23,11 +23,29 @@ topics and environment, as a block that fits a size limit.
 - **Audit output** is sorted, so the order of the stored lessons never changes the report. `--repo` only counts files inside the
   repository: `..`, an absolute path or a link out of it is a missing file.
 
+## In the running factory
+
+`coordinator/lesson_keeper.py` runs beside the decisions, every 5 seconds, and reads only what ended since the last time.
+
+1. **Proposed.** A red gate, a batch test once its culprit is known, each finding of a review that asks for changes, and the note of a person
+   who sends work back become proposals. Their files are those the text names, or those the request changed; without any there is none.
+   A failure of a machine, an account or a conflict between requests proposes nothing.
+2. **Confirmed by a person.** `astronous lessons list --state proposal` shows them; `astronous lessons mark <id> active` puts one in force.
+   Nobody reads a proposal before that. Rewrite a poor one with `replace`.
+3. **Handed out.** Each builder whose areas, named files or changed files match gets the best `search.limit` of them in its
+   [context pack](context_pack.md). A conversation that goes on gets only those it has not seen.
+4. **Retired.** Each builder that received lessons is recorded, with how its work ended. `astronous lessons audit` lists as `ineffective` the
+   ones after which the same failure came back, with the share of successes of each; `mark <id> archived` retires it.
+
+No step calls a model. `collect: false` stops the proposals; `max_proposals` stops new ones while that many wait for a person.
+
 ## Configuration
 
 Defaults are in `defaults.yaml`; `$ASTRONOUS_HOME/config/lessons.yaml` overrides any key. Unknown keys are errors.
 
 ```yaml
+collect: true
+max_proposals: 200
 search: {limit: 3, max_chars: 1200}
 audit: {stalled_after_days: 7}
 causes:
@@ -44,6 +62,9 @@ A failure record is one JSON line: `{"source_id", "at", "minutes", "text", "targ
 
 ## Limits
 
+- In the running factory a failure counts as the same one only with the same first telling line (numbers and folders aside) or the same rule.
+  A reviewer who says it in other words does not; the share of successes then tells more than `ineffective`.
+- What ended in the last seconds before the coordinator crashed proposes nothing.
 - Matching is by words and path prefixes or globs, not meaning; a lesson with no topics or files in common is not found.
 - The store is one YAML file read whole (with libyaml when installed): 2,000 lessons with 10,000 occurrences load in about
   0.6 s; keep it to thousands of lessons, not millions.

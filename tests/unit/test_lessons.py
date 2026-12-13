@@ -164,6 +164,13 @@ class SearchTest(StoreCase):
         self.assertEqual([hit.id for hit in found.hits], ["shader-layout"])
         self.assertIn("(run: shader-contracts)", found.prompt_block)
 
+    def test_the_areas_of_a_request_find_the_lessons_about_the_files_in_them(self) -> None:
+        self.add(id="cart", files=["shop/cart.py"], topics=[])
+        for area in ("shop", "shop/", "shop/**", "shop/*.py", "*"):
+            self.assertEqual(self.ids(files=(area,), topics=()), ["cart"], area)
+        for area in ("sho", "site/**"):
+            self.assertEqual(self.ids(files=(area,), topics=()), [], area)
+
     def test_glob_and_bare_file_name_patterns_match(self) -> None:
         self.add(files=["*.inc"], topics=[])
         self.assertEqual(len(self.ids(files=("src/deep/catalog.inc",))), 1)

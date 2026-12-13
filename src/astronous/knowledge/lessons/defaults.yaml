@@ -1,5 +1,7 @@
 # Defaults of the lessons module. A file at $ASTRONOUS_HOME/config/lessons.yaml overrides any key.
 max_rule_chars: 240
+collect: true       # the running factory proposes a lesson for each rejection; nobody reads it until a person confirms it
+max_proposals: 200  # with this many waiting, only those already there count again
 search:
   limit: 5
   max_chars: 1800

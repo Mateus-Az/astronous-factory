@@ -84,6 +84,9 @@ def _matches_file(patterns: Sequence[str], files: Sequence[str]) -> bool:
 def _matches(path: str, pattern: str) -> bool:
     if fnmatch(path, pattern) or path.startswith(pattern):
         return True
+    # Before any file is changed only the areas of a request are known, and those are folders or patterns.
+    if fnmatch(pattern, path) or pattern.startswith(f"{path.rstrip('/*')}/"):
+        return True
     return "/" not in pattern and fnmatch(PurePosixPath(path).name, pattern)
 
 

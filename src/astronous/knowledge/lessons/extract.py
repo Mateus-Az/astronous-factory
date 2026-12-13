@@ -16,7 +16,20 @@ from astronous.knowledge.lessons.settings import Cause
 from astronous.knowledge.lessons.text import clean, stable_slug
 
 _PATH = re.compile(r"[\w.+-]+(?:/[\w.+-]+)+\.\w+")
+_WORD = re.compile(r"[\w.+/-]+")
+_LONGEST_PATH = 300
+_MOST_READ = 20_000
 _MAX_FILES = 6
+
+
+def find_paths(text: str) -> list[str]:
+    """Return the files a text names with at least one folder.
+
+    The cost of the pattern grows with the square of a word, so a word no path can be, and what follows the
+    first characters of a huge text, is not looked at.
+    """
+    words = _WORD.findall(text[:_MOST_READ])
+    return [path for word in words if len(word) <= _LONGEST_PATH for path in _PATH.findall(word)]
 
 
 @dataclass(frozen=True)
@@ -78,7 +91,7 @@ def to_raw_submission(record: FailureRecord, causes: Sequence[Cause]) -> dict[st
         "symptom": record.text,
         "rule": cause.rule,
         "level": "warning",
-        "files": _PATH.findall(clean(record.text, 2_000))[:_MAX_FILES],
+        "files": find_paths(clean(record.text, 2_000))[:_MAX_FILES],
         "topics": [cause.name, *([record.target] if record.target else [])],
         "source_id": record.source_id,
         "minutes": record.minutes,
