@@ -93,7 +93,7 @@ def _save_and_shorten(whole: Digest, output: _Output, call: _Call) -> Digest:
     saved = replace(whole, log_path=path)
     if output.fits:
         return saved
-    footer = f"{history.PREFIX} full output: {path}"
+    footer = _footer(path)
     summary = summarize(
         output.lines, output.units, _header(saved), footer, call.settings, call.request.exit_code
     )
@@ -120,6 +120,10 @@ def _label(call: _Call) -> str:
     return store.safe_name(call.request.label, "cmd", call.settings.name_max_chars)
 
 
+def _footer(path: Path) -> str:
+    return f"{history.PREFIX} full output: {path}"
+
+
 def _header(saved: Digest) -> str:
     code = f"exit={saved.exit_code} | " if saved.exit_code is not None else ""
     return f"{history.PREFIX} {code}{saved.total_lines} lines | {saved.total_bytes / 1024:.1f} KB | full output: {saved.log_path}"
@@ -143,13 +147,24 @@ def _note_in_index(result: Digest, output: _Output, call: _Call) -> Digest:
         notice = history.repeated_notice(matches, settings.repeat_window_minutes)
         noted = replace(
             result,
-            text=history.with_notice(result.text, notice, result.shortened),
+            text=_text_with_notice(result, output, call, notice),
             earlier_occurrences=len(matches),
         )
         store.append_record(index, _record(noted, output, (now, task, signature), call).to_line())
     except OSError as error:
         return replace(noted, warnings=(*noted.warnings, f"could not update the index ({error})"))
     return noted
+
+
+def _text_with_notice(result: Digest, output: _Output, call: _Call, notice: str) -> str:
+    """A shortened summary is made again with the notice in its header, so the notice never breaks the byte limit."""
+    if not (notice and result.shortened and result.log_path):
+        return history.with_notice(result.text, notice, result.shortened)
+    header = f"{_header(result)}\n{notice}"
+    summary = summarize(
+        output.lines, output.units, header, _footer(result.log_path), call.settings, call.request.exit_code
+    )
+    return summary.text
 
 
 def _record(noted: Digest, output: _Output, identity: tuple[int, str, str], call: _Call) -> history.Record:

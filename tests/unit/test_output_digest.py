@@ -805,6 +805,36 @@ class RobustnessTest(TemporaryHome):
         self.assertEqual(done.exit_code, 126)
         self.assertIn(b"cannot execute", done.output)
 
+    def test_traceback_crossing_head_boundary_keeps_its_exception_line(self) -> None:
+        lines = [
+            *(f"step {n} ok" for n in range(1, 25)),
+            "Traceback (most recent call last):",
+            "  File 'app.py', line 9, in main",
+            "    run()",
+            "RuntimeError: database corrupted",
+            *(f"step {n} ok" for n in range(29, 201)),
+        ]
+        result = self.run_digest("\n".join(lines) + "\n", Request(exit_code=1))
+        self.assertTrue(result.shortened)
+        self.assertIn("RuntimeError: database corrupted", result.text)
+
+    def test_repeated_notice_stays_within_the_summary_byte_limit(self) -> None:
+        self.settings = self.settings_with(max_bytes=512, min_summary_bytes=512)
+        text = numbered(400, {150: "error: " + "x" * 180})
+        first = self.run_digest(text, Request(exit_code=1))
+        second = self.run_digest(text, Request(exit_code=1))
+        self.assertIn("REPEATED", second.text)
+        self.assertLessEqual(len(first.text.encode()), 512)
+        self.assertLessEqual(len(second.text.encode()), 512)
+
+    def test_future_index_record_is_not_flagged_as_repeated_when_clock_goes_back(self) -> None:
+        self.now = NOW + 3600
+        self.run_digest("error: transient\n", Request(exit_code=1))
+        self.now = NOW
+        result = self.run_digest("error: transient\n", Request(exit_code=1))
+        self.assertEqual(result.earlier_occurrences, 0)
+        self.assertNotIn("REPEATED", result.text)
+
 
 if __name__ == "__main__":
     unittest.main()

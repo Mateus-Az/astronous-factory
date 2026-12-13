@@ -52,7 +52,7 @@ def earlier_matches(
         record
         for record in records
         if record.get("signature") == signature
-        and now - _timestamp(record) <= window_minutes * 60
+        and 0 <= now - _timestamp(record) <= window_minutes * 60
         and (not task or record.get("task") == task)
     ]
 
@@ -81,4 +81,4 @@ def with_notice(text: str, notice: str, shortened: bool) -> str:
 
 def _timestamp(record: Mapping[str, Any]) -> int:
     value = record.get("ts", 0)
-    return value if isinstance(value, int) else 0
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0

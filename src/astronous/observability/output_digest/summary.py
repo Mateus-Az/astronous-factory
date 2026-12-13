@@ -97,7 +97,7 @@ def _render(
     out = [header, *(cut_line(line, settings.head_width) for line in lines[: layout.head])]
     shown = total = 0
     if gap_start < gap_end:
-        gap_units = [unit for unit in units if gap_start <= unit.first < gap_end]
+        gap_units = [unit for unit in units if unit.last >= gap_start and unit.first < gap_end]
         gap, total, shown = _gap_lines(lines, gap_units, (gap_start, gap_end), layout.errors, settings)
         out += gap
         if exit_code and not units:
@@ -122,9 +122,8 @@ def _gap_lines(
         f"... {gap[1] - gap[0]} lines omitted (L{gap[0] + 1}-L{gap[1]}); errors in the omitted part: {len(shown)} of {len(unique)}"
     ]
     for unit in shown:
-        out += [
-            f"L{n + 1}: {cut_line(lines[n], settings.error_width)}" for n in range(unit.first, unit.last + 1)
-        ]
+        shown_lines = range(max(unit.first, gap[0]), min(unit.last, gap[1] - 1) + 1)
+        out += [f"L{n + 1}: {cut_line(lines[n], settings.error_width)}" for n in shown_lines]
         if unit.first in repeats:
             out.append(f"  (same also at: {format_ranges(repeats[unit.first], 30)})")
     if len(unique) > budget:
