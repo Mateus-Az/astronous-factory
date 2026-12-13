@@ -48,6 +48,11 @@ pack_status("task-a", settings, runtime)   # {"id", "fresh", "reasons"}; pack_de
 `main(argv)`: `build <id> [--mode build|review|resume] [--budget-bytes N] [--budget-tokens N] [--environment E] [--neutralize-slash]
 [--mask-paths] [--input FILE] [--json]`, `status <id> [--json]`, `delta <id>`. Exit codes: 0 ok, 1 usage or configuration, 2 disk.
 
+## Recovery
+
+`status` and `delta` check the markdown against the fingerprint of the manifest. After an interrupted build the two files may not
+match; both commands then refuse and say to run `build` again.
+
 ## Limits
 - Two git calls per running neighbor on each build; lift with a shared index of changed files once neighbors number in the hundreds.
 - The tasks file is parsed whole on each call; lift with a queue index at tens of thousands of tasks.

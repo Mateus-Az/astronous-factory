@@ -199,6 +199,13 @@ def _stored_manifest(task_id: str, settings: Settings, runtime: Runtime) -> dict
     manifest: dict[str, Any] | None = read_json(path)
     if manifest is None:
         raise StateError(f"there is no pack for task {task_id!r}; run `build {task_id}` first")
+    try:
+        with path.with_suffix(".md").open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()[:16]
+    except FileNotFoundError as error:
+        raise StateError(f"missing pack text; run `build {task_id}` again") from error
+    if digest != manifest.get("fingerprint"):
+        raise StateError(f"pack text does not match {path}; run `build {task_id}` again")
     return manifest
 
 
