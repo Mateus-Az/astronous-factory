@@ -26,11 +26,17 @@ def out_of_scope(diff: str, areas: tuple[str, ...]) -> list[str]:
     """
     if not areas:
         return []
-    return [path for path in touched_files(diff) if not any(_matches(path, area) for area in areas)]
-
-
-def _matches(path: str, area: str) -> bool:
-    return fnmatchcase(path, area) or (area.endswith("/") and path.startswith(area))
+    patterns = tuple(area for area in areas if any(char in area for char in "*?["))
+    files = set(areas).difference(patterns)
+    directories = {area for area in areas if area.endswith("/")}
+    lengths = {len(directory) for directory in directories}
+    return [
+        path
+        for path in touched_files(diff)
+        if path not in files
+        and not any(path[:length] in directories for length in lengths)
+        and not any(fnmatchcase(path, pattern) for pattern in patterns)
+    ]
 
 
 def _file_paths(diff: str) -> Iterator[str]:

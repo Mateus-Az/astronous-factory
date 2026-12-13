@@ -13,6 +13,8 @@ refuses a verdict with no anchor, a contradiction, or an old commit. It never ca
 - Request, delivery, diff and images sit in data blocks whose marker has a new random suffix per prompt, so text that
   copies the marker cannot close its block. Diff files outside `scope_areas` become a warning and a block. A cut
   diff or delivery text says so in a warning. `result_file` sits outside a block, so it may not hold line breaks or backticks.
+- Scope checks look up literal paths and directory prefixes by length. Only wildcard patterns need glob matching.
+  A trailing slash also matches a literal directory prefix. Warnings keep the order of files in the diff.
 - `validate` takes the last JSON object with a `verdict` key and returns every error at once. A finding needs an anchor
   (`reproduction`, `criterion` or `rule`). `CHANGES` needs a `high` finding of reach `default` or `false_delivery`;
   `APPROVE` allows none. A defect already in the base goes in `observations`.
