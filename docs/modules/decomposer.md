@@ -56,5 +56,6 @@ Exit codes: 0 accepted or split, 1 refused by a rule, 2 unreadable input or disk
 - Estimates are the author's; nothing here compares them with real durations.
 - Saving is two atomic writes (plan, then parent registry), not one transaction; a failure between them says what was saved.
   Saving holds `<plans_dir>.lock`, so two processes cannot both write the same plan id.
+  Repeating the identical decision finishes a missing registry entry; the registry must be a file of its own, not the plan or its folder.
 - A continuation draft reads `## Remaining` with Unix or Windows line endings; items are `-`, `*`, `1.` or `1)` bullets.
 - Two plans with the same first task in the same second collide on purpose; the second save fails.

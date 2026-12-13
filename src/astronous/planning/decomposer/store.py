@@ -61,24 +61,31 @@ def save_decision(decision: Decision, settings: Settings) -> Path:
     if decision.outcome == REFUSED:
         raise StateError(f"plan {decision.id} was refused and is not saved; fix the errors it lists")
     registry = settings.registry_file
+    plan_file = settings.plans_dir / f"{decision.id}.yaml"
+    if decision.parent and registry.resolve() in (plan_file.resolve(), settings.plans_dir.resolve()):
+        raise StateError(f"the parent registry {registry} needs a file of its own; change registry_file")
     with exclusive_lock(registry.with_name(registry.name + ".lock")) if decision.parent else nullcontext():
         entries = _read_registry(registry) if decision.parent else {}
         if decision.parent in entries:
             raise StateError(
                 f"parent {decision.parent} was already split by plan {entries[decision.parent]['plan']}"
             )
-        plan_path = _write_plan(decision, settings)
+        plan_path = _write_plan(decision, settings, finishing=bool(decision.parent))
         if decision.parent:
             _record_parent(registry, entries, decision.parent, decision, plan_path)
     return plan_path
 
 
-def _write_plan(decision: Decision, settings: Settings) -> Path:
+def _write_plan(decision: Decision, settings: Settings, finishing: bool) -> Path:
+    """Write the plan file. With `finishing`, the same plan left by an interrupted save is taken as written."""
     plan_path = settings.plans_dir / f"{decision.id}.yaml"
+    text = yaml.safe_dump(decision.to_dict(), allow_unicode=True, sort_keys=False)
     with exclusive_lock(settings.plans_dir.with_name(settings.plans_dir.name + ".lock")):
         if plan_path.exists():
+            if finishing and plan_path.read_bytes() == text.encode("utf-8"):
+                return plan_path
             raise StateError(f"{plan_path} already exists; wait a second and run again")
-        write_text(plan_path, yaml.safe_dump(decision.to_dict(), allow_unicode=True, sort_keys=False))
+        write_text(plan_path, text)
     return plan_path
 
 
