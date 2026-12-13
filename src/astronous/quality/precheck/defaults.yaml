@@ -5,6 +5,7 @@ base_candidates: [origin/HEAD, origin/main, origin/master, main, master, "HEAD~1
 
 limits:
   max_file_bytes: 1000000
+  git_timeout_s: 120   # for each git command
   ignored_globs: []   # files no rule looks at, such as vendored code
   binary_suffixes: [.png, .jpg, .jpeg, .gif, .webp, .ktx2, .ogg, .wav, .mp3, .bin, .glb, .zip, .gz, .pdf, .woff2]
 

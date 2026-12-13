@@ -10,6 +10,7 @@ from astronous.quality.precheck.config import Mirror
 from astronous.quality.precheck.context import Context
 from astronous.quality.precheck.globs import matches
 from astronous.quality.precheck.model import Check, Item, rejecting, warning
+from astronous.quality.precheck.text import mentions
 
 
 def required_by_mirrors(mirrors: tuple[Mirror, ...], changed: list[str]) -> dict[str, str]:
@@ -35,10 +36,6 @@ def missing_from_selection(required: dict[str, str], requested: frozenset[str] |
     ]
 
 
-def _mentions(name: str, text: str) -> bool:
-    return re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", text) is not None
-
-
 def classify_requested(
     requested: frozenset[str], texts: list[str], declaration: re.Pattern[str]
 ) -> tuple[list[str], list[str]]:
@@ -46,14 +43,10 @@ def classify_requested(
 
     A name found by `declaration` is a real test and appears in neither list.
     """
-    declared: set[str] = set()
-    mentioned: set[str] = set()
-    for text in texts:
-        declared.update(declaration.findall(text))
-        mentioned.update(name for name in requested if _mentions(name, text))
-    absent = sorted(requested - declared - mentioned)
-    only_text = sorted((requested & mentioned) - declared)
-    return absent, only_text
+    declared = {match[1] for text in texts for match in declaration.finditer(text)}
+    undeclared = sorted(requested - declared)
+    only_text = [name for name in undeclared if any(mentions(text, name) for text in texts)]
+    return [name for name in undeclared if name not in only_text], only_text
 
 
 def _unknown_tests(context: Context) -> tuple[list[Item], list[Item]]:

@@ -3,7 +3,6 @@
 Why: a forbidden license or an altered file found after release costs far more than one found at the commit.
 """
 
-from pathlib import Path
 from typing import Any
 
 from astronous.common.errors import ConfigError
@@ -12,7 +11,13 @@ from astronous.quality.precheck.config import Licenses
 from astronous.quality.precheck.context import Context
 from astronous.quality.precheck.globs import select
 from astronous.quality.precheck.model import Check, Item, rejecting
-from astronous.quality.precheck.text import file_sha256
+from astronous.quality.precheck.text import file_sha256, is_linked
+
+_SHAPES = {
+    "files": (dict, "a mapping of path to license and checksum"),
+    "allowed_licenses": (list, "a list"),
+    "forbidden_hashes": (list, "a list"),
+}
 
 
 def asset_problem(path: str, digest: str, manifest: dict[str, Any], licenses: Licenses) -> str | None:
@@ -32,28 +37,45 @@ def asset_problem(path: str, digest: str, manifest: dict[str, Any], licenses: Li
     return None
 
 
-def _load_manifest(root: Path, licenses: Licenses) -> tuple[dict[str, Any], list[Item]]:
-    if licenses.manifest is None or not (root / licenses.manifest).is_file():
-        return {}, []
-    try:
-        manifest = read_yaml(root / licenses.manifest, {})
-    except ConfigError as error:
-        return {}, [Item(licenses.manifest, f"the manifest cannot be read: {error}")]
+def manifest_problem(manifest: object) -> str | None:
+    """Return what is wrong with the shape of a manifest, or `None` when every rule can read it."""
     if not isinstance(manifest, dict):
-        return {}, [Item(licenses.manifest, "the manifest must be a mapping with allowed_licenses and files")]
-    return manifest, []
+        return "the manifest must be a mapping with allowed_licenses and files"
+    for key, (shape, name) in _SHAPES.items():
+        if not isinstance(manifest.get(key), shape | None):
+            return f"`{key}` must be {name}"
+    return None
+
+
+def _load_manifest(context: Context) -> tuple[dict[str, Any] | None, list[Item]]:
+    """Return the manifest, or None when assets cannot be judged, with the problem if that is one."""
+    root, path = context.changes.root, context.config.licenses.manifest
+    if path is None:
+        return None, []
+    if not (root / path).is_file():
+        is_deleted = context.changes.status.get(path) == "D"
+        return None, [Item(path, "the manifest was deleted; restore it")] if is_deleted else []
+    if is_linked(root, path):
+        return None, [Item(path, "the manifest is a link; commit the file itself")]
+    try:
+        manifest = read_yaml(root / path, {})
+    except ConfigError as error:
+        return None, [Item(path, f"the manifest cannot be read: {error}")]
+    problem = manifest_problem(manifest)
+    return (None, [Item(path, problem)]) if problem else (manifest, [])
 
 
 def _asset_items(context: Context) -> list[Item]:
-    licenses = context.config.licenses
-    manifest, problems = _load_manifest(context.changes.root, licenses)
-    if not manifest:
+    licenses, root = context.config.licenses, context.changes.root
+    manifest, problems = _load_manifest(context)
+    if manifest is None:
         return problems
     for path in select(context.changes.status, licenses.asset_globs):
-        digest = file_sha256(context.changes.root / path)
-        reason = asset_problem(path, digest, manifest, licenses) if digest else None
-        if reason:
-            problems.append(Item(path, f"asset refused: {reason}"))
+        if is_linked(root, path):
+            problems.append(Item(path, "asset refused: it is a link; commit the file itself"))
+        elif digest := file_sha256(root / path):
+            reason = asset_problem(path, digest, manifest, licenses)
+            problems += [Item(path, f"asset refused: {reason}")] if reason else []
     return problems
 
 

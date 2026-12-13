@@ -12,9 +12,11 @@ from pathlib import Path
 from astronous.quality.precheck.config import Limits
 from astronous.quality.precheck.git import Git
 from astronous.quality.precheck.globs import matches
-from astronous.quality.precheck.model import Line
+from astronous.quality.precheck.text import Line, is_linked, numbered_lines
 
 _HUNK = re.compile(r"^@@ -\S+ \+(\d+)")
+_ESCAPE = re.compile(rb"\\([0-7]{3}|.)")
+_ESCAPED = {b"a": b"\a", b"b": b"\b", b"t": b"\t", b"n": b"\n", b"v": b"\v", b"f": b"\f", b"r": b"\r"}
 _NUL_PROBE_BYTES = 4096
 
 
@@ -80,17 +82,28 @@ def parse_patch(lines: Iterable[str], max_bytes: int) -> Patch:
 
 
 def _header_path(raw: str, prefix: str) -> str:
-    cleaned = raw.split("\t")[0]
-    return cleaned[len(prefix) :] if cleaned.startswith(prefix) else ""
+    path = _unquoted(raw) if raw.startswith('"') else raw.split("\t")[0]
+    return path.removeprefix(prefix) if path.startswith(prefix) else ""
+
+
+def _unquoted(raw: str) -> str:
+    """Undo the C-style quotes git puts around a path with a quote, a backslash or a control character."""
+
+    def unescape(match: re.Match[bytes]) -> bytes:
+        code = match[1]
+        return bytes([int(code, 8)]) if len(code) == 3 else _ESCAPED.get(code, code)
+
+    data = raw.removeprefix('"').removesuffix('"').encode(errors="surrogateescape")
+    return _ESCAPE.sub(unescape, data).decode(errors="surrogateescape")
 
 
 def read_text(root: Path, path: str, limits: Limits) -> str | None:
-    """Return a file's text, or `None` when it is missing, binary or over the size limit."""
+    """Return a file's text, or `None` when it is missing, behind a link, binary or over the size limit."""
     if path.lower().endswith(limits.binary_suffixes):
         return None
     file = root / path
     try:
-        if not file.is_file() or file.stat().st_size > limits.max_file_bytes:
+        if not file.is_file() or is_linked(root, path) or file.stat().st_size > limits.max_file_bytes:
             return None
         data = file.read_bytes()
     except OSError:
@@ -113,41 +126,52 @@ class Changes:
         return self.patch is not None
 
     def read(self, path: str) -> str:
-        """Return the text of a working-tree file; empty when missing, binary or over the size limit."""
+        """Return the text of a working-tree file; empty when `read_text` does not read it."""
         return read_text(self.root, path, self.limits) or ""
 
     def added_lines(self, path: str) -> list[Line]:
         if self.patch is not None:
             return self.patch.added.get(path, [])
-        return list(enumerate(self.read(path).splitlines(), 1))
+        return numbered_lines(self.read(path))
 
     def removed_lines(self, path: str) -> list[str]:
         return self.patch.removed.get(path, []) if self.patch is not None else []
 
 
-def load_changes(git: Git, limits: Limits, merge_base: str | None) -> Changes:
-    """Describe the change since `merge_base`, or the whole tree when it is `None`."""
-    tree = tuple(path for path in git.tree_paths() if not matches(path, limits.ignored_globs))
-    if merge_base is None:
-        return Changes(git.root, tree, dict.fromkeys(tree, "M"), None, limits)
-    patch = parse_patch(
-        git.stream("diff", "-U0", "--no-renames", "--no-color", merge_base), limits.max_file_bytes
+@dataclass(frozen=True)
+class Listing:
+    """Which files differ from the base, before any content is read."""
+
+    status: Mapping[str, str]
+    untracked: tuple[str, ...]
+
+
+def list_changes(git: Git, limits: Limits, merge_base: str) -> Listing:
+    untracked = tuple(path for path in git.untracked_paths() if _is_kept(path, limits))
+    tracked = {
+        path: letter for path, letter in git.status_since(merge_base).items() if _is_kept(path, limits)
+    }
+    return Listing({**tracked, **dict.fromkeys(untracked, "A")}, untracked)
+
+
+def load_changes(git: Git, limits: Limits, merge_base: str, listing: Listing) -> Changes:
+    """Read the listed change since `merge_base`."""
+    patch = parse_patch(git.patch_since(merge_base), limits.max_file_bytes)
+    created = {path: numbered_lines(read_text(git.root, path, limits) or "") for path in listing.untracked}
+    return Changes(
+        git.root, _tree(git, limits), listing.status, Patch({**patch.added, **created}, patch.removed), limits
     )
-    status = {path: letter for path, letter in _status(git, merge_base).items() if _kept(path, limits)}
-    added = dict(patch.added)
-    for path in (path for path in git.untracked_paths() if _kept(path, limits)):
-        status[path] = "A"
-        added[path] = list(enumerate((read_text(git.root, path, limits) or "").splitlines(), 1))
-    return Changes(git.root, tree, status, Patch(added, patch.removed), limits)
 
 
-def _kept(path: str, limits: Limits) -> bool:
+def load_tree(git: Git, limits: Limits) -> Changes:
+    """Describe the whole tree, as if every line had been added."""
+    tree = _tree(git, limits)
+    return Changes(git.root, tree, dict.fromkeys(tree, "M"), None, limits)
+
+
+def _tree(git: Git, limits: Limits) -> tuple[str, ...]:
+    return tuple(path for path in git.tree_paths() if _is_kept(path, limits))
+
+
+def _is_kept(path: str, limits: Limits) -> bool:
     return not matches(path, limits.ignored_globs)
-
-
-def _status(git: Git, merge_base: str) -> dict[str, str]:
-    status: dict[str, str] = {}
-    for line in git.run("diff", "--name-status", "--no-renames", merge_base).splitlines():
-        letter, _, path = line.partition("\t")
-        status[path] = letter[:1]
-    return status

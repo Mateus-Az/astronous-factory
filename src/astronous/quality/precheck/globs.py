@@ -19,7 +19,7 @@ def _compile(pattern: str) -> re.Pattern[str]:
         else:
             parts.append(_translate(pattern[index]))
             index += 1
-    return re.compile("".join(parts))
+    return re.compile("".join(parts), re.DOTALL)
 
 
 def _translate(character: str) -> str:

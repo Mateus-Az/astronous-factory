@@ -12,7 +12,9 @@ from astronous.quality.precheck.config import Registry
 from astronous.quality.precheck.context import Context
 from astronous.quality.precheck.globs import select
 from astronous.quality.precheck.model import Check, Item, rejecting, warning
-from astronous.quality.precheck.text import line_of, strip_comments
+from astronous.quality.precheck.text import lines_at, mentions, strip_comments
+
+_WORD = re.compile(r"\w+")
 
 
 @dataclass(frozen=True)
@@ -25,7 +27,9 @@ class Declaration:
 def declarations_in(path: str, text: str, registry: Registry) -> list[Declaration]:
     """Find every declared name in one file, ignoring commented-out declarations."""
     clean = strip_comments(text)
-    return [Declaration(m[1], path, line_of(clean, m.start())) for m in registry.declaration.finditer(clean)]
+    matches = list(registry.declaration.finditer(clean))
+    lines = lines_at(clean, (match.start() for match in matches))
+    return [Declaration(match[1], path, line) for match, line in zip(matches, lines, strict=True)]
 
 
 def repeated_declarations(found: list[Declaration]) -> list[Item]:
@@ -42,7 +46,7 @@ def repeated_declarations(found: list[Declaration]) -> list[Item]:
 
 def reference_names(text: str, entry: re.Pattern[str]) -> list[str]:
     """Names listed in a reference file: group 1 of `entry`, which by default is the first field of each line."""
-    return entry.findall(text)
+    return [match[1] for match in entry.finditer(text)]
 
 
 def reference_mismatches(declared: set[str], listed: list[str], reference_path: str) -> list[Item]:
@@ -72,12 +76,21 @@ def split_inherited(items: list[Item], touched: set[str]) -> tuple[list[Item], l
     return own, old
 
 
-def _touched_words(context: Context, registry: Registry, paths: list[str]) -> set[str]:
-    words: set[str] = set()
-    for path in [*paths, *([registry.reference] if registry.reference else [])]:
-        lines = [text for _, text in context.changes.added_lines(path)] + context.changes.removed_lines(path)
-        words.update(re.findall(r"\w+", "\n".join(lines)))
-    return words
+def touched_names(names: set[str], changed_text: str) -> set[str]:
+    """Keep the names that appear in the lines a change added or removed."""
+    words = set(re.findall(r"\w+", changed_text))
+    return {
+        name
+        for name in names
+        if name in words or (not _WORD.fullmatch(name) and mentions(changed_text, name))
+    }
+
+
+def _changed_text(context: Context, registry: Registry, paths: list[str]) -> str:
+    changes = context.changes
+    sources = [*paths, *([registry.reference] if registry.reference else [])]
+    added = [text for path in sources for _, text in changes.added_lines(path)]
+    return "\n".join([*added, *(text for path in sources for text in changes.removed_lines(path))])
 
 
 def _check_registry(context: Context, registry: Registry) -> tuple[list[Item], list[Item], list[Item]]:
@@ -88,7 +101,8 @@ def _check_registry(context: Context, registry: Registry) -> tuple[list[Item], l
     if registry.reference and found:
         listed = reference_names(context.changes.read(registry.reference), registry.reference_name)
         mismatches = reference_mismatches({d.name for d in found}, listed, registry.reference)
-    touched = _touched_words(context, registry, paths)
+    subjects = {item.subject for item in (*repeated, *mismatches)}
+    touched = touched_names(subjects, _changed_text(context, registry, paths)) if subjects else set()
     own_repeats, old_repeats = split_inherited(repeated, touched)
     own_mismatches, old_mismatches = split_inherited(mismatches, touched)
     return own_repeats, own_mismatches, old_repeats + old_mismatches

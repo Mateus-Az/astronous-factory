@@ -4,8 +4,7 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Any
 
-Line = tuple[int, str]
-"""A line number (from 1) and its text."""
+from astronous.quality.precheck.text import printable
 
 
 class State(StrEnum):
@@ -66,12 +65,22 @@ class Check:
 
 def rejecting(rule: str, items: list[Item]) -> Check:
     """A check that rejects the change when it has any item."""
-    return Check(rule, State.REJECTED if items else State.OK, tuple(items))
+    return _check(rule, State.REJECTED, items)
 
 
 def warning(rule: str, items: list[Item]) -> Check:
     """A check that only reports: its items never reject the change."""
-    return Check(rule, State.WARNING if items else State.OK, tuple(items))
+    return _check(rule, State.WARNING, items)
+
+
+def _check(rule: str, state: State, items: list[Item]) -> Check:
+    shown = tuple(
+        replace(
+            item, path=printable(item.path), detail=printable(item.detail), subject=printable(item.subject)
+        )
+        for item in items
+    )
+    return Check(rule, state if items else State.OK, shown)
 
 
 @dataclass(frozen=True)

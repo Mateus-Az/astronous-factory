@@ -4,23 +4,32 @@ Parsing lives here so a rule receives typed values and never reads a file or a p
 """
 
 import re
-from dataclasses import MISSING, dataclass, field, fields
+from dataclasses import MISSING, Field, dataclass, field, fields
 from pathlib import Path
-from typing import Any
+from typing import Any, get_origin
 
 from astronous.common.errors import ConfigError
 from astronous.common.files import read_yaml
 
 DEFAULTS_PATH = Path(__file__).with_name("defaults.yaml")
+_NUMBER = int | float
+_ACCEPTED: dict[Any, Any] = {float: _NUMBER, int: int}
+_EXPECTED = {str: "a text", int: "a whole number, zero or more", _NUMBER: "a number, zero or more"}
 
 
 def _pattern(flags: int = 0) -> Any:
     return field(metadata={"regex": flags})
 
 
+def _name_pattern(flags: int = 0) -> Any:
+    """A pattern whose group 1 is the name it finds."""
+    return field(metadata={"regex": flags, "captures_name": True})
+
+
 @dataclass(frozen=True)
 class Limits:
     max_file_bytes: int
+    git_timeout_s: float
     binary_suffixes: tuple[str, ...]
     ignored_globs: tuple[str, ...]
 
@@ -31,10 +40,11 @@ class Registry:
 
     name: str
     files: tuple[str, ...]
-    declaration: re.Pattern[str] = _pattern(re.MULTILINE)
+    declaration: re.Pattern[str] = _name_pattern(re.MULTILINE)
     reference: str | None = None
     reference_name: re.Pattern[str] = field(
-        default=re.compile(r"^(?!#)(\S+)", re.MULTILINE), metadata={"regex": re.MULTILINE}
+        default=re.compile(r"^(?!#)(\S+)", re.MULTILINE),
+        metadata={"regex": re.MULTILINE, "captures_name": True},
     )
 
 
@@ -76,7 +86,7 @@ class TestCatalog:
     """Where tests are declared, so a requested test that does not exist is caught."""
 
     sources: tuple[str, ...]
-    declaration: re.Pattern[str] = _pattern()
+    declaration: re.Pattern[str] = _name_pattern()
 
 
 @dataclass(frozen=True)
@@ -102,11 +112,16 @@ def load_config(user_file: Path | None = None) -> Config:
     if unknown:
         raise ConfigError(f"unknown configuration key(s) {sorted(unknown)}; see docs/modules/precheck.md")
     return Config(
-        base_candidates=tuple(merged["base_candidates"]),
+        base_candidates=tuple(
+            _checked(name, str, "base_candidates")
+            for name in _entries(merged["base_candidates"], "base_candidates")
+        ),
         limits=_build(Limits, merged["limits"], "limits"),
-        registries=tuple(_build(Registry, raw, "registries") for raw in merged["registries"]),
+        registries=tuple(
+            _build(Registry, raw, "registries") for raw in _entries(merged["registries"], "registries")
+        ),
         layout=_build(Layout, merged["layout"], "layout"),
-        mirrors=tuple(_build(Mirror, raw, "mirrors") for raw in merged["mirrors"]),
+        mirrors=tuple(_build(Mirror, raw, "mirrors") for raw in _entries(merged["mirrors"], "mirrors")),
         licenses=_build(Licenses, merged["licenses"], "licenses"),
         guards=_build(Guards, merged["guards"], "guards"),
         tests=_build(TestCatalog, merged["tests"], "tests"),
@@ -145,21 +160,37 @@ def _build(cls: type, raw: Any, where: str) -> Any:
     return cls(**{name: _convert(known[name], value, where) for name, value in raw.items()})
 
 
-def _convert(item: Any, value: Any, where: str) -> Any:
-    if "regex" in item.metadata:
-        return _compile(value, item.metadata["regex"], f"{where}.{item.name}")
-    if isinstance(value, list):
-        return tuple(value)
+def _entries(value: Any, place: str) -> list[Any]:
+    """Refuse anything but a list. Read letter by letter, a lone text would switch a rule off in silence."""
+    if not isinstance(value, list):
+        raise ConfigError(f"{place}: expected a list, got {type(value).__name__}")
     return value
 
 
-def _compile(value: Any, flags: int, where: str) -> Any:
-    if isinstance(value, list):
-        return tuple(_compile_one(text, flags, where) for text in value)
-    return _compile_one(value, flags, where)
+def _convert(item: Field[Any], value: Any, where: str) -> Any:
+    place = f"{where}.{item.name}"
+    if get_origin(item.type) is tuple:
+        return tuple(_convert_one(item, entry, place) for entry in _entries(value, place))
+    return None if value is None and item.default is None else _convert_one(item, value, place)
 
 
-def _compile_one(text: Any, flags: int, where: str) -> re.Pattern[str]:
+def _convert_one(item: Field[Any], value: Any, place: str) -> Any:
+    if "regex" not in item.metadata:
+        return _checked(value, _ACCEPTED.get(item.type, str), place)
+    pattern = _compile(value, item.metadata["regex"], place)
+    if item.metadata.get("captures_name") and not pattern.groups:
+        raise ConfigError(f"{place}: the pattern needs one group that captures the name")
+    return pattern
+
+
+def _checked(value: Any, accepted: Any, place: str) -> Any:
+    is_negative = isinstance(value, int | float) and value < 0
+    if isinstance(value, bool) or not isinstance(value, accepted) or is_negative:
+        raise ConfigError(f"{place}: {value!r} is not {_EXPECTED[accepted]}")
+    return value
+
+
+def _compile(text: Any, flags: int, where: str) -> re.Pattern[str]:
     try:
         return re.compile(text, flags)
     except (re.error, TypeError) as error:

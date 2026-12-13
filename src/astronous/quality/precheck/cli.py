@@ -45,6 +45,8 @@ def parse_tests(raw: str | None) -> tuple[str, ...] | None:
     if loaded is None:
         raise ConfigError(f"{raw[1:]} does not exist or is empty; list the tests or drop --tests")
     names = loaded.get("tests", []) if isinstance(loaded, dict) else loaded
+    if not isinstance(names, list):
+        raise ConfigError(f"{raw[1:]} must hold a list of test names, or a mapping with a `tests` list")
     return tuple(str(name) for name in names)
 
 
@@ -80,7 +82,7 @@ def main(argv: Sequence[str] | None = None, environ: Mapping[str, str] = os.envi
             Request(args.worktree, args.base, parse_tests(args.tests), args.full), config, clock.system_clock
         )
         _store(verdict, args, environ)
-    except AstronousError as error:
+    except (AstronousError, OSError) as error:
         print(f"precheck: {error}", file=sys.stderr)
         return EXIT_CODES[Outcome.ERROR]
     print(render_json(verdict) if args.format == "json" else render_lines(verdict))

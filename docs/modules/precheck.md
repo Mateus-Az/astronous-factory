@@ -13,17 +13,18 @@ rule on the added and removed lines. A rule gives `ok`, `warning` or `rejected`;
 | `layout_contract` | A shader reuses a `(set, binding)` under the same `#if`, or a push-constant block passes the limit |
 | `mirror_tests` | A changed file obliges a test that `--tests` leaves out; `required_tests` lists them |
 | `unknown_test` | A requested test is declared in no test source (`undeclared_test` warns if only mentioned) |
-| `license_integrity` | An asset has no manifest entry, another checksum or a license not allowed; a notice names a forbidden license |
+| `license_integrity` | An asset is a link, or has no manifest entry, another checksum or a license not allowed; the change deleted the manifest; a notice names a forbidden license |
 | `conflict_marker` | An added line starts with `<<<<<<<`, `>>>>>>>` or `|||||||` |
 | `protected_file`, `focused_test`, `disabled_test` | A protected file changed; a test was focused or switched off without `reason:` (`test_integrity` warns when a test file loses assertions) |
 
-The verdict carries a `stamp`: a hash of the commit, merge base and changed files. `--verify` exits 3 when the tree
-no longer matches, so a verdict is never trusted after another branch landed.
+The verdict carries a `stamp`: a hash of the commit, merge base and changed files, taken before any content is read. `--verify`
+exits 3 when the tree no longer matches, so a verdict is never trusted after another branch landed or a file was edited meanwhile.
+The user's Git settings and the variables of a Git hook do not change the result.
 
 ## Configuration
 
 Defaults ship in `defaults.yaml`. Your file (`$ASTRONOUS_HOME/config/precheck.yaml`, or `--config`) replaces keys inside
-a section and lists whole; unknown keys are refused.
+a section and lists whole; unknown keys and values of the wrong type are refused.
 
 ```yaml
 registries:
@@ -44,6 +45,7 @@ clock)` and `is_current(stored, worktree, config)`. Exit codes: 0 approved, 1 re
 The verdict is also stored as JSON in `$ASTRONOUS_HOME/precheck/<worktree>.json` (or `--output`).
 
 ## Limits
-- Comments are C-style only; a file over `limits.max_file_bytes` or with a binary suffix is not read.
+- Comments are C-style only; a file over `limits.max_file_bytes`, with a binary suffix or behind a symbolic link is not read.
+- Each Git command may take `limits.git_timeout_s`; after that the verdict is `error`.
 - Layout sizes cover basic GLSL types in std430; a block with a struct member is not measured.
 - `--full` reads one file at a time but lists every path; it checks that a mirrored test is selected, not that two layouts agree.

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from astronous.quality.precheck.context import Context
 from astronous.quality.precheck.globs import select
 from astronous.quality.precheck.model import Check, Item, rejecting
-from astronous.quality.precheck.text import line_of, strip_comments
+from astronous.quality.precheck.text import lines_at, strip_comments
 
 _LAYOUT = re.compile(r"layout\s*\(([^)]*)\)")
 _PUSH_BLOCK = re.compile(r"\s*uniform\s+\w+\s*\{(.*?)\}", re.DOTALL)
@@ -85,8 +85,8 @@ def layout_problems(path: str, source: str, push_limit: int) -> list[Item]:
     branches = branch_per_line(text)
     seen: list[Binding] = []
     items: list[Item] = []
-    for match in _LAYOUT.finditer(text):
-        line = line_of(text, match.start())
+    matches = list(_LAYOUT.finditer(text))
+    for match, line in zip(matches, lines_at(text, (item.start() for item in matches)), strict=True):
         arguments = match[1]
         if (binding := _binding(arguments, line)) is not None:
             items += _repeat(path, binding, seen, branches)
