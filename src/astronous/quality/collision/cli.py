@@ -58,6 +58,10 @@ def report_file() -> Path:
 
 
 def _scan_all(options: argparse.Namespace, settings: Settings) -> Report:
+    if not options.branches.is_file():
+        raise ConfigError(
+            f"{options.branches} does not exist; pass a YAML or JSON mapping of branch names to worktree paths"
+        )
     branches = parse_branches(read_yaml(options.branches))
     # Each incremental scan builds on the last report, so two at once would drop what one of them found.
     with exclusive_lock(report_file().with_suffix(".lock")):

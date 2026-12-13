@@ -41,7 +41,7 @@ report = scan(branches, settings, changed={"cart"}, previous=report)
 plan = plan_notices(report, delivered, settings.notice_severity)   # plan.send, plan.close; the caller delivers and stores
 ```
 
-Command: `python -m astronous.quality.collision scan --branches branches.yaml [--changed cart] [--json]`, or `pair PATH_A PATH_B`. `scan` keeps its report in `$ASTRONOUS_HOME/collision/last.json`; scans at the same time wait for each other. Exit code: 1 collision found, 2 something was not checked, 0 clean.
+Command: `python -m astronous.quality.collision scan --branches branches.yaml [--changed cart] [--json]` (`branches.yaml` maps each name to a worktree path or to `{path, ref}`), or `pair PATH_A PATH_B`. `scan` keeps its report in `$ASTRONOUS_HOME/collision/last.json`; scans at the same time wait for each other. Exit code: 1 collision found, 2 something was not checked, 0 clean.
 
 ## Limits
 

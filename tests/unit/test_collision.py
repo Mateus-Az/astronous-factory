@@ -542,6 +542,13 @@ class CommandLineTest(RepositoryTest):
         self.assertEqual(code, 2)
         self.assertIn("branch 'a' needs a path", output)
 
+    def test_missing_branches_file_names_path_and_what_to_do(self) -> None:
+        missing = self.root / "nope.yaml"
+        code, output = self.run_main("scan", "--branches", missing)
+        self.assertEqual(code, 2)
+        self.assertIn(str(missing), output)
+        self.assertIn("does not exist", output)
+
     def test_malformed_stored_report_is_refused(self) -> None:
         with self.assertRaises(StateError):
             Report.from_dict({"collisions": [{}], "unchecked": [], "branches": {}})
