@@ -521,6 +521,12 @@ class CommandLineTest(Workspace):
     def test_replay_moment_must_be_a_real_number(self) -> None:
         self.assertEqual(self.run_command("summary", "--root", str(self.root), "--now", "nan")[0], 1)
 
+    def test_empty_summary_prints_dashes_instead_of_none(self) -> None:
+        code, text = self.run_command("summary", "--root", str(self.root), "--no-write")
+        self.assertEqual(code, 0)
+        self.assertNotIn("None", text)
+        self.assertIn("first pass -", text)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -15,9 +15,16 @@ def render_summary(summary: dict[str, Any]) -> str:
         "Bottleneck: " + (f"{bottleneck['stage']}: {bottleneck['reason']}" if bottleneck else "none")
     )
     quality = summary["quality"]
+    first_pass = "-" if quality["first_pass_pct"] is None else f"{quality['first_pass_pct']}%"
+    rework = "-" if quality["rework_pct"] is None else f"{quality['rework_pct']}%"
+    build_cost = (
+        "-"
+        if quality["build_minutes_per_delivery"] is None
+        else f"{quality['build_minutes_per_delivery']} min/delivery"
+    )
     lines.append(
-        f"Quality: first pass {quality['first_pass_pct']}%, rework {quality['rework_pct']}%, "
-        f"throughput {quality['throughput_per_hour']}/h, build cost {quality['build_minutes_per_delivery']} min/delivery"
+        f"Quality: first pass {first_pass}, rework {rework}, "
+        f"throughput {quality['throughput_per_hour']}/h, build cost {build_cost}"
     )
     lines.append(f"Delivery to integration, minutes: {_spread_text(summary['integration_wait_minutes'])}")
     if summary["warnings"] or summary["discarded"] or summary["incomplete"]:
