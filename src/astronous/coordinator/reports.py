@@ -1,12 +1,17 @@
 """What the web page shows besides the present situation: quota, cost and how reviewers do. Measures nothing itself."""
 
+import json
 import sqlite3
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 from astronous.common.files import read_json
+from astronous.coordinator.active import Active
 from astronous.coordinator.errors import not_found
+from astronous.coordinator.rows import REQUEST
+from astronous.engine.actions import ActionKind
+from astronous.observability.spending import AgentJob, read_tokens, summarize_spending
 
 _HOUR_S = 3600
 _DAY_S = 86400
@@ -14,8 +19,8 @@ _LATEST = 1000
 """Reviews that count, newest first, so that the cost does not grow with the age of the factory."""
 
 
-def read_report(connection: sqlite3.Connection, home: Path, name: str) -> dict[str, Any]:
-    """Return one report.
+def read_report(connection: sqlite3.Connection, home: Path, active: Active, name: str) -> dict[str, Any]:
+    """Return one report. Without a usage summary, the cost report counts the tokens of the jobs in the database.
 
     Raises:
         RefusalError: There is no such report, or nothing was measured for it yet.
@@ -28,6 +33,8 @@ def read_report(connection: sqlite3.Connection, home: Path, name: str) -> dict[s
         measured = read_json(home / "usage" / file, None)
         if isinstance(measured, Mapping):
             return describe(measured)
+        if name == "cost" and (spent := _spending(connection, active)):
+            return spent
     raise not_found(f"a report {name}")
 
 
@@ -66,6 +73,54 @@ def _costs(groups: Mapping[str, Any]) -> list[dict[str, Any]]:
         {"id": name, "cost": group["cost_usd"], "tokens": group["fresh_tokens"]}
         for name, group in groups.items()
     ]
+
+
+def _spending(connection: sqlite3.Connection, active: Active) -> dict[str, Any] | None:
+    """Return the tokens of every agent job that ran and ended, or nothing when there is none."""
+    # LIMIT: reads every such job on each request; keep running totals when this takes too long to answer.
+    rows = connection.execute(
+        """
+        SELECT jobs.account, jobs.status, jobs.result, jobs.started_at,
+          json_extract(jobs.spec, '$.provider') AS provider, json_extract(jobs.spec, '$.model') AS model,
+          json_extract(jobs.spec, '$.role') AS role, subjects.id AS subject, subjects.kind, subjects.project,
+          subjects.stage, json_extract(subjects.record, '$.request.round') AS round
+        FROM jobs JOIN subjects ON subjects.id = jobs.subject
+        WHERE jobs.kind = ? AND jobs.started_at > 0 AND jobs.ended_at > 0 AND jobs.cause <> 'launch'
+        """,
+        (ActionKind.START_AGENT,),
+    )
+    since, jobs = None, []
+    for row in rows:
+        since = row["started_at"] if since is None else min(since, row["started_at"])
+        jobs.append(_agent_job(row, active))
+    if not jobs:
+        return None
+    return {
+        "source": "database",
+        "currency": "USD",
+        "total": None,
+        "since": since,
+        "is_partial": True,
+        **summarize_spending(jobs, active.configuration.providers),
+    }
+
+
+def _agent_job(row: sqlite3.Row, active: Active) -> AgentJob:
+    is_request = row["kind"] == REQUEST
+    # LIMIT: a request of a project that left the configuration never counts as cancelled.
+    state = active.states.get(row["project"])
+    result = json.loads(row["result"]) if row["result"] else {}
+    return AgentJob(
+        provider=row["provider"],
+        account=row["account"],
+        model=row["model"],
+        role=row["role"],
+        request=row["subject"] if is_request else "",
+        rounds=row["round"] or 1,
+        has_failed=row["status"] != "finished",
+        is_cancelled=is_request and state is not None and row["stage"] == state.roles.cancelled,
+        tokens=read_tokens(result.get("usage")),
+    )
 
 
 def _reviewers(connection: sqlite3.Connection) -> list[dict[str, Any]]:

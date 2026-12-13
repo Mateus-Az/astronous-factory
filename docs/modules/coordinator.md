@@ -62,6 +62,22 @@ are the coordinator's, so count from its `now`.
 `GET /v1/reports/{quota,cost,quality}` gives the [panel](panel.md) what was measured: the last forecast and summary of
 [usage](usage.md), and how the reviews of this factory went. A report nobody measured is 404 and not zero.
 
+Without a usage summary, `reports/cost` answers from the database (`"source": "database"`, computed by
+`astronous.observability.spending`) with the tokens of every agent job that ran and ended:
+
+- by `providers`, `accounts`, `models` and `roles`; `tokens` is input, output and cache writes, `cache_read` is apart;
+- `requests`: the rounds and tokens of each (the 100 most expensive are listed; count and mean cover all);
+- `without_delivery`: the tokens of failed or lost jobs and of cancelled requests, each job once, and their share.
+
+No price is known there: `cost` and `total` are null. `tokens` is null, shown as "no reading", where no job reported a count;
+a job without one adds nothing and is counted in `jobs_without_reading`, so totals and shares are then lower bounds or partial.
+The counts are the `usage` object the [adapter](adapters.md) picked from the output of the agent, under `input_tokens` or
+`prompt_tokens`, `output_tokens` or `completion_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`,
+`cached_input_tokens` (part of the input), or else `total_tokens` or `tokens`. An adapter keeps the last such event of a run.
+
+LIMIT: each answer reads every agent job; keep running totals when that takes too long. A request of a project that left the
+configuration does not count as cancelled.
+
 ## API
 
 `service.serve(loaded, home, stop)` runs until the event `stop` is set. State lives in `$ASTRONOUS_HOME`: `state.db`, `evidence/`, `attachments/`,

@@ -235,7 +235,7 @@ class OperatorRoutes:
         )
 
     def show_report(self, call: Call, name: str) -> Reply:
-        return Reply(200, self._read(read_report, self._runtime.home, name))
+        return Reply(200, self._read(read_report, self._runtime.home, self._runtime.active, name))
 
     def list_events(self, call: Call) -> Reply:
         """Return the decisions after `after`, waiting for the first one if there is none yet."""
