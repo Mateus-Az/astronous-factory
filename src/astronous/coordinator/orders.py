@@ -1,0 +1,142 @@
+"""The rows of `jobs`, as they are written when the engine orders something. `jobs` ends them."""
+
+import sqlite3
+from collections.abc import Container, Mapping
+from dataclasses import dataclass
+
+from astronous.common.errors import StateError
+from astronous.coordinator.rows import SubjectRow, dump, select_facts
+from astronous.coordinator.store import Change
+from astronous.engine.actions import Action, ActionKind
+
+HELD = 1e17
+"""`not_before` of a job that nobody may claim until the decision behind it is on the disk."""
+
+
+@dataclass
+class Order:
+    """One action while it is carried out."""
+
+    change: Change
+    action: Action
+    project: str
+    rank: int
+    row: SubjectRow | None = None
+
+
+def choose_machine(order: Order, configured: Container[str]) -> str:
+    """Pick where a job without an offer runs: where its subject is, or where the work was done last."""
+    kind, _, name = order.action.subject.partition("/")
+    if kind == "machine":
+        return name
+    found = order.action.arguments.get("facts")
+    facts = found.values() if isinstance(found, Mapping) else ()
+    named = [str(fact["evidence"]) for fact in facts if isinstance(fact, Mapping)]
+    query = (
+        "SELECT machines.id FROM machines LEFT JOIN jobs ON jobs.machine = machines.id AND jobs.subject = ? "
+        "WHERE machines.lease_until > ? GROUP BY machines.id ORDER BY max(jobs.created_at) DESC, machines.id"
+    )
+    rows = order.change.connection.execute(query, (order.action.subject, order.change.now))
+    live = [row["id"] for row in rows if row["id"] in configured]
+    if not live:
+        raise StateError("no machine is connected")
+    return next((machine for machine in named if machine in live), live[0])
+
+
+def release_held(change: Change) -> None:
+    """Let workers claim the jobs that waited for the disk. Call it only when their decision is durable."""
+    rows = change.connection.execute(
+        "SELECT key, machine FROM jobs WHERE status = 'queued' AND not_before = ?", (HELD,)
+    )
+    held = rows.fetchall()
+    change.connection.executemany(
+        "UPDATE jobs SET not_before = 0 WHERE key = ?", [(row["key"],) for row in held]
+    )
+    change.machines |= {row["machine"] for row in held}
+
+
+def exists(connection: sqlite3.Connection, key: str) -> bool:
+    return connection.execute("SELECT 1 FROM jobs WHERE key = ?", (key,)).fetchone() is not None
+
+
+def insert_job(
+    order: Order,
+    status: str,
+    *,
+    spec: str = "",
+    machine: str = "",
+    reason: str = "",
+    not_before: float = 0.0,
+    ended_at: float = 0.0,
+) -> None:
+    action = order.action
+    slot, entry, basis, number = split_key(action)
+    offer = action.arguments.get("offer")
+    offer = offer if isinstance(offer, Mapping) else {}
+    order.change.connection.execute(
+        "INSERT INTO jobs (key, subject, kind, slot, entry, basis, number, project, machine, account, offer, uses, "
+        "status, rank, spec, reason, not_before, created_at, ended_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            action.key,
+            action.subject,
+            str(action.kind),
+            slot,
+            entry,
+            basis,
+            number,
+            order.project,
+            machine,
+            str(offer.get("account", "")),
+            str(offer.get("id", "")),
+            dump(action.arguments.get("uses") or {}),
+            status,
+            order.rank,
+            spec,
+            reason,
+            not_before,
+            order.change.now,
+            ended_at,
+        ),
+    )
+
+
+def split_key(action: Action) -> tuple[str, int, str, int]:
+    """Read slot, entry, basis and number back from a key: `<subject>/<slot>/e<entry>/<basis>/a<number>`."""
+    slot, entry, basis, number = action.key.removeprefix(f"{action.subject}/").rsplit("/", 3)
+    return slot, int(entry[1:]), basis, int(number[1:])
+
+
+def read_base(connection: sqlite3.Connection, project: str) -> str:
+    key = f"project/{project}/base.commit"
+    fact = select_facts(connection, [key]).get(key)
+    return str(fact.value) if fact else ""
+
+
+def find_session(connection: sqlite3.Connection, action: Action) -> str:
+    """Return the conversation to go on with: only the same machine and account can open it again."""
+    offer = action.arguments.get("offer")
+    if action.kind is not ActionKind.START_AGENT or not isinstance(offer, Mapping):
+        return ""
+    row = connection.execute(
+        "SELECT session, machine, account FROM jobs WHERE subject = ? AND slot = ? AND session <> '' "
+        "ORDER BY created_at DESC LIMIT 1",
+        (action.subject, split_key(action)[0]),
+    ).fetchone()
+    is_same_place = row and (row["machine"], row["account"]) == (offer["machine"], offer["account"])
+    return str(row["session"]) if is_same_place else ""
+
+
+def describe_switch(connection: sqlite3.Connection, action: Action) -> str:
+    """Say that a task leaves its account, and why, because its whole context has to be paid for again."""
+    offer = action.arguments.get("offer")
+    if action.kind is not ActionKind.START_AGENT or not isinstance(offer, Mapping):
+        return ""
+    row = connection.execute(
+        "SELECT account, cause FROM jobs WHERE subject = ? AND slot = ? AND account <> '' "
+        "ORDER BY created_at DESC LIMIT 1",
+        (action.subject, split_key(action)[0]),
+    ).fetchone()
+    if not row or row["account"] == offer["account"]:
+        return ""
+    return f"; switched from {row['account']} to {offer['account']} ({row['cause'] or 'still open'}), without its context"

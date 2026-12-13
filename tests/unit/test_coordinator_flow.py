@@ -1,0 +1,296 @@
+"""Requests that travel the whole default flow through the real tables, with a scripted worker at the other end."""
+
+import hashlib
+import io
+import unittest
+from typing import Any
+
+from astronous.coordinator.api import Role
+from astronous.coordinator.ledger import read_record
+from astronous.coordinator.planning import Decision, repeat
+from astronous.engine.records import decode_facts, decode_state, encode
+from tests.unit.test_coordinator_world import (
+    BASE,
+    FLOW,
+    GRACE,
+    LEASE,
+    Worker,
+    World,
+    WorldTest,
+    commit,
+    make_configuration,
+)
+
+APPROVED = {"verdict": "approve", "findings": []}
+REJECTED = {"verdict": "changes", "findings": [{"claim": "the total is wrong", "file": "cart.py"}]}
+
+
+def observe_base(worker: Worker, value: str = BASE) -> None:
+    worker.sync(facts=[{"key": "project/web-shop/base.commit", "value": value}])
+
+
+def observe_merged(worker: Worker, subject: str, head: str) -> None:
+    worker.sync(facts=[{"key": f"{subject}/git.merged", "value": True, "basis": head}])
+
+
+def only_job(test: unittest.TestCase, world: World, worker: Worker) -> dict[str, Any]:
+    world.run()
+    jobs = worker.claim()
+    test.assertEqual(len(jobs), 1, [job["key"] for job in jobs])
+    return jobs[0]
+
+
+def deliver(test: unittest.TestCase, world: World, worker: Worker, head: str) -> None:
+    """Take a request through build, gate and review."""
+    worker.finish(
+        only_job(test, world, worker), commit=head, output={"status": "delivered"}, session="talk-1"
+    )
+    worker.finish(only_job(test, world, worker))
+    worker.finish(only_job(test, world, worker), output=APPROVED)
+    world.run()
+
+
+def store_shots(world: World) -> list[dict[str, Any]]:
+    """Upload one picture per variant, as a worker does before its result."""
+    found = []
+    for variant in ("wide", "narrow"):
+        content = variant.encode()
+        sha256 = hashlib.sha256(content).hexdigest()
+        world.runtime.blobs.save(sha256, io.BytesIO(content), len(content))
+        found.append({"name": f"{variant}.png", "variant": variant, "sha256": sha256, "size": len(content)})
+    return found
+
+
+class WholePathTest(WorldTest):
+    def setUp(self) -> None:
+        super().setUp()
+        self.world = self.make_world()
+        self.worker = self.world.join()
+        observe_base(self.worker)
+
+    def reach_approval(self) -> str:
+        """Take one request to the question a person answers; return the batch."""
+        self.request = self.world.request("cart")
+        deliver(self, self.world, self.worker, commit(1))
+        assemble = only_job(self, self.world, self.worker)
+        self.assertEqual(assemble["spec"]["kind"], "assemble")
+        self.assertEqual(assemble["spec"]["members"][0]["commit"], commit(1))
+        self.worker.finish(assemble, commit=commit(9))
+        self.worker.finish(only_job(self, self.world, self.worker))
+        shots = only_job(self, self.world, self.worker)
+        self.worker.finish(shots, evidence=store_shots(self.world))
+        self.world.run()
+        return str(assemble["spec"]["subject"])
+
+    def answer(self, value: str, **changes: Any) -> Any:
+        question = self.world.ask("GET", "questions")["items"][0]
+        path = f"questions/{question['id'].replace('/', '%2F')}/answer"
+        body = {"answer": value, "by": "owner", "basis": question["basis"], **changes}
+        return self.world.call(Role.OPERATOR, "POST", path, body)
+
+    def test_a_request_reaches_main_only_by_proof_from_git(self) -> None:
+        batch = self.reach_approval()
+        self.assertEqual(self.world.stage(self.request), "approval")
+        self.assertEqual(len(self.world.ask("GET", "questions")["items"][0]["evidence"]), 2)
+        self.assertEqual(self.answer("approve").status, 200)
+        self.world.run()
+        self.world.reach_disk()
+        merge = only_job(self, self.world, self.worker)
+        place = merge["spec"]["workspace"]
+        self.assertEqual(
+            (place["branch"], place["start_commit"], place["expected_base"]), ("main", commit(9), BASE)
+        )
+        self.worker.finish(merge)
+        self.world.run()
+        self.assertEqual(self.world.stage(batch), "merge")
+        observe_merged(self.worker, batch, commit(9))
+        observe_merged(self.worker, self.request, commit(1))
+        self.world.run()
+        self.assertEqual((self.world.stage(batch), self.world.stage(self.request)), ("main", "main"))
+
+    def test_every_decision_can_be_explained_and_repeated(self) -> None:
+        self.reach_approval()
+        rules = [item["rule"] for item in self.world.ask("GET", "requests/cart/explain")["items"]]
+        for rule in ("R6", "R7", "R16", "R15", "R17", "R20"):
+            self.assertIn(rule, rules)
+        repeated = 0
+        for row in self.world.rows("SELECT id FROM journal"):
+            with self.world.runtime.store.database.read() as connection:
+                record = read_record(connection, row["id"])
+            for item in record["decisions"]:
+                state = decode_state(encode({"subjects": [item["subject"]], "reserved": item["reserved"]}))
+                decision = Decision(
+                    state.subjects[0], item["flow"], state.reserved, decode_facts(encode(item["facts"])), ()
+                )
+                self.assertEqual(encode(repeat(decision, FLOW, record["now"])), encode(item["actions"]))
+                repeated += 1
+        self.assertGreater(repeated, 10)
+
+    def test_answer_is_bound_to_the_commit_shown(self) -> None:
+        batch = self.reach_approval()
+        self.world.runtime.store.change(
+            lambda change: change.connection.execute(
+                "UPDATE subjects SET commit_id = ? WHERE id = ?", (commit(10), batch)
+            )
+        )
+        reply = self.answer("approve")
+        self.assertEqual((reply.status, reply.body["error"]["code"]), (409, "stale_question"))
+        self.assertEqual(self.world.rows("SELECT 1 FROM jobs WHERE kind = 'merge'"), [])
+
+    def test_only_the_named_people_approve(self) -> None:
+        self.reach_approval()
+        self.assertEqual(self.answer("approve", by="somebody").status, 403)
+        self.assertEqual(self.answer("perhaps").status, 400)
+
+    def test_rejected_batch_sends_its_requests_back_with_the_reason(self) -> None:
+        batch = self.reach_approval()
+        self.assertEqual(self.answer("reject", note="the button is hidden").status, 200)
+        build = only_job(self, self.world, self.worker)
+        self.assertEqual(self.world.stage(batch), "closed")
+        self.assertEqual(build["spec"]["role"], "builder")
+        self.assertIn("the button is hidden", str(build["spec"]["input"]["findings"]))
+
+    def test_moved_base_voids_the_approval(self) -> None:
+        batch = self.reach_approval()
+        observe_base(self.worker, "c" * 40)
+        self.world.run()
+        self.assertEqual((self.world.stage(batch), self.world.stage(self.request)), ("batch", "batch"))
+        self.assertEqual(self.answer("approve").status, 409)
+
+    def test_missing_variant_is_a_failed_try_and_not_a_pass(self) -> None:
+        self.world.request("cart")
+        deliver(self, self.world, self.worker, commit(1))
+        self.worker.finish(only_job(self, self.world, self.worker), commit=commit(9))
+        self.worker.finish(only_job(self, self.world, self.worker))
+        shots = only_job(self, self.world, self.worker)
+        self.worker.finish(shots, evidence=store_shots(self.world)[:1])
+        self.world.run()
+        job = self.world.rows("SELECT status, cause, reason FROM jobs WHERE key = ?", shots["key"])[0]
+        self.assertEqual((job["status"], job["cause"]), ("failed", "invalid_output"))
+        self.assertIn("narrow", job["reason"])
+        self.assertEqual(self.world.ask("GET", "questions")["items"], [])
+
+
+class ReturnedWorkTest(WorldTest):
+    def setUp(self) -> None:
+        super().setUp()
+        self.world = self.make_world()
+        self.worker = self.world.join()
+        observe_base(self.worker)
+
+    def test_findings_reach_the_next_builder_in_the_same_conversation(self) -> None:
+        self.world.request("cart")
+        build = only_job(self, self.world, self.worker)
+        self.worker.finish(build, commit=commit(1), output={"status": "delivered"}, session="talk-1")
+        self.worker.finish(only_job(self, self.world, self.worker))
+        self.worker.finish(only_job(self, self.world, self.worker), output=REJECTED)
+        job = only_job(self, self.world, self.worker)
+        again = job["spec"]
+        self.assertEqual((again["session"], again["input"]["round"]), ("talk-1", 2))
+        self.assertEqual(again["workspace"]["start_commit"], commit(1))
+        self.assertIn("the total is wrong", str(again["input"]["findings"]))
+        self.worker.finish(job, commit=commit(2), output={"status": "delivered"})
+        self.worker.finish(only_job(self, self.world, self.worker))
+        # The verdict on the first commit says nothing about the second one.
+        self.assertEqual(only_job(self, self.world, self.worker)["spec"]["role"], "code")
+
+    def test_failed_check_returns_the_work_and_a_crash_does_not(self) -> None:
+        subject = self.world.request("cart")
+        build = only_job(self, self.world, self.worker)
+        self.worker.finish(build, commit=commit(1), output={"status": "delivered"})
+        self.worker.finish(only_job(self, self.world, self.worker), "crash")
+        self.world.run()
+        self.assertEqual(self.world.stage(subject), "gate")
+        self.world.now += 61
+        self.worker.sync()
+        check = only_job(self, self.world, self.worker)
+        self.worker.finish(check, "exit", output={"reason": "two tests fail"})
+        again = only_job(self, self.world, self.worker)["spec"]
+        self.assertEqual(again["role"], "builder")
+        self.assertIn("two tests fail", str(again["input"]["findings"]))
+
+    def test_blocked_builder_asks_a_person_and_goes_on_with_the_answer(self) -> None:
+        subject = self.world.request("cart")
+        build = only_job(self, self.world, self.worker)
+        self.worker.finish(build, output={"status": "blocked", "question": "which currency?"})
+        self.world.run()
+        self.assertEqual(self.world.stage(subject), "escalated")
+        question = self.world.ask("GET", "questions")["items"][0]
+        self.assertIn("which currency?", question["text"])
+        path = f"questions/{question['id'].replace('/', '%2F')}/answer"
+        body = {"answer": "retry", "by": "maintainer", "basis": question["basis"], "note": "euro"}
+        self.assertEqual(self.world.call(Role.OPERATOR, "POST", path, body).status, 200)
+        self.assertEqual(self.world.call(Role.OPERATOR, "POST", path, body).status, 200)
+        self.assertIn("euro", str(only_job(self, self.world, self.worker)["spec"]["input"]["findings"]))
+
+    def test_cancelled_request_stops_its_agent_first(self) -> None:
+        subject = self.world.request("cart")
+        job = only_job(self, self.world, self.worker)
+        version = self.world.ask("GET", "requests/cart")["version"]
+        self.world.ask("POST", "requests/cart/cancel", {"version": version, "reason": "not needed"})
+        self.world.run()
+        self.assertEqual(self.world.stage(subject), "build")
+        stop = self.worker.sync()["stop"]
+        self.assertEqual([item["token"] for item in stop], [job["token"]])
+        self.worker.finish(job, "stopped")
+        self.world.run()
+        self.assertEqual(self.world.stage(subject), "cancelled")
+        self.assertEqual(self.world.runtime.memory.pools.used(), {})
+
+    def test_dependent_request_waits_for_main(self) -> None:
+        first = self.world.request("cart")
+        second = self.world.request("checkout", depends_on=["cart"])
+        self.world.run()
+        self.assertEqual(self.world.stage(second), "queue")
+        self.worker.claim()
+        self.world.runtime.store.change(
+            lambda change: (
+                change.connection.execute(
+                    "UPDATE subjects SET stage = 'main', ended = 1 WHERE id = ?", (first,)
+                ),
+                change.facts.update({f"{first}/ended"}),
+            )
+        )
+        self.world.run()
+        self.assertEqual(self.world.stage(second), "build")
+
+
+class UnknownBaseTest(WorldTest):
+    def test_nothing_starts_before_the_base_commit_is_known(self) -> None:
+        world = World(self.folder, make_configuration(self.folder), knows_base=False)
+        self.addCleanup(lambda: world.stop())
+        worker = world.join()
+        world.request("cart")
+        world.run()
+        self.assertEqual(worker.claim(), [])
+        self.assertIn("base commit", world.ask("GET", "requests/cart/explain")["items"][-1]["reason"])
+        observe_base(worker)
+        self.assertEqual(only_job(self, world, worker)["spec"]["workspace"]["start_commit"], BASE)
+
+
+class LostMachineTest(WorldTest):
+    def test_expired_lease_returns_work_to_queue(self) -> None:
+        world = self.make_world()
+        worker = world.join()
+        world.request("cart")
+        job = only_job(self, world, worker)
+        world.now += LEASE + GRACE - 1
+        world.run()
+        self.assertEqual(
+            world.rows("SELECT status FROM jobs WHERE key = ?", job["key"])[0]["status"], "leased"
+        )
+        other = world.join("machine-b")
+        world.now += 1
+        world.run()
+        before = world.rows("SELECT * FROM jobs WHERE key = ?", job["key"])
+        self.assertEqual(before[0]["status"], "lost")
+        late = worker.finish(job, commit=commit(1), output={"status": "delivered"})
+        self.assertEqual([item["key"] for item in late["refused"]], [job["key"]])
+        self.assertEqual(world.rows("SELECT * FROM jobs WHERE key = ?", job["key"]), before)
+        world.now += 61
+        other.sync()
+        self.assertEqual(only_job(self, world, other)["spec"]["role"], "builder")
+
+
+if __name__ == "__main__":
+    unittest.main()

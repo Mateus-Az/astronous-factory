@@ -1,0 +1,68 @@
+# coordinator
+
+Package `astronous.coordinator`. Keeps the state in SQLite, hands out leased work and answers the local API. One process, one writing
+thread. What happens next is decided by `engine`. The coordinator never starts a program and never connects to a machine: workers call
+it, and Git, builds and captures are jobs.
+
+## How it works
+
+1. **Cycle.** Take the subjects that are due, collect their facts, call `engine.decide`, and store the record, the moves and the jobs in
+   one transaction. A crash leaves all of it or none. When nothing changed, nothing is written.
+2. **One writer.** Changes from every thread go to one that commits up to 64 together, each in its own savepoint. A second thread copies
+   the log to the disk.
+3. **Lease per machine.** One row renews every job of a machine, so a heartbeat is one write. A result needs the token of its job; a late
+   or unknown one changes no row, and the same one twice has one effect. Lost work is released after the lease and the flow's `lease_grace`.
+4. **Limits.** `factory`, `project:`, `provider:`, `account:` and `machine:<id>/<resource>`. An agent uses all of them, a command only its
+   machine. A machine takes nothing while its worker is silent for three heartbeats, or below `keep_free`.
+5. **Fair order.** Work in progress first, then the project with the least in use for its weight; inside it returned work, then waiting
+   time, with one point of priority worth 30 minutes. A freed place wakes a few candidates, not the whole queue.
+6. **Accounts.** `model_policy` chooses. A task keeps its account and its conversation; new tasks go to the lowest projected use. A switch
+   is written in the decision with its reason. Only a person enables an account. Using several has to respect each provider's terms.
+7. **People.** An answer counts only from a name in `people`, and only for the commit that was shown.
+8. **What must survive a power cut** (a new request, an answer, the decision to merge) waits until it is on the disk. After an unclean end
+   nothing is granted until every machine that may still run something has joined or its lease has passed.
+
+| File | Responsibility |
+|---|---|
+| `service`, `runtime`, `active` | threads, shared parts, configuration in use |
+| `server`, `api`, `worker_routes`, `operator_routes` | HTTP, routing, one method per route |
+| `database`, `schema`, `writer`, `store`, `rows` | storage |
+| `cycle`, `planning`, `memory`, `waiting`, `facts`, `snapshot` | one cycle; `planning` is pure |
+| `ledger`, `orders`, `moves`, `batches`, `people` | what an action changes |
+| `jobs`, `leases`, `sync`, `results`, `specs` | work of the machines; `results` and `specs` are pure |
+| `capacity`, `fairness`, `placement` | limits, order and offers, all pure |
+| `intake`, `queries`, `activation`, `blobs`, `retention` | requests, reading, flows, evidence files, cleaning |
+
+## API
+
+`service.serve(loaded, home, stop)` runs until the event `stop` is set. State lives in `$ASTRONOUS_HOME`: `state.db`, `evidence/`,
+`coordinator.lock`. Routes are under `/v1`, in JSON, with `Authorization: Bearer <secret>`:
+
+| Secret | Routes |
+|---|---|
+| worker | `POST machines/{id}/join`, `claim`, `sync`; `PUT evidence/{sha256}` |
+| operator | `requests` (create, list, show, `explain`, `cancel`); `questions` (list, `answer`); `accounts/{id}/pause`, `resume`; `machines/{id}/drain`, `resume`; `config/reload`; `flows/{hash}/activate`; `status`; `events` |
+
+Neither secret opens a route of the other. `GET /health` needs none. A call with `Origin`, or with a `Host` that is not configured, is
+refused. A refusal is `{"error": {"code", "message", "fix"}}`. A worker may report only facts it can see, such as `git.merged`; an
+approval or a check result sent as a fact is refused.
+
+```python
+with Coordinator(configuration, home) as coordinator:   # in a test; port 0 takes a free one
+    print(coordinator.port)
+```
+
+## Configuration
+
+`astronous.yaml`: `factory`, `projects`, `providers`, `accounts`, `machines`, `gates`, `flows`, `people`, and `rules.state`,
+`rules.model_policy`, `rules.merge_train`. A reload refuses a broken file whole and keeps running work. A changed flow waits until a
+person activates it, also across a restart.
+
+## Limits
+
+- The role of a reviewer does not reach `model_policy`: all reviewers of a project share one choice of model.
+- `model_policy` gets no measured history yet, so its default matrix and rules decide. Accounts have no ceiling or reserve for urgent work.
+- Not produced yet: `collision.open`, `flow.problem`, a deadline for messages. The observe mode of the engine is not wired.
+- Leftovers are remembered for one machine at a time; machines and accounts follow the flow of the first project that watches them.
+- Journal and decisions are removed after 14 days, evidence 30 days after its work ended. Both are constants.
+- Agents under the same system user can read the secret files. Run them as another user to make approvals proof.

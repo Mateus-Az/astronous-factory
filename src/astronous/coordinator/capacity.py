@@ -1,0 +1,144 @@
+"""How much of each resource may be in use, and how much is. Reads no table and chooses nothing.
+
+Resources are names: `factory`, `project:<id>`, `provider:<id>`, `account:<id>` and `machine:<id>/<resource>`.
+"""
+
+from collections import Counter
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from threading import Lock
+
+from astronous.config.model import Configuration, Machine
+
+READINGS_BEFORE_DOUBT = 3
+"""Heartbeats without a reading after which nothing new goes to a machine."""
+
+FACTORY = "factory"
+
+
+class Pools:
+    """What the open jobs use. Kept by job, so that taking or releasing twice changes nothing."""
+
+    def __init__(self) -> None:
+        self._lock = Lock()
+        self._jobs: dict[str, Mapping[str, int]] = {}
+        self._used: Counter[str] = Counter()
+
+    def take(self, job: str, uses: Mapping[str, int]) -> None:
+        with self._lock:
+            if job not in self._jobs:
+                self._jobs[job] = dict(uses)
+                self._used.update(uses)
+
+    def release(self, job: str) -> Mapping[str, int]:
+        """Return what the job used; empty when it was not open."""
+        with self._lock:
+            uses = self._jobs.pop(job, {})
+            for resource, count in uses.items():
+                self._used[resource] -= count
+                if not self._used[resource]:
+                    del self._used[resource]
+            return uses
+
+    def used(self) -> dict[str, int]:
+        with self._lock:
+            return dict(self._used)
+
+
+@dataclass(frozen=True)
+class MachineStatus:
+    state: str = "active"
+    lease_until: float = 0.0
+    seen_at: float = 0.0
+    free: Mapping[str, float] = field(default_factory=dict)
+    """What the machine measured as free."""
+    held: Mapping[str, int] = field(default_factory=dict)
+    """What the jobs that were running at that moment had reserved; the measure already counts their use."""
+
+
+@dataclass(frozen=True)
+class AccountStatus:
+    paused_until: float = 0.0
+    reason: str = ""
+    used_percent: float | None = None
+
+
+@dataclass(frozen=True)
+class Limit:
+    value: int
+    reason: str = ""
+
+
+@dataclass(frozen=True)
+class Fleet:
+    """The configuration together with what is known about machines and accounts at one moment."""
+
+    configuration: Configuration
+    machines: Mapping[str, MachineStatus]
+    accounts: Mapping[str, AccountStatus]
+    now: float
+
+    def account_obstacle(self, name: str) -> str:
+        """Say why an account takes no work; empty when it does."""
+        status = self.accounts.get(name, AccountStatus())
+        if not self.configuration.accounts[name].enabled:
+            return "a person has not enabled it"
+        if status.paused_until > self.now:
+            return f"paused: {status.reason}"
+        return ""
+
+    def machine_obstacle(self, name: str) -> str:
+        """Say why a machine takes no new work; empty when it does."""
+        status = self.machines.get(name, MachineStatus())
+        if status.state != "active":
+            return f"it is {status.state}"
+        if status.lease_until <= self.now:
+            return "its worker is not connected"
+        if self.now - status.seen_at > READINGS_BEFORE_DOUBT * self.configuration.factory.heartbeat:
+            return "there is no recent reading"
+        keep_free = self.configuration.machines[name].keep_free
+        low = [item for item, floor in keep_free.items() if status.free.get(item, floor) < floor]
+        return f"less free {', '.join(sorted(low))} than `keep_free` asks" if low else ""
+
+
+def all_limits(fleet: Fleet) -> dict[str, Limit]:
+    """Return the limit of every resource the configuration names. One that is missing must count as 0."""
+    configuration = fleet.configuration
+    limits = {FACTORY: Limit(configuration.factory.agents)}
+    for project in configuration.projects.values():
+        is_open = project.enabled
+        limits[f"project:{project.name}"] = (
+            Limit(project.agents) if is_open else Limit(0, "it is not enabled")
+        )
+    for provider in configuration.providers.values():
+        limits[f"provider:{provider.name}"] = Limit(provider.agents)
+    for account in configuration.accounts.values():
+        obstacle = fleet.account_obstacle(account.name)
+        limits[f"account:{account.name}"] = Limit(0 if obstacle else account.agents, obstacle)
+    for machine in configuration.machines.values():
+        limits |= _machine_limits(fleet, machine)
+    return limits
+
+
+def _machine_limits(fleet: Fleet, machine: Machine) -> dict[str, Limit]:
+    obstacle = fleet.machine_obstacle(machine.name)
+    status = fleet.machines.get(machine.name, MachineStatus())
+    limits = {}
+    for resource, declared in machine.capacity.items():
+        limit = Limit(0, obstacle) if obstacle else _measured_limit(machine, status, resource, declared)
+        limits[f"machine:{machine.name}/{resource}"] = limit
+    return limits
+
+
+def _measured_limit(machine: Machine, status: MachineStatus, resource: str, declared: int) -> Limit:
+    """Combine what was declared with what was measured.
+
+    Jobs placed after the reading are not in `held`, so they count in full and a stale reading never lets two
+    jobs take the same free memory.
+    """
+    if resource not in status.free:
+        return Limit(declared)
+    measured = int(status.held.get(resource, 0) + status.free[resource]) - machine.keep_free.get(resource, 0)
+    if measured < declared:
+        return Limit(max(measured, 0), "limited by the last reading")
+    return Limit(declared)
