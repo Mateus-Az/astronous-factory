@@ -1,0 +1,78 @@
+# Defaults of the loop guard. Put overrides in $ASTRONOUS_HOME/config/loop_guard.yaml; any key you set replaces the one here.
+enabled: true
+
+# How many finished steps of one agent are remembered.
+window: 40
+
+# The same call with the same result, with no edit between the repetitions.
+read_repeat_limit: 2
+repeat_limit: 3
+# A call that waits for something outside (queue, build, remote machine) may repeat this many times more.
+waiting_multiplier: 3
+
+# The same error in a row, whatever the command was.
+error_limit: 3
+# Extra repetitions after the limit before the advice grows from "warn" to "interrupt".
+interrupt_margin: 2
+
+# Nothing changed in the worktree for this many steps or minutes ("interrupt" at double).
+stall_steps: 15
+stall_minutes: 25
+
+# After this many resumptions of one task that ended on the same error, the advice is "halt".
+cycle_limit: 3
+cycle_validity_hours: 6
+
+# State of an idle agent is deleted after this many days.
+retention_days: 2
+
+# Files inside the worktree whose change counts as progress even when git sees nothing new.
+notes_files: [NOTES.md]
+
+# Tool names are compared in lower case. Anything else counts as a plain action.
+read_tools: [read, grep, glob, ls, view, search, list]
+write_tools: [edit, write, multiedit, apply_patch, file_change]
+shell_tools: [bash, shell, run_command, command_execution]
+# Keys that carry the command line inside the arguments of a shell tool.
+command_keys: [command, cmd, command_line]
+
+# Patterns, case-insensitive. A shell command that matches `write_command` counts as an edit;
+# one that matches `read_command` as a harmless look; one that matches `waiting_command` as a wait.
+write_command: 'sed -i|\btee\b|(?<![0-9&])>>?\s*[\w./~$"'']|git (commit|add|apply|checkout|restore|merge|cherry-pick)|\bpatch\b|\b(mv|cp)\b'
+read_command: '^\s*(cat|grep|rg|sed -n|ls|head|tail|find|git (log|diff|show|status))\b'
+waiting_command: '\b(sleep|wait|until|poll|status|queue|tail|watch)\b'
+waiting_output: 'waiting|queued|pending|in line'
+# Lines that look like an error, and lines that mention errors only to say there are none.
+error_line: 'error|fail|traceback|exception|no such|not found|denied|undefined|cannot|fatal|blocked'
+clean_line: '\b0 (errors?|failed|failures)|errors?[=:] ?0\b|failed[=:] ?0\b|0 tests failed'
+
+# Text that changes between runs and says nothing: dates, clocks, durations, process ids, hashes, line numbers.
+# Counts such as "3 failures" stay, because a falling count is progress.
+noise:
+  - '\d{4}-\d\d-\d\d[t ]\d\d:\d\d(:\d\d(\.\d+)?)?(z|[+-]\d\d:?\d\d)?'
+  - '\b\d\d:\d\d:\d\d\b'
+  - '\b\d+(\.\d+)?\s*(ms|seconds|sec|min|s|m)\b'
+  - '\bpid[ =:]*\d+'
+  - '0x[0-9a-f]{6,}'
+  - '\b(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b'
+  - '\d{6,}'
+  - '(?<=\w):\d+(:\d+)?'
+
+# What the agent reads when the guard speaks. Name your own notes and blocker files here.
+guidance:
+  same_call: >-
+    You repeated the same call and got the same result. Read the result and change your approach.
+    If you are waiting for a machine, use one command that blocks until the condition holds.
+  same_error: >-
+    The same error keeps coming back. Reproduce it in the smallest case, read the code that emits it and write
+    your hypothesis in NOTES.md. If you are truly blocked, write BLOCKED.md with what you tried and the exact
+    error, then stop.
+  no_change: >-
+    Nothing in the worktree has changed for too long. Deliver the first slice that works, update NOTES.md and
+    move the rest to a "Remaining" section.
+  missing_worktree: >-
+    Your working directory was deleted under you: nothing you write will be kept. Stop and let the supervisor
+    resume the task.
+  halt: >-
+    The same error survived every resumption: write BLOCKED.md with the probable cause and what was tried,
+    and do not reopen the task.
