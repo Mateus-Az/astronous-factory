@@ -5,7 +5,7 @@ items_glob: "state/requests/*/*.json"   # one JSON record per work item: the req
 batches_glob: "merge_train/closed/*.json"   # one JSON record per batch: the closed ones of merge_train (optional)
 summary_file: summary.json          # written next to the records by `summary`
 
-stages: [queue, plan, build, gate, review, batch, tests, evidence, approval, rework, escalated]
+stages: [queue, plan, build, gate, preview, review, batch, tests, evidence, approval, rework, escalated]
 start_stage: build                  # a cycle starts when an item first enters this stage
 done_stage: main                    # an item here has finished; it is not listed in `stages`
 waiting_stages: [queue, batch, approval, escalated]   # nobody works on the item: time here is waiting

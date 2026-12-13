@@ -15,7 +15,7 @@ risk_levels: [low, medium, high]
 
 # Stages of engine.state. A parent in a locked stage cannot be split; slices wait for tasks they collide with in an active one.
 active_states: [build]
-locked_states: [build, gate, review, rework, batch, tests, evidence, approval, main]
+locked_states: [build, gate, preview, review, rework, batch, tests, evidence, approval, main]
 
 vague_terms:
   - '\bbetter\b'
