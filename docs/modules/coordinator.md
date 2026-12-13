@@ -21,6 +21,10 @@ it, and Git, builds and captures are jobs.
    left below the nearest ceiling of its windows, less what the running agents may use. At a ceiling (`limits.week: 85%`) it takes no work
    until a reading or the renewal says otherwise. A switch
    is written in the decision with its reason. Only a person enables an account. Using several has to respect each provider's terms.
+   **An account that fails at once** is paused when the flow sets `limits.fast_failures` (0, the default, is off): that many agent
+   runs of it in a row end with the same cause (`exit`, `crash`, `invalid_output`, `launch`), each in under `limits.fast_failure`
+   (60 s). One question of `enable_account` is opened, and those runs no longer count as tries, so the requests are placed elsewhere.
+   A success, a slower or a different failure starts the count again, and so does a resume. A person resumes the account.
 7. **People.** An answer counts only from a name in `people`, and only for the commit that was shown.
 8. **What must survive a power cut** (a new request, an answer, the decision to merge) waits until it is on the disk. After an unclean end
    nothing is granted until every machine that may still run something has joined or its lease has passed.
@@ -77,6 +81,8 @@ person activates it, also across a restart.
 
 ## Limits
 
+- `fast_failures` is read from the flow of the request that just failed. A request that had already run out of tries before the
+  account was paused stays with the person it went to. Answering the question does not resume the account.
 - A job that was already queued on a machine when its owner took it back waits there; it does not move to another machine.
 - The step after a merge runs at least once: when its machine disappears before reporting, it runs again elsewhere.
 - The role of a reviewer does not reach `model_policy`: all reviewers of a project share one choice of model.

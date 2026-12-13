@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 
 from astronous.config.model import Configuration
 from astronous.coordinator.batches import members_changed, ready_batch
+from astronous.coordinator.jobs import FAILING
 from astronous.coordinator.rows import REQUEST, SubjectRow, select_facts, select_subjects
 from astronous.coordinator.slices import PLAN_RESULT, is_broad
 from astronous.engine.facts import Fact, FactStatus, declared_job
@@ -191,7 +192,9 @@ class FactReader:
         paused = {
             row["id"]: row["paused_until"]
             for row in self.connection.execute(
-                "SELECT id, paused_until FROM accounts WHERE paused_until > ?", (self.now,)
+                # One paused for failing already has its question.
+                "SELECT id, paused_until FROM accounts WHERE paused_until > ? AND reason NOT LIKE ?",
+                (self.now, f"{FAILING}%"),
             )
         }
         if not names or not all(name in paused for name in names):

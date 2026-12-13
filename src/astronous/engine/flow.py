@@ -28,6 +28,10 @@ class Limits:
     lease_grace: float
     recheck: float
     """Longest wait without looking again, in case a wake-up was lost."""
+    fast_failures: int = 0
+    """Runs of one account that fail the same way in a row before it is paused; 0 never pauses."""
+    fast_failure: float = 60.0
+    """A run that fails sooner than this many seconds counts for `fast_failures`."""
 
 
 @dataclass(frozen=True)
