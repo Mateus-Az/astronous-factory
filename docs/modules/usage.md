@@ -14,6 +14,12 @@ each quota window reaches its ceiling. It only reads logs; it never calls a mode
   `critical_runs` typical runs left), `watch` (ceiling before renewal), `ok`, `unknown` (no reading, no pace,
   or renewed since the last reading; never read as "spent").
 - **Use order.** Roomy accounts first, the one renewing soonest at the head, then low-headroom, then unknown.
+- **Same facts, same answer.** Readings taken at the same moment, runs that start together and groups with equal tokens are
+  ordered by their content, never by the order they arrived. A clock that goes back never gives a negative age.
+- **Bad input.** A number that is NaN, infinite or too large for a float is no date, no count and no quota reading; the line
+  is skipped, not the collection. A log that cannot be read stops the collection with its path. A record with a wrong type,
+  a negative or non-finite price, or an `expected` entry that is not `provider:account` is refused when it is loaded.
+- **Several writers.** `collect` and `record` read, merge and write the store under one lock, so two running at once keep both updates.
 
 ## Configuration
 `$ASTRONOUS_HOME/config/usage.yaml` over `defaults.yaml` (next to the code). One source reads one log layout:
@@ -39,7 +45,7 @@ records, `quota.windows` (with `when` to name a window by its length), and no `t
 
 ## API and command line
 `build_runs`, `merge_runs`, `forecast`, `use_order`, `summarize`, `estimate`, `load_settings`, `main(argv)`.
-`usage collect|record|summary|forecast|estimate` prints JSON; exit 0, 1 (bad input) or 2 (`forecast
+`usage collect|record|summary|forecast|estimate` prints JSON (`p75` is the nearest rank); exit 0, 1 (bad input) or 2 (`forecast
 --fail-on-critical` found a critical or exhausted account). State: `$ASTRONOUS_HOME/usage/`.
 
 ## Limits

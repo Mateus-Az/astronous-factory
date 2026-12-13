@@ -5,15 +5,19 @@ never calls a model or the network.
 """
 
 import json
+import math
 import re
+import stat
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from astronous.common.errors import ConfigError
+from astronous.common.errors import ConfigError, StateError
 from astronous.routing.usage.model import UNTRACKED, Call, Reading, Tokens
+
+_Needles = tuple[tuple[tuple[str, ...], ...], ...]
 
 TOKEN_FIELDS = ("input", "output", "cache_write", "cache_read", "reasoning")
 _MIN_EPOCH = 1e9
@@ -78,7 +82,7 @@ def epoch(value: Any) -> float | None:
     if isinstance(value, bool):
         return None
     if isinstance(value, int | float):
-        seconds = float(value)
+        seconds = _finite(value)
     elif isinstance(value, str) and value:
         try:
             parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -87,7 +91,16 @@ def epoch(value: Any) -> float | None:
         seconds = (parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)).timestamp()
     else:
         return None
-    return seconds if seconds > _MIN_EPOCH else None
+    return seconds if seconds is not None and seconds > _MIN_EPOCH else None
+
+
+def _finite(value: int | float) -> float | None:
+    """Return the number as a float, or None when it is NaN, infinite or too large for a float."""
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
 
 
 def lookup(document: Mapping[str, Any], path: str) -> Any:
@@ -106,15 +119,14 @@ def read_source(spec: SourceSpec, since: float) -> tuple[list[Call], list[Readin
     by_id: dict[str, Call] = {}
     anonymous: list[Call] = []
     readings: list[Reading] = []
+    needles = _needles(spec)
     for path in sorted(root.glob(spec.glob)):
-        if not path.is_file() or path.stat().st_mtime < since:
+        modified = _modified(path)
+        if modified is None or modified < since:
             continue
         relative = path.relative_to(root).as_posix()
-        scanner = _Scanner(
-            spec, _account(spec, relative), f"{spec.provider}/{relative}", path.stat().st_mtime
-        )
-        for document in _documents(path, _needles(spec)):
-            scanner.feed(document)
+        scanner = _Scanner(spec, _account(spec, relative), f"{spec.provider}/{relative}", modified)
+        _scan(path, scanner, needles)
         for call_id, call in scanner.calls:
             if call_id is None:
                 anonymous.append(call)
@@ -123,6 +135,15 @@ def read_source(spec: SourceSpec, since: float) -> tuple[list[Call], list[Readin
         readings += scanner.readings
     calls = [call for call in (*by_id.values(), *anonymous) if call.at >= since]
     return calls, [reading for reading in readings if reading.read_at >= since]
+
+
+def _modified(path: Path) -> float | None:
+    """Return the modification time of a regular file; None for anything else, or a file rotated away meanwhile."""
+    try:
+        info = path.stat()
+    except FileNotFoundError:
+        return None
+    return info.st_mtime if stat.S_ISREG(info.st_mode) else None
 
 
 def parse_sources(raw: Sequence[Mapping[str, Any]]) -> tuple[SourceSpec, ...]:
@@ -195,20 +216,31 @@ class _Scanner:
             if not _matches(window.when, document):
                 continue
             used = lookup(document, window.used_pct)
-            if isinstance(used, bool) or not isinstance(used, int | float):
+            used = None if isinstance(used, bool) or not isinstance(used, int | float) else _finite(used)
+            if used is None:
                 continue
             resets = epoch(lookup(document, window.resets_at)) if window.resets_at else None
             self.readings.append(
-                Reading(at, self.spec.provider, self.account, window.name, float(used), resets, "log")
+                Reading(at, self.spec.provider, self.account, window.name, used, resets, "log")
             )
 
 
-def _documents(path: Path, needles: tuple[tuple[str, ...], ...] | None) -> Iterator[dict[str, Any]]:
+def _scan(path: Path, scanner: _Scanner, needles: _Needles | None) -> None:
+    try:
+        for document in _documents(path, needles):
+            scanner.feed(document)
+    except OSError as error:
+        raise StateError(
+            f"cannot read {path}: {error.strerror}; fix its permissions or leave it out of the source glob"
+        ) from error
+
+
+def _documents(path: Path, needles: _Needles | None) -> Iterator[dict[str, Any]]:
     with path.open(encoding="utf-8", errors="replace") as stream:
         for line in stream:
             if not line.endswith("\n"):
                 continue  # the last line may be half written while the agent is still running
-            if needles is not None and not any(all(text in line for text in group) for group in needles):
+            if needles is not None and not any(_has_all(line, group) for group in needles):
                 continue
             try:
                 document = json.loads(line)
@@ -218,12 +250,24 @@ def _documents(path: Path, needles: tuple[tuple[str, ...], ...] | None) -> Itera
                 yield document
 
 
-def _needles(spec: SourceSpec) -> tuple[tuple[str, ...], ...] | None:
-    """Texts a line must contain to be worth parsing; None when some rule accepts any line."""
+def _needles(spec: SourceSpec) -> _Needles | None:
+    """Texts a line must contain to be worth parsing; None when some rule accepts any line.
+
+    A text may sit in the line as written or escaped, so both forms count: a log written with ASCII escapes
+    holds `\\u00e9` where the filter says `é`.
+    """
     rules = [rule.where for rule in spec.context]
     rules += [rule.where for rule in (spec.records, spec.quota) if rule]
-    groups = tuple(tuple(v for v in where.values() if isinstance(v, str)) for where in rules)
+    groups = tuple(tuple(_forms(v) for v in where.values() if isinstance(v, str)) for where in rules)
     return None if any(not group for group in groups) else groups
+
+
+def _forms(text: str) -> tuple[str, ...]:
+    return tuple(dict.fromkeys((json.dumps(text, ensure_ascii=False)[1:-1], json.dumps(text)[1:-1])))
+
+
+def _has_all(line: str, group: tuple[tuple[str, ...], ...]) -> bool:
+    return all(any(form in line for form in forms) for forms in group)
 
 
 def _matches(where: Mapping[str, Any], document: Mapping[str, Any]) -> bool:
@@ -237,6 +281,8 @@ def _resolve(fields: Mapping[str, str], document: Mapping[str, Any]) -> dict[str
 
 def _count(value: Any) -> int:
     if isinstance(value, bool) or not isinstance(value, int | float):
+        return 0
+    if isinstance(value, float) and not math.isfinite(value):
         return 0
     return max(0, int(value))
 

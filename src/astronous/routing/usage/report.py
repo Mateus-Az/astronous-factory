@@ -87,7 +87,7 @@ def _group(runs: list[Run], key: Callable[[Run], str]) -> dict[str, Any]:
     for run in runs:
         groups[key(run)].append(run)
     summaries = {name: _describe(items) for name, items in groups.items()}
-    return dict(sorted(summaries.items(), key=lambda pair: -pair[1]["fresh_tokens"]))
+    return dict(sorted(summaries.items(), key=lambda pair: (-pair[1]["fresh_tokens"], pair[0])))
 
 
 def _describe(runs: list[Run]) -> dict[str, Any]:

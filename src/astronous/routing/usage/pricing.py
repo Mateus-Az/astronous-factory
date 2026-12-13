@@ -3,6 +3,7 @@
 It never invents a price: tokens without a tariff are counted apart, and the cost is then a lower bound.
 """
 
+import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -72,6 +73,6 @@ class PriceTable:
 def _rate(model: str, name: str, value: Any) -> Decimal | None:
     if value is None:
         return None
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        raise ConfigError(f"prices.{model}.{name} must be a number or null, got {value!r}")
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value) or value < 0:
+        raise ConfigError(f"prices.{model}.{name} must be a number of zero or more, or null, got {value!r}")
     return Decimal(str(value))

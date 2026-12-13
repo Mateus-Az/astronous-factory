@@ -94,21 +94,23 @@ def _collect(context: _Context) -> tuple[dict[str, Any], int]:
     kinds = files.read_json(settings.kinds_file, {}) if settings.kinds_file else {}
     runs = build_runs(calls, settings.prices, kinds, settings.idle_gap_seconds) + given_runs
     keep_after = context.now - settings.quota.retention_days * 86400
-    stored_readings = merge_readings(
-        store.load_readings(), [*(scrub(item) for item in readings), *given_readings], keep_after
-    )
-    stored_runs = merge_runs(store.load_runs(), [scrub(run) for run in runs])
-    stored_runs = attribute(stored_runs, stored_readings, settings.quota.main_window)
-    store.save_runs(stored_runs)
-    store.save_readings(stored_readings)
+    with store.locked():
+        stored_readings = merge_readings(
+            store.load_readings(), [*(scrub(item) for item in readings), *given_readings], keep_after
+        )
+        stored_runs = merge_runs(store.load_runs(), [scrub(run) for run in runs])
+        stored_runs = attribute(stored_runs, stored_readings, settings.quota.main_window)
+        store.save_runs(stored_runs)
+        store.save_readings(stored_readings)
     return {"runs": len(stored_runs), "readings": len(stored_readings), "directory": str(store.directory)}, 0
 
 
 def _record(context: _Context) -> tuple[dict[str, Any], int]:
     _, given = _read_input(context.args.input)
     keep_after = context.now - context.settings.quota.retention_days * 86400
-    stored = merge_readings(context.store.load_readings(), given, keep_after)
-    context.store.save_readings(stored)
+    with context.store.locked():
+        stored = merge_readings(context.store.load_readings(), given, keep_after)
+        context.store.save_readings(stored)
     return {"readings": len(stored)}, 0
 
 

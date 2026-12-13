@@ -5,15 +5,18 @@ import json
 import os
 import random
 import tempfile
+import threading
+import time
 import unittest
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 from astronous.common.errors import ConfigError, StateError
 from astronous.routing import usage
-from astronous.routing.usage import quota, report, runs, store
+from astronous.routing.usage import quota, report, runs, stats, store
 from astronous.routing.usage.forecast import forecast, use_order
 from astronous.routing.usage.model import UNTRACKED, Call, Reading, Run, Tokens
 from astronous.routing.usage.pricing import PriceTable
@@ -654,6 +657,169 @@ class CommandLineTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("--input", result["error"])
         self.assertEqual(self.run_command("nonsense")[0], 1)
+
+
+class HostileLogsTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.root = tmp_dir(self)
+
+    def test_numbers_that_no_count_can_hold_do_not_stop_the_collection(self) -> None:
+        good = json.dumps(reply("good", NOW, 7))
+        bad_count = (
+            '{"kind": "reply", "time": "TIME", "reply": {"id": "b", "usage": {"in": NaN, "out": 1e999}}}'
+        )
+        bad_time = json.dumps({"kind": "reply", "time": 10**400, "reply": {"id": "c", "usage": {"out": 1}}})
+        (self.root / "acct").mkdir()
+        lines = [good, bad_count.replace("TIME", iso(NOW + 1)), bad_time]
+        (self.root / "acct/a.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        calls, _ = collect(self, reply_source(self.root))
+        self.assertEqual(sorted(item.tokens.output for item in calls), [0, 7])
+
+    def test_a_quota_reading_must_be_a_finite_number(self) -> None:
+        line = (
+            '{"type": "count", "at": AT, "total": {}, "limits": {"short": {"used": USED, "resets": RESETS}}}'
+        )
+        line = line.replace("AT", str(int(NOW))).replace("RESETS", str(int(NOW + HOUR)))
+        for used in ("NaN", "1e999", "-1e999"):
+            (self.root / "s.jsonl").write_text(line.replace("USED", used) + "\n", encoding="utf-8")
+            _, readings = collect(self, counter_source(self.root))
+            self.assertEqual([], readings, used)
+
+    def test_a_timestamp_that_is_not_a_date_is_no_date(self) -> None:
+        for value in (float("inf"), float("-inf"), float("nan"), 10**400):
+            self.assertIsNone(epoch(value))
+
+    def test_a_filter_with_non_ascii_text_matches_a_line_written_with_escapes(self) -> None:
+        source = reply_source(self.root)
+        source["records"]["where"] = {"kind": "r\u00e9ponse"}
+        line = {**reply("m1", NOW, 5), "kind": "r\u00e9ponse"}
+        write_lines(self.root / "acct/a.jsonl", [line])
+        self.assertIn("\\u00e9", (self.root / "acct/a.jsonl").read_text(encoding="utf-8"))
+        calls, _ = collect(self, source)
+        self.assertEqual([5], [item.tokens.output for item in calls])
+
+    def test_a_log_that_cannot_be_read_is_reported_with_its_path(self) -> None:
+        log = self.root / "acct/a.jsonl"
+        write_lines(log, [reply("m1", NOW, 5)])
+        log.chmod(0)
+        self.addCleanup(log.chmod, 0o600)
+        with self.assertRaisesRegex(StateError, "a.jsonl"):
+            collect(self, reply_source(self.root))
+
+    def test_a_long_word_is_masked_in_linear_time(self) -> None:
+        started = time.monotonic()
+        self.assertEqual("a" * 40_000, store.mask("a" * 40_000))
+        self.assertLess(time.monotonic() - started, 1.0)
+
+
+class DeterminismTest(unittest.TestCase):
+    def test_the_upper_quartile_is_the_nearest_rank(self) -> None:
+        self.assertEqual(3, stats.upper_quartile([4, 1, 3, 2]))
+        self.assertEqual(6, stats.upper_quartile(range(1, 9)))
+        self.assertEqual(1, stats.upper_quartile([1]))
+
+    def test_groups_with_equal_tokens_keep_one_order_whatever_the_input_order(self) -> None:
+        first, second = make_run(None, account="b", fresh=10), make_run(None, account="a", fresh=10)
+        for order in ([first, second], [second, first]):
+            self.assertEqual(["p:a", "p:b"], list(report.summarize(order, NOW, 1)["by_account"]))
+
+    def test_runs_that_start_together_are_listed_in_one_order(self) -> None:
+        first = make_run(None)
+        second = Run(**{**first.to_dict(), "model": "other", "tokens": first.tokens})
+        for order in ([first, second], [second, first]):
+            self.assertEqual(["m", "other"], [run.model for run in runs.merge_runs(order, [])])
+
+    def test_readings_taken_at_the_same_moment_give_one_forecast(self) -> None:
+        rules = QuotaRules(window_hours={"long": 168})
+        pair = [reading(NOW, 20.0), reading(NOW, 30.0)]
+        results = {forecast(order, [], rules, NOW + 60)[0].used_pct for order in (pair, pair[::-1])}
+        self.assertEqual(1, len(results))
+
+    def test_the_age_of_a_reading_is_never_negative_when_the_clock_goes_back(self) -> None:
+        rules = QuotaRules(window_hours={"long": 168})
+        self.assertEqual(0, forecast([reading(NOW, 20.0)], [], rules, NOW - 500)[0].age_seconds)
+
+
+class ConfigurationMistakeTest(unittest.TestCase):
+    def load(self, text: str) -> None:
+        directory = tmp_dir(self)
+        (directory / "usage.yaml").write_text(text, encoding="utf-8")
+        load_settings(directory / "usage.yaml")
+
+    def test_an_expected_account_without_a_provider_is_refused(self) -> None:
+        with self.assertRaisesRegex(ConfigError, "expected"):
+            self.load("quota: {expected: [just-a-name]}")
+
+    def test_quota_numbers_must_be_numbers(self) -> None:
+        for text in (
+            "quota: {critical_hours: soon}",
+            "quota: {ceilings: {provider-a: high}}",
+            "quota: {window_hours: {long: -1}}",
+            "quota: {series_hours: .nan}",
+        ):
+            with self.assertRaises(ConfigError, msg=text):
+                self.load(text)
+
+    def test_a_price_must_be_a_finite_number_of_zero_or_more(self) -> None:
+        for rate in (-1, float("nan"), float("inf")):
+            with self.assertRaises(ConfigError):
+                PriceTable({"model-a": {"input": rate}})
+
+    def test_a_stored_or_given_record_with_the_wrong_type_is_refused(self) -> None:
+        good = reading(NOW, 12.0).to_dict()
+        for change in ({"used_pct": "high"}, {"read_at": "now"}, {"read_at": float("nan")}, {"window": 5}):
+            with self.assertRaises(ValueError, msg=str(change)):
+                Reading.from_dict({**good, **change})
+        run = make_run(None).to_dict()
+        for change in ({"minutes": "long"}, {"start": None}, {"unpriced_tokens": 1.5}, {"cost_partial": 1}):
+            with self.assertRaises(ValueError, msg=str(change)):
+                Run.from_dict({**run, **change})
+        self.assertEqual(make_run(None), Run.from_dict(run))
+
+
+class ConcurrentWritersTest(unittest.TestCase):
+    def test_two_processes_recording_at_once_keep_both_readings(self) -> None:
+        root = tmp_dir(self)
+        environ = {"ASTRONOUS_HOME": str(root / "home")}
+        for name, account in (("one", "a"), ("two", "b")):
+            (root / f"{name}.json").write_text(
+                json.dumps({"readings": [reading(NOW, 5.0, account=account).to_dict()]})
+            )
+        config = root / "usage.yaml"
+        config.write_text("{}")
+
+        def record(name: str) -> int:
+            argv = [
+                "--config",
+                str(config),
+                "--now",
+                str(NOW),
+                "record",
+                "--input",
+                str(root / f"{name}.json"),
+            ]
+            return usage.main(argv, environ=environ, out=io.StringIO())
+
+        original = store.UsageStore.load_readings
+        started = threading.Event()
+        rivals: list[threading.Thread] = []
+
+        def slow_load(self: store.UsageStore) -> list[Reading]:
+            loaded = original(self)
+            if not started.is_set():
+                started.set()
+                rival = threading.Thread(target=record, args=("two",))
+                rivals.append(rival)
+                rival.start()
+                rival.join(0.5)
+            return loaded
+
+        with mock.patch.object(store.UsageStore, "load_readings", slow_load):
+            self.assertEqual(0, record("one"))
+        for rival in rivals:
+            rival.join(5)
+        kept = store.UsageStore(root / "home" / "usage").load_readings()
+        self.assertEqual(["a", "b"], sorted(item.account for item in kept))
 
 
 if __name__ == "__main__":

@@ -63,7 +63,13 @@ def forecast(
         series[(reading.provider, reading.account, reading.window)].append(reading)
     shares = _run_shares(runs)
     return [
-        _forecast_one(key, sorted(items, key=lambda item: item.read_at), shares.get(key[:2], []), rules, now)
+        _forecast_one(
+            key,
+            sorted(items, key=lambda item: (item.read_at, item.used_pct)),
+            shares.get(key[:2], []),
+            rules,
+            now,
+        )
         for key, items in sorted(series.items())
     ]
 
@@ -105,7 +111,7 @@ def _forecast_one(
         used_pct=latest.used_pct,
         resets_at=latest.resets_at,
         read_at=latest.read_at,
-        age_seconds=int(now - latest.read_at),
+        age_seconds=max(0, int(now - latest.read_at)),
     )
     if latest.resets_at and latest.resets_at <= now:
         return replace(base, renewed_since_read=True)  # the old reading no longer says how much is used

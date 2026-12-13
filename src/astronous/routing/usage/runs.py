@@ -35,7 +35,9 @@ def merge_runs(stored: Iterable[Run], collected: Iterable[Run]) -> list[Run]:
         known = merged.get(run.key)
         if known is None or run.tokens.total >= known.tokens.total:
             merged[run.key] = run
-    return sorted(merged.values(), key=lambda run: (run.start, run.key[0], run.origin))
+    return sorted(
+        merged.values(), key=lambda run: (run.start, run.task, run.origin, run.model, run.effort or "")
+    )
 
 
 def _summarize(

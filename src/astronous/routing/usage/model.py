@@ -5,6 +5,7 @@ Holds data and arithmetic only. It reads no file and decides nothing.
 
 from __future__ import annotations
 
+import math
 from dataclasses import asdict, dataclass, fields
 from typing import Any
 
@@ -92,6 +93,8 @@ class Run:
         ValueError: a field is missing or has the wrong type.
         """
         try:
+            _check_types(data, _RUN_TYPES, "run record")
+            _check_counts(data["tokens"])
             return Run(**{**data, "tokens": Tokens(**data["tokens"])})
         except (KeyError, TypeError) as error:
             raise ValueError(f"run record is incomplete: {error}") from error
@@ -122,6 +125,63 @@ class Reading:
         ValueError: a field is missing or has the wrong type.
         """
         try:
+            _check_types(data, _READING_TYPES, "quota reading")
             return Reading(**data)
         except TypeError as error:
             raise ValueError(f"quota reading is incomplete: {error}") from error
+
+
+_NUMBER, _COUNT, _TEXT, _FLAG = "number", "count", "text", "flag"
+_RUN_TYPES: dict[str, tuple[str, bool]] = {
+    "task": (_TEXT, False),
+    "provider": (_TEXT, False),
+    "account": (_TEXT, False),
+    "model": (_TEXT, False),
+    "effort": (_TEXT, True),
+    "kind": (_TEXT, False),
+    "origin": (_TEXT, False),
+    "start": (_NUMBER, False),
+    "end": (_NUMBER, False),
+    "minutes": (_NUMBER, False),
+    "cost_usd": (_NUMBER, False),
+    "cost_partial": (_FLAG, False),
+    "unpriced_tokens": (_COUNT, False),
+    "long_context_calls": (_COUNT, False),
+    "quota_delta_pct": (_NUMBER, True),
+}
+_READING_TYPES: dict[str, tuple[str, bool]] = {
+    "read_at": (_NUMBER, False),
+    "provider": (_TEXT, False),
+    "account": (_TEXT, False),
+    "window": (_TEXT, False),
+    "used_pct": (_NUMBER, False),
+    "resets_at": (_NUMBER, True),
+    "source": (_TEXT, False),
+}
+
+
+def _check_types(data: Any, expected: dict[str, tuple[str, bool]], what: str) -> None:
+    """Refuse a record whose present values have the wrong type, so a bad file fails here and not in a sort later."""
+    if not isinstance(data, dict):
+        raise TypeError(f"{what} must be an object")
+    for name, (kind, optional) in expected.items():
+        value = data.get(name)
+        if name in data and not (value is None and optional or _fits(kind, value)):
+            raise TypeError(f"{what}: `{name}` must be a {kind}, got {value!r}")
+
+
+def _check_counts(tokens: Any) -> None:
+    if not isinstance(tokens, dict) or not all(_fits(_COUNT, value) for value in tokens.values()):
+        raise TypeError("run record: `tokens` must map each count to a whole number")
+
+
+def _fits(kind: str, value: Any) -> bool:
+    if kind == _FLAG:
+        return isinstance(value, bool)
+    if kind == _TEXT:
+        return isinstance(value, str)
+    if isinstance(value, bool):
+        return False
+    if kind == _COUNT:
+        return isinstance(value, int)
+    return isinstance(value, int) or isinstance(value, float) and math.isfinite(value)

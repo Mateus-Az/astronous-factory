@@ -5,7 +5,8 @@ State is a few small files in one directory; every write is atomic, and corrupt 
 
 import json
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import fields, replace
 from pathlib import Path
 from typing import Any, TypeVar
@@ -15,7 +16,7 @@ from astronous.common.errors import StateError
 from astronous.routing.usage.model import Reading, Run
 
 _SECRET = re.compile(
-    r"[\w.+-]+@[\w-]+\.[\w.]+"
+    r"[\w.+-]{1,64}@[\w-]+\.[\w.]+"
     r"|sk-[A-Za-z0-9_-]{8,}"
     r"|(?i:(?:token|password|secret|api[_-]?key|bearer)[\"']?\s*[=:]\s*[\"']?)[^\s\"',}]+"
 )
@@ -40,6 +41,12 @@ class UsageStore:
 
     def __init__(self, directory: Path) -> None:
         self.directory = directory
+
+    @contextmanager
+    def locked(self) -> Iterator[None]:
+        """Hold the store for one read-merge-write, so two commands never overwrite each other's update."""
+        with files.exclusive_lock(self.directory / ".lock"):
+            yield
 
     def load_runs(self) -> list[Run]:
         return [self._build(Run.from_dict, record, "runs.jsonl") for record in self._records("runs.jsonl")]

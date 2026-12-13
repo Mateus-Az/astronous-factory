@@ -23,7 +23,9 @@ def same_cycle(first: Reading, second: Reading) -> bool:
 
 def thin(readings: Iterable[Reading]) -> list[Reading]:
     """Drop repeated readings: of each stretch with the same percentage keep the first and last."""
-    ordered = sorted(readings, key=lambda item: (item.provider, item.account, item.window, item.read_at))
+    ordered = sorted(
+        readings, key=lambda item: (item.provider, item.account, item.window, item.read_at, item.used_pct)
+    )
     kept: list[Reading] = []
     for _, group in groupby(ordered, key=lambda item: item.key[:3]):
         series = list(group)
@@ -51,7 +53,7 @@ def monotonic(series: Iterable[Reading]) -> list[Reading]:
     A fall of more than 10 points is a renewal, and the series starts again there.
     """
     kept: list[Reading] = []
-    for reading in sorted(series, key=lambda item: item.read_at):
+    for reading in sorted(series, key=lambda item: (item.read_at, item.used_pct)):
         if kept and reading.used_pct < kept[-1].used_pct - _FALL_THAT_MEANS_RENEWAL_PCT:
             kept = []
         if not kept or reading.used_pct >= kept[-1].used_pct:
