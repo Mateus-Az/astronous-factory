@@ -157,6 +157,11 @@ class ThreeAnswersTest(unittest.TestCase):
         self.assertEqual(wait.kind, ActionKind.WAIT)
         self.assertIn("too old", wait.reason)
 
+    def test_observation_made_before_the_clock_was_set_back_is_unknown(self) -> None:
+        ahead = {key: replace(fact, observed_at=NOW + 86400) for key, fact in PLACES.items()}
+        (wait,) = decide_queue(queued(1), facts=ahead)
+        self.assertIn("too old", wait.reason)
+
     def test_absent_fact_is_not_different_from_anything(self) -> None:
         # R5 reads `dependencies.cancelled != []`; absent must not escalate.
         (action,) = decide_queue(queued(1))
@@ -206,6 +211,10 @@ class BudgetTest(unittest.TestCase):
             self.assertEqual((early.kind, early.check_at), (ActionKind.WAIT, NOW + delay))
             self.assertEqual((later.kind, later.key), (ActionKind.RUN, f"{GATE_KEY}{count + 1}"))
 
+    def test_failure_before_the_clock_was_set_back_does_not_hold_the_next_try(self) -> None:
+        (action,) = decide_one(subject("gate", work=(ended(1, NOW + 86400),)))
+        self.assertEqual((action.kind, action.key), (ActionKind.RUN, f"{GATE_KEY}2"))
+
     def test_untried_place_goes_first(self) -> None:
         item = subject("gate", work=(ended(1, NOW - 100, offer="machine-a/account-a"),))
         (action,) = decide_one(item)
@@ -224,6 +233,11 @@ class BudgetTest(unittest.TestCase):
         (action,) = decide_one(subject("gate", work=work))
         self.assertEqual((action.kind, action.key), (ActionKind.RUN, f"{GATE_KEY}5"))
         self.assertEqual(action.arguments["offer"]["machine"], "machine-b")
+
+    def test_provider_time_already_past_spends_the_attempt(self) -> None:
+        work = tuple(ended(n, NOW - 9000, not_before=NOW - 9000) for n in (1, 2, 3))
+        (action,) = decide_one(subject("gate", work=work))
+        self.assertEqual((action.kind, action.to), (ActionKind.MOVE, "escalated"))
 
     def test_spent_attempts_escalate_without_costing_a_rework(self) -> None:
         item = subject("gate", reworks=1, work=tuple(ended(n, NOW - 9000) for n in (1, 2, 3)))
@@ -279,6 +293,19 @@ class OpenWorkTest(unittest.TestCase):
         self.assertEqual(action.kind, ActionKind.STOP_WORK)
         self.assertIn("more than 9000 s in gate", action.reason)
 
+    def test_work_that_ignores_the_stop_after_the_deadline_is_told_once(self) -> None:
+        item = subject("gate", work=(replace(self.running, lease_until=NOW + 99999),))
+        deadline = NOW + 150 * 60
+        (stop,) = decide_one(item, deadline, cancel_requested=True)
+        item = replace(item, issued=frozenset({stop.key}))
+        (wait,) = decide_one(item, deadline, cancel_requested=True)
+        (alert,) = decide_one(item, wait.check_at, cancel_requested=True)
+        self.assertEqual((wait.kind, wait.check_at), (ActionKind.WAIT, deadline + 60))
+        self.assertEqual((alert.kind, alert.reason), (ActionKind.ALERT, "waiting for run:gate to end"))
+        told = replace(item, issued=item.issued | {alert.key})
+        (after,) = decide_one(told, wait.check_at, cancel_requested=True)
+        self.assertEqual(after.kind, ActionKind.WAIT)
+
     def test_work_of_a_stage_already_left_is_stopped(self) -> None:
         (action,) = decide_one(subject("gate", entry=4, work=(self.running,)), gate_result="passed")
         self.assertEqual((action.kind, action.arguments["work"]), (ActionKind.STOP_WORK, "w"))
@@ -322,6 +349,23 @@ class CapacityTest(unittest.TestCase):
             self.assertEqual(wait.kind, ActionKind.WAIT)
             self.assertIn(limit.reason, wait.reason)
 
+    def test_limit_that_is_not_a_number_is_not_free(self) -> None:
+        (wait,) = decide_queue(
+            queued(1), facts={"limit/account:account-a": Fact(float("nan"), observed_at=NOW)}
+        )
+        self.assertIn("limit of account:account-a is not known", wait.reason)
+
+    def test_offer_that_does_not_say_what_it_uses_is_never_taken(self) -> None:
+        for uses in (
+            {},
+            {"uses": None},
+            {"uses": {"machine:machine-a": 1.5}},
+            {"uses": {"machine:machine-a": -1}},
+        ):
+            offers = {"offers/builder/default": Fact([{"id": "a", **uses}], observed_at=NOW)}
+            (wait,) = decide_queue(queued(1), facts=offers)
+            self.assertIn("whole amounts in uses", wait.reason)
+
     def test_builders_in_one_area_take_turns(self) -> None:
         _, overlap = decide_queue(queued(1, areas=("ui",)), queued(2, areas=("ui",)))
         _, undeclared = decide_queue(queued(1, areas=()), queued(2, areas=()))
@@ -349,6 +393,13 @@ class FailureEventTest(unittest.TestCase):
         self.assertEqual(
             (action.arguments["returned_to"], action.arguments["members_to"]), ("rework", "batch")
         )
+
+    def test_culprit_found_in_an_earlier_stay_is_not_blamed_again(self) -> None:
+        earlier = Fact(["r-9"], observed_at=NOW, basis="e1")
+        (action,) = decide_one(
+            subject("isolate", kind="batch"), isolation_result="base_broken", isolation_culprits=earlier
+        )
+        self.assertEqual((action.to, action.arguments["returned"]), ("closed", []))
 
     def test_unknown_culprit_closes_nothing(self) -> None:
         item = subject("isolate", kind="batch")
@@ -383,6 +434,21 @@ class FailureEventTest(unittest.TestCase):
         self.assertEqual([action.rule for action in actions], ["W2", "W3", "W5"])
         again = replace(item, issued=frozenset({actions[0].key}))
         self.assertEqual([action.rule for action in decide_one(again, **found)], ["W3", "W5"])
+
+    def test_each_clean_up_that_gives_up_is_told_in_each_episode(self) -> None:
+        keys = set()
+        for episode in ("episode-a", "episode-b"):
+            work = tuple(
+                Work(f"{job}{n}", f"clean_up:{job}", 1, episode, n, WorkStatus.FAILED, ended_at=NOW - 9000)
+                for job in ("leftovers", "storage")
+                for n in (1, 2, 3)
+            )
+            item = Subject("machine", "machine-a", "watching", work=work)
+            low, left = (Fact(value, observed_at=NOW, basis=episode) for value in (True, 1))
+            actions = decide_one(item, storage_low=low, machine_leftovers=left)
+            self.assertEqual({action.kind for action in actions}, {ActionKind.ALERT})
+            keys |= {action.key for action in actions}
+        self.assertEqual(len(keys), 4)
 
     def test_question_names_who_may_answer(self) -> None:
         (action,) = decide_one(subject("approval", kind="batch"), base_current=True)

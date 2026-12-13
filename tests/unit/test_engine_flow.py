@@ -1,5 +1,6 @@
 """A flow that contradicts itself does not enter, and a new one needs a person."""
 
+import re
 import sqlite3
 import tempfile
 import unittest
@@ -56,6 +57,29 @@ DEFECTS = {
         '[gate.result, "<", failed]',
         "gate.result is not a number",
     ),
+    "repeated key": ("  reworks: 2", "  reworks: 9\n  reworks: 2", "reworks is repeated"),
+    "limit of zero": ("recheck: 30m", "recheck: 0s", "limits.recheck: must be more than 0"),
+    "move to itself": (
+        "[gate.result, ==, failed]], to: rework}",
+        "[gate.result, ==, failed]], to: gate}",
+        "request.gate (R13): it moves to itself",
+    ),
+    "circle without a person": (
+        "- {id: R22, when: [[answer.choice, ==, retry]], to: queue}",
+        "- {id: R22, to: rework}",
+        "escalated.R22: only a person's answer",
+    ),
+    "unanswered question goes on": (
+        "deadline: 3h\n      on_exhausted: alert\n      rules:\n        - {id: R22",
+        "deadline: 3h\n      on_exhausted: queue\n      rules:\n        - {id: R22",
+        "request.escalated: on_exhausted may only be",
+    ),
+    "message per item": (
+        "do: notify, job: collision",
+        "do: notify, each: collision.open, job: collision",
+        "`each`",
+    ),
+    "delayed rule": ("{id: R13, when", "{id: R13, after: 5m, when", "R13 acts at once"),
     "missing limit": ("  recheck: 30m\n", "", "recheck"),
 }
 
@@ -68,8 +92,24 @@ class CheckTest(unittest.TestCase):
         for defect, (old, new, message) in DEFECTS.items():
             with self.subTest(defect):
                 self.assertIn(old, SOURCE)
-                with self.assertRaisesRegex(ConfigError, message.replace("[", r"\[")):
+                with self.assertRaisesRegex(ConfigError, re.escape(message)):
                     check_flow(parse_flow(SOURCE.replace(old, new)))
+
+    def test_stage_that_leads_to_no_end_is_refused(self) -> None:
+        source = SOURCE
+        for old, new in (
+            ("{id: B1, except: [merge]", "{id: B1, except: [merge, escalated]"),
+            ("{id: B2, except: [batch,", "{id: B2, except: [escalated, batch,"),
+            ("{id: B20, when: [[answer.choice, ==, retry]], to: batch}", "{id: B20, do: notify, job: again}"),
+            (
+                "{id: B21, when: [[answer.choice, ==, cancel]], to: closed}",
+                "{id: B21, do: notify, job: stop}",
+            ),
+        ):
+            self.assertIn(old, source)
+            source = source.replace(old, new)
+        with self.assertRaisesRegex(ConfigError, "batch: no ended stage can be reached from escalated"):
+            check_flow(parse_flow(source))
 
     def test_approval_from_anywhere_but_a_person_is_refused(self) -> None:
         source = SOURCE.replace(

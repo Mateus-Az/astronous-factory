@@ -14,11 +14,12 @@ It never builds, reviews, tests or merges, and never calls a language model: it 
 3. **The first true rule wins**: `always` rules, then the rules of the stage. An unknown `always` rule is skipped; an unknown stage
    rule waits and names the fact. Something watched, such as a machine, applies every true rule, once per episode.
 4. **Every subject gets an answer**: actions, or a `wait` with a reason, a time and the facts that wake it. After the deadline,
-   `on_exhausted` moves the subject or alerts once.
+   `on_exhausted` moves the subject or alerts once. Work still running one `lease_grace` after that is also told to a person.
 5. **Two budgets.** `attempts` counts tries of one job in one stay and waits longer each time; a provider that says when to come back
-   costs none. `reworks` counts returns caused by the work itself.
+   costs none, unless that time is already past. `reworks` counts returns caused by the work itself.
 6. **Work ends before its stage does.** Leaving asks open work to stop, and the move follows. A merge is never interrupted.
-7. **Places are reserved while deciding.** An offer lists what it uses. An unknown limit counts as 0. Builders share no area.
+7. **Places are reserved while deciding.** An offer lists what it uses, and one that does not is never taken. An unknown limit counts as 0.
+   Builders share no area.
 8. **People approve.** A flow with a `merge` rule that does not read `[approval.answer, ==, approve]`, answered by a person about
    that commit, is refused at load. No action enables an account or spends money; they only ask.
 
@@ -33,9 +34,11 @@ It never builds, reviews, tests or merges, and never calls a language model: it 
 ```
 
 Operators: `==  "!="  <  ">"  in  absent`, joined by "and"; "or" is a second rule. Durations: `90s`, `30m`, `4h`, `2d`.
-`check_flow` refuses a contradictory flow, naming the stage and the rule. `check_moves(flow, settings)` compares it with the moves
-`engine.state` allows. The packaged flow needs two additions to the packaged `state.yaml`: `escalated` in `next` of `queue` and
-`batch`, and `cancelled` in `next` of `build`, `gate`, `review`, `batch`, `tests`, `evidence` and `rework`.
+`check_flow` refuses a contradictory flow, naming the stage and the rule: among others a repeated key, a stage from which no ended
+stage can be reached, a move to the same stage, and a rule that leaves the escalation stage without a person's answer.
+`check_moves(flow, settings)` compares the flow with the moves `engine.state` allows. The packaged flow needs two additions to the
+packaged `state.yaml`: `escalated` in `next` of `queue` and `batch`, and `cancelled` in `next` of `build`, `gate`, `review`, `batch`,
+`tests`, `evidence` and `rework`.
 A changed file does nothing until a person activates it (`activation.activate`); meanwhile `flow.problem` alerts once.
 
 ## Running it
@@ -55,7 +58,10 @@ runner.changed(["request/r-1/gate.result"]); runner.wake(["request/r-2"]); runne
   `limit/<resource>`. `basis` is the commit, `r<round>`, `e<entry>`, a work key or an episode id; `evidence` names a verdict file.
 - **Never two agents.** An order has a unique key, is written before it is performed, and holds its slot until it ends. After a crash
   each unconfirmed order goes to `find` first. A lost worker is replaced only after its lease plus `lease_grace`, and a late answer
-  with the old key is refused.
+  with the old key is refused. An order that waited is dropped if its subject moved or somebody asked to stop it meanwhile.
+- **Messages are insisted on.** A question, notice, alert or stop that fails is tried again every `retry_first` until it is delivered.
+- **The clock may be set back.** Waits are looked at again, and facts and failures dated far ahead do not hold anything. A lease keeps
+  its date, so a lost worker is noticed later, never earlier.
 - **Activate by steps.** Each kind in `active` really happens; the others are only recorded. A good order: `alert`, `notify`, `move`,
   `clean_up`, `stop_work` and `run`, `start_agent`, `create_batch` and `ask_person`, `merge`.
 - **Explain.** `history.explain(connection, "request/r-1")` lists rules, reasons, facts and outcomes.
@@ -70,7 +76,8 @@ cycle until somebody takes it. A heartbeat is one write per machine. A cycle tha
 
 ## Limits
 
-- The runner uses one thread and one flow. Hold an exclusive lock on the home while it exists; the runner does not take it.
+- The runner uses one thread and one flow. Hold an exclusive lock on the home while it exists; the runner does not take it,
+  and two runners on one database can launch the same order twice.
 - Batches and watched things need a `SubjectSource` and a mover from outside; only requests have theirs here.
 - The default times, 40 moves and 500 subjects per cycle are starting values to calibrate in observe mode.
 - Areas match by exact name: `ui` does not block `ui/menu`.

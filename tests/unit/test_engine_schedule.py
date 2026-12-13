@@ -57,6 +57,11 @@ class ScheduleTest(unittest.TestCase):
         self.schedule.taken({"machine:machine-a": 1})
         self.assertEqual(self.schedule.due(0, 500), ())
 
+    def test_clock_set_back_wakes_who_waits_for_a_time(self) -> None:
+        self.schedule.due(1000, 500)
+        self.schedule.wait(*wait_for(1, check_at=1030))
+        self.assertEqual(self.schedule.due(10, 500), ("request/r-00001",))
+
     def test_newer_wait_replaces_the_older_time(self) -> None:
         self.schedule.wait(*wait_for(1, check_at=10))
         self.schedule.wait(*wait_for(1, check_at=20))

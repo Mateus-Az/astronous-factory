@@ -15,6 +15,7 @@ from astronous.engine.flow_parser import parse_flow
 from astronous.engine.history import explain, replay
 from astronous.engine.journal import Mode
 from astronous.engine.runner import Runner
+from astronous.engine.state.transitions import Order
 from tests.unit.engine_world import FLOW, World
 
 COMMIT = "c" * 40
@@ -199,6 +200,44 @@ class NeverTwoAgentsTest(RunnerTest):
         self.assertEqual([start.key[-2:] for start in self.world.starts("builder")], ["a1"])
 
 
+class LateOrderTest(RunnerTest):
+    """Orders whose launch failed half way, when something else happened before they were settled."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.world.add_request("r-1")
+
+    def test_agent_stopped_before_its_launch_was_settled_never_starts(self) -> None:
+        self.world.failures = [ZeroDivisionError("bug")]
+        runner = self.world.runner()
+        runner.cycle()
+        self.know(runner, "request/r-1/cancel.requested", True, "")
+        self.settle(runner)
+        self.world.now += 60
+        self.settle(runner)
+        self.assertEqual(self.world.starts("builder"), [])
+        self.assertEqual(self.world.requests["r-1"].stage, "cancelled")
+
+    def test_job_of_a_stage_left_during_a_restart_never_starts(self) -> None:
+        self.deliver(self.world.runner())
+        with self.world.connection as connection:
+            connection.execute("UPDATE engine_orders SET status = 'ordered' WHERE kind = 'run'")
+        self.world.launched.clear()
+        self.world.move("r-1", Order("cancelled", "a person asked"))
+        self.settle(self.world.runner())
+        self.assertEqual(len(self.world.starts("gate")), 1)
+
+    def test_question_that_was_not_delivered_is_asked_again(self) -> None:
+        self.world.know("request/r-1/plan.status", "refused", "r1")
+        self.world.failures = [AdapterError("the mail server is down")]
+        runner = self.world.runner()
+        self.settle(runner)
+        self.assertEqual(self.world.performed, [])
+        self.world.now += 60
+        self.settle(runner)
+        self.assertEqual(self.world.rules(), ["R25"])
+
+
 class StaleTest(RunnerTest):
     def test_order_about_a_request_that_changed_is_dropped_and_given_again(self) -> None:
         self.world.add_request("r-1")
@@ -238,13 +277,18 @@ class CapacityTest(RunnerTest):
 
 
 class CollectorTest(RunnerTest):
-    def test_collector_that_breaks_leaves_the_others_working(self) -> None:
-        self.world.add_request("r-1")
-        runner = self.world.runner()
-        broken = {**runner._ports.collectors, "git": None}
-        runner._ports = replace(runner._ports, collectors=broken)  # type: ignore[arg-type]
-        self.settle(runner)
-        self.assertEqual(len(self.world.starts("builder")), 1)
+    def test_collector_that_breaks_or_says_nothing_leaves_only_its_facts_unknown(self) -> None:
+        silent = mock.Mock(**{"collect.return_value": None})
+        for number, broken in enumerate((None, silent), start=1):
+            self.world.add_request(f"r-{number}")
+            runner = self.world.runner()
+            runner._ports = replace(
+                runner._ports, collectors={**runner._ports.collectors, "requests": broken}
+            )
+            self.settle(runner)
+            (wait,) = explain(self.world.connection, f"request/r-{number}")
+            self.assertIn("dependencies.cancelled is unknown: collector requests failed", wait.action.reason)
+            self.assertNotIn("plan.status", wait.action.reason)
 
 
 class ObserveTest(RunnerTest):
@@ -318,6 +362,19 @@ class JournalTest(RunnerTest):
             runner.cycle()
         orders = self.world.connection.execute("SELECT count(*) FROM engine_orders").fetchone()
         self.assertEqual(orders[0], 0)
+
+    def test_full_disk_is_named_and_the_request_goes_on_when_there_is_room(self) -> None:
+        self.world.add_request("r-1")
+        runner = self.world.runner()
+        connection = self.world.connection
+        (pages,) = connection.execute("PRAGMA page_count").fetchone()
+        connection.execute(f"PRAGMA max_page_count = {pages}")
+        with self.assertRaisesRegex(sqlite3.OperationalError, "disk is full"):
+            runner.cycle()
+        self.assertEqual(self.world.performed, [])
+        connection.execute("PRAGMA max_page_count = 100000")
+        self.settle(runner)
+        self.assertEqual(len(self.world.starts("builder")), 1)
 
     def test_orders_survive_closing_the_database(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
