@@ -91,6 +91,8 @@ class Request:
     base: str | None = None
     tests: tuple[str, ...] | None = None
     full: bool = False
+    areas: tuple[str, ...] = ()
+    """Files and folders that the request declared; empty means that it declared none."""
 
 
 @dataclass(frozen=True)

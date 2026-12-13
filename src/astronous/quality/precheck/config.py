@@ -4,6 +4,7 @@ Parsing lives here so a rule receives typed values and never reads a file or a p
 """
 
 import re
+from collections.abc import Mapping
 from dataclasses import MISSING, Field, dataclass, field, fields
 from pathlib import Path
 from typing import Any, get_origin
@@ -13,8 +14,13 @@ from astronous.common.files import read_yaml
 
 DEFAULTS_PATH = Path(__file__).with_name("defaults.yaml")
 _NUMBER = int | float
-_ACCEPTED: dict[Any, Any] = {float: _NUMBER, int: int}
-_EXPECTED = {str: "a text", int: "a whole number, zero or more", _NUMBER: "a number, zero or more"}
+_ACCEPTED: dict[Any, Any] = {bool: bool, float: _NUMBER, int: int}
+_EXPECTED = {
+    bool: "true or false",
+    str: "a text",
+    int: "a whole number, zero or more",
+    _NUMBER: "a number, zero or more",
+}
 
 
 def _pattern(flags: int = 0) -> Any:
@@ -82,6 +88,14 @@ class Guards:
 
 
 @dataclass(frozen=True)
+class Areas:
+    """What a change may touch besides the areas its request declared."""
+
+    enforced: bool
+    also: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class TestCatalog:
     """Where tests are declared, so a requested test that does not exist is caught."""
 
@@ -98,6 +112,7 @@ class Config:
     mirrors: tuple[Mirror, ...]
     licenses: Licenses
     guards: Guards
+    areas: Areas
     tests: TestCatalog
 
 
@@ -107,7 +122,16 @@ def load_config(user_file: Path | None = None) -> Config:
     Raises:
         ConfigError: A key is unknown, a value has the wrong shape or a pattern does not compile.
     """
-    merged = _merge(read_yaml(DEFAULTS_PATH, {}), _read_user_file(user_file))
+    return build_config(_read_user_file(user_file))
+
+
+def build_config(overrides: Mapping[str, Any]) -> Config:
+    """Lay settings over the defaults and validate the result.
+
+    Raises:
+        ConfigError: A key is unknown, a value has the wrong shape or a pattern does not compile.
+    """
+    merged = _merge(read_yaml(DEFAULTS_PATH, {}), overrides)
     unknown = set(merged) - {item.name for item in fields(Config)}
     if unknown:
         raise ConfigError(f"unknown configuration key(s) {sorted(unknown)}; see docs/modules/precheck.md")
@@ -124,6 +148,7 @@ def load_config(user_file: Path | None = None) -> Config:
         mirrors=tuple(_build(Mirror, raw, "mirrors") for raw in _entries(merged["mirrors"], "mirrors")),
         licenses=_build(Licenses, merged["licenses"], "licenses"),
         guards=_build(Guards, merged["guards"], "guards"),
+        areas=_build(Areas, merged["areas"], "areas"),
         tests=_build(TestCatalog, merged["tests"], "tests"),
     )
 
@@ -139,7 +164,7 @@ def _read_user_file(path: Path | None) -> dict[str, Any]:
     return loaded
 
 
-def _merge(defaults: dict[str, Any], user: dict[str, Any]) -> dict[str, Any]:
+def _merge(defaults: dict[str, Any], user: Mapping[str, Any]) -> dict[str, Any]:
     merged = dict(defaults)
     for key, value in user.items():
         both_mappings = isinstance(value, dict) and isinstance(merged.get(key), dict)
@@ -185,7 +210,7 @@ def _convert_one(item: Field[Any], value: Any, place: str) -> Any:
 
 def _checked(value: Any, accepted: Any, place: str) -> Any:
     is_negative = isinstance(value, int | float) and value < 0
-    if isinstance(value, bool) or not isinstance(value, accepted) or is_negative:
+    if isinstance(value, bool) != (accepted is bool) or not isinstance(value, accepted) or is_negative:
         raise ConfigError(f"{place}: {value!r} is not {_EXPECTED[accepted]}")
     return value
 

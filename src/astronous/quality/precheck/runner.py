@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from astronous.common.clock import Clock
-from astronous.quality.precheck import conflicts, guards, layout, licenses, registry, selection
+from astronous.quality.precheck import areas, conflicts, guards, layout, licenses, registry, selection
 from astronous.quality.precheck.changes import (
     Changes,
     Listing,
@@ -29,6 +29,7 @@ RULES: tuple[Callable[[Context], list[Check]], ...] = (
     licenses.check,
     conflicts.check,
     guards.check,
+    areas.check,
 )
 
 
@@ -77,12 +78,10 @@ def inspect_tree(git: Git) -> Snapshot:
     return Snapshot(head, None, "", dirty, None, compute_stamp(git.root, head, "", dirty))
 
 
-def decide(
-    snapshot: Snapshot, changes: Changes, config: Config, requested: tuple[str, ...] | None
-) -> Verdict:
+def decide(snapshot: Snapshot, changes: Changes, config: Config, request: Request) -> Verdict:
     """Run every rule and fold the checks into a verdict."""
-    tests = None if requested is None else frozenset(requested)
-    context = Context(changes, config, tests)
+    tests = None if request.tests is None else frozenset(request.tests)
+    context = Context(changes, config, tests, request.areas)
     checks = tuple(check for rule in RULES for check in rule(context))
     rejected = any(check.state is State.REJECTED for check in checks)
     return Verdict(
@@ -92,7 +91,7 @@ def decide(
         base=snapshot.base,
         clean_tree=not snapshot.dirty,
         changed_files=len(snapshot.listing.status) if snapshot.listing else 0,
-        tests_checked=requested is not None,
+        tests_checked=request.tests is not None,
         checks=checks,
         required_tests=tuple(sorted({test for check in checks for test in check.required_tests})),
         stamp=snapshot.stamp,
@@ -117,7 +116,7 @@ def _check(request: Request, config: Config) -> Verdict:
         changes = load_tree(git, config.limits)
     else:
         changes = load_changes(git, config.limits, snapshot.merge_base, snapshot.listing)
-    return decide(snapshot, changes, config, request.tests)
+    return decide(snapshot, changes, config, request)
 
 
 def is_current(stored: dict[str, Any], worktree: Path, config: Config) -> bool:

@@ -13,3 +13,5 @@ class Context:
     changes: Changes
     config: Config
     requested_tests: frozenset[str] | None
+    areas: tuple[str, ...] = ()
+    """What the request said that it changes."""

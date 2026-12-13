@@ -54,6 +54,10 @@ guards:
   assertion: '(?i)\b(?:assert|check|require|expect)\w*\s*\('
   justification: '\breason:'
 
+areas:                 # files outside the areas of the request, when it declares any
+  enforced: false      # true rejects them; false only warns
+  also: []             # files any request may change, such as "tests/**" or CHANGELOG.md
+
 tests:
   sources: []
   declaration: 'add_test\(\s*NAME\s+([\w.-]+)'

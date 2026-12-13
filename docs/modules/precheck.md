@@ -15,6 +15,7 @@ rule on the added and removed lines. A rule gives `ok`, `warning` or `rejected`;
 | `unknown_test` | A requested test is declared in no test source (`undeclared_test` warns if only mentioned) |
 | `license_integrity` | An asset is a link, or has no manifest entry, another checksum or a license not allowed; the change deleted the manifest; a notice names a forbidden license |
 | `conflict_marker` | An added line starts with `<<<<<<<`, `>>>>>>>` or `|||||||` |
+| `outside_areas` | With `areas.enforced`, a file outside the areas that the request declared; without it, only a warning |
 | `protected_file`, `focused_test`, `disabled_test` | A protected file changed; a test was focused or switched off without `reason:` (`test_integrity` warns when a test file loses assertions) |
 
 After checking declarations, selection scans the sources once for all remaining names made of word characters
@@ -39,7 +40,15 @@ mirrors:
   - {when: ["shaders/**", "src/*layout*.hpp"], require: [shader-contracts]}
 licenses: {manifest: assets.yaml}   # allowed_licenses, forbidden_hashes, files: {path: {sha256, license}}
 tests: {sources: ["CMakeLists.txt"]}   # where tests are declared
+areas: {enforced: true, also: ["tests/**", CHANGELOG.md]}   # `also`: files that any request may change
 ```
+
+## In the running factory
+
+`rules: {precheck: {}}` in `astronous.yaml` turns it on, with the same keys; the file above is for the command only. The worker then checks the change of a request right after its
+checkout and before the first step of its `gate`. A refusal is a failed gate: the request goes back to its builder with
+`src/cart.py:41 merge-conflict marker left in the file` as the reason, and no step runs. An approved change keeps its warnings in the
+output of the gate. Secrets are looked for earlier, in every commit, before a builder's work leaves its machine.
 
 ## Use
 `python -m astronous.quality.precheck ../web-shop --tests unit,shader-contracts --format lines`, later
@@ -48,6 +57,7 @@ clock)` and `is_current(stored, worktree, config)`. Exit codes: 0 approved, 1 re
 The verdict is also stored as JSON in `$ASTRONOUS_HOME/precheck/<worktree>.json` (or `--output`).
 
 ## Limits
+- In the factory the settings are the same for all projects, and the check takes the place that its gate reserved.
 - Comments are C-style only; a file over `limits.max_file_bytes`, with a binary suffix or behind a symbolic link is not read.
 - Each Git command may take `limits.git_timeout_s`; after that the verdict is `error`.
 - Layout sizes cover basic GLSL types in std430; a block with a struct member is not measured.
