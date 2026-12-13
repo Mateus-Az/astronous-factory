@@ -87,7 +87,7 @@ def assess_reserved(ctx: Context, reservation: Reservation) -> Candidate | None:
 
 def assess_stray(ctx: Context, machine: str, pid: int, owner: str) -> Candidate | None:
     process = ctx.table.find(machine, pid)
-    if process is None or ctx.facts.stage(owner) not in ctx.config.facts.finished_stages:
+    if process is None or owner not in _worktree_owners(ctx, process) or _unfinished_owner(ctx, process):
         return None
     found = Findings(
         proofs=[
@@ -114,6 +114,7 @@ def terminate(ctx: Context, target: ProcessTarget) -> str:
     Raises:
         AdapterError: A signal could not be sent and the process is still there.
     """
+    ctx.table.require(target.machine)
     receiver = str(target.pid) if target.alone else f"-{target.pgid}"
     _send(ctx, target, "TERM", receiver)
     ctx.services.sleep(ctx.config.processes.term_wait_seconds)
@@ -122,11 +123,27 @@ def terminate(ctx: Context, target: ProcessTarget) -> str:
     if _running(ctx, target):
         _send(ctx, target, "KILL", receiver)
         result = "terminated, then killed"
+        ctx.refresh()
+        if _running(ctx, target):
+            raise AdapterError(f"{target.machine}: process {target.pid} is still running after SIGKILL")
     if _removable_folder(target.folder):
-        ctx.services.run(target.machine, ["rm", "-rf", "--", target.folder])
-        result += f"; folder {target.folder} removed"
+        result += _remove_folder(ctx, target)
     ctx.refresh()
     return result
+
+
+def _remove_folder(ctx: Context, target: ProcessTarget) -> str:
+    """Remove the folder of a process that ended, unless another process still works in it."""
+    inside = (
+        p
+        for p in ctx.table.require(target.machine)
+        if f"{p.cwd}/".startswith(f"{target.folder.rstrip('/')}/")
+    )
+    other = next(inside, None)
+    if other:
+        return f"; folder {target.folder} kept: process {other.pid} works in it"
+    ctx.services.run(target.machine, ["rm", "-rf", "--", target.folder])
+    return f"; folder {target.folder} removed"
 
 
 def _send(ctx: Context, target: ProcessTarget, signal: str, receiver: str) -> None:
@@ -139,13 +156,19 @@ def _send(ctx: Context, target: ProcessTarget, signal: str, receiver: str) -> No
 
 
 def _running(ctx: Context, target: ProcessTarget) -> bool:
+    """Tell whether the process is there.
+
+    Raises:
+        AdapterError: The machine does not answer, so nothing that needs the process gone may follow.
+    """
+    ctx.table.require(target.machine)
     process = ctx.table.find(target.machine, target.pid)
     return process is not None and abs(process.started_at - target.started_at) <= START_TOLERANCE_SECONDS
 
 
 def _removable_folder(folder: str) -> bool:
     path = Path(folder)
-    return bool(folder) and path.is_absolute() and len(path.parts) >= MIN_FOLDER_DEPTH
+    return path.is_absolute() and ".." not in path.parts and len(path.parts) >= MIN_FOLDER_DEPTH
 
 
 def _launcher_finished(ctx: Context, work: RemoteWork, found: Findings) -> None:
@@ -179,9 +202,9 @@ def _candidate(
 ) -> Candidate:
     group = ctx.table.group(machine, process.pgid)
     alone = (
-        process.pgid <= 1
+        process.pgid != process.pid
         or (machine == LOCAL and process.pgid == ctx.services.own_group)
-        or any(ctx.protected_command(member.command) for member in group)
+        or any(ctx.protected_command(member.command) or _unfinished_owner(ctx, member) for member in group)
     )
     target = ProcessTarget(
         machine, process.pid, process.pgid, process.started_at, process.command[:100], folder, alone
@@ -199,13 +222,28 @@ def _candidate(
 def _collect_strays(
     ctx: Context, machine: str, entries: list[Entry], seen: set[tuple[str, int]], owner: str | None
 ) -> None:
-    root = ctx.config.worktrees.root
-    if root is None:
-        return
-    reference = re.compile(re.escape(str(root)) + r"/([^/\s]+)")
     for process in ctx.table.processes(machine):
-        match = reference.search(f"{process.cwd} {process.command}")
-        named = ctx.config.worktrees.owner_pattern.match(match.group(1)) if match else None
-        if named and process.pid != ctx.services.own_pid:
-            assess = partial(assess_stray, ctx, machine, process.pid, named.group("owner"))
+        owners = _worktree_owners(ctx, process)
+        if owners and process.pid != ctx.services.own_pid and not _unfinished_owner(ctx, process):
+            assess = partial(assess_stray, ctx, machine, process.pid, owners[0])
             _collect(entries, seen, (machine, process.pid), assess, owner)
+
+
+def _unfinished_owner(ctx: Context, process: Process) -> str | None:
+    """Return a request that is not proved finished and whose worktree the process uses."""
+    finished = ctx.config.facts.finished_stages
+    return next(
+        (item for item in _worktree_owners(ctx, process) if ctx.facts.stage(item) not in finished), None
+    )
+
+
+def _worktree_owners(ctx: Context, process: Process) -> list[str]:
+    """Return the requests whose worktrees are the directory of the process or are named in its command."""
+    root = ctx.config.worktrees.root
+    if root is None or str(root) not in f"{process.cwd} {process.command}":
+        return []
+    # A longer path that only ends like the root, such as a copy of it on another disk, is not the root.
+    reference = re.compile(rf"(?<![\w./-]){re.escape(str(root))}/([^/\s]+)")
+    names = reference.findall(f"{process.cwd} {process.command}")
+    matches = (ctx.config.worktrees.owner_pattern.match(name) for name in names)
+    return [match.group("owner") for match in matches if match]

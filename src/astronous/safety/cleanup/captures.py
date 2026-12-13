@@ -7,7 +7,7 @@ from pathlib import Path
 
 from astronous.safety.cleanup import git
 from astronous.safety.cleanup.context import BYTES_PER_GB, Context
-from astronous.safety.cleanup.model import Candidate, CaptureFile, Entry, Findings, Kind, Verdict
+from astronous.safety.cleanup.model import Candidate, CaptureFile, Entry, Findings, Kind, Verdict, printable
 
 SECONDS_PER_DAY = 86400
 
@@ -17,7 +17,7 @@ def capture_entries(ctx: Context, owner: str | None) -> list[Entry]:
     citations = _citations(ctx)
     for root in ctx.config.captures.roots:
         folders = sorted(root.iterdir()) if root.is_dir() else []
-        for folder in (f for f in folders if f.is_dir() and owner in (None, f.name)):
+        for folder in (f for f in folders if _is_own_folder(f) and owner in (None, f.name)):
             assess = partial(assess_capture, ctx, folder, root, citations)
             candidate = assess()
             if candidate:
@@ -26,21 +26,35 @@ def capture_entries(ctx: Context, owner: str | None) -> list[Entry]:
 
 
 def assess_capture(ctx: Context, folder: Path, root: Path, citations: str) -> Candidate | None:
-    if not folder.is_dir():
+    if not _is_own_folder(folder):
         return None
     found = Findings()
-    _check_folder(ctx, folder.name, found)
+    _check_facts(ctx, folder.name, found)
     files = _expired_files(ctx, folder, root, citations) if found.verdict is Verdict.SAFE else ()
+    if found.verdict is Verdict.SAFE and not files:
+        return None
+    if found.verdict is Verdict.SAFE and folder.name not in ctx.facts.batches:
+        _check_branch(ctx, folder.name, found)
     if found.verdict is Verdict.SAFE:
-        if not files:
-            return None
         found.proofs.append(
             "only expired files, or files while the disk is below its goal, outside every keep rule"
         )
-    size = sum(item.size for item in files)
+    else:
+        files = ()
     return Candidate(
-        f"capture:{folder}", Kind.CAPTURE, str(folder), folder.name, found, size_bytes=size, files=files
+        f"capture:{printable(str(folder))}",
+        Kind.CAPTURE,
+        str(folder),
+        folder.name,
+        found,
+        size_bytes=sum(item.size for item in files),
+        files=files,
     )
+
+
+def _is_own_folder(folder: Path) -> bool:
+    """A link named after one request may lead to the captures of another."""
+    return folder.is_dir() and not folder.is_symlink()
 
 
 def delete(ctx: Context, candidate: Candidate) -> tuple[str, int]:
@@ -61,10 +75,12 @@ def delete(ctx: Context, candidate: Candidate) -> tuple[str, int]:
     return f"{deleted} files", freed
 
 
-def _check_folder(ctx: Context, name: str, found: Findings) -> None:
+def _check_facts(ctx: Context, name: str, found: Findings) -> None:
     facts = ctx.facts
     if not facts.readable:
         found.doubts.append(f"the facts are unreadable: {facts.problem}")
+    elif reason := facts.in_use(name, ctx.config.facts.finished_stages):
+        found.blockers.append(reason)
     elif name in facts.batches:
         _check_batch(ctx, name, found)
     else:
@@ -82,17 +98,21 @@ def _check_batch(ctx: Context, name: str, found: Findings) -> None:
 
 
 def _check_request(ctx: Context, name: str, found: Findings) -> None:
-    stage = ctx.facts.stage(name)
-    if stage is None:
+    if ctx.facts.stage(name) is None:
         found.blockers.append(f"{name} is neither a known batch nor a known request")
-    elif stage not in ctx.config.facts.finished_stages:
-        found.blockers.append(f"request {name} is in stage {stage}")
     elif ctx.config.git.repository is None:
         found.doubts.append("git.repository is not set, so the branch cannot be proved in main")
     else:
-        branch = ctx.config.git.branch_template.format(owner=name)
-        proof = git.proof_in_main(ctx.config.git.repository, branch, ctx.config.git.main_refs)
-        found.require(proof is not None, proof or "", f"branch {branch} is not proved to be in main")
+        found.proofs.append(f"request {name} is finished")
+
+
+def _check_branch(ctx: Context, name: str, found: Findings) -> None:
+    """Ask Git last, and only when there is something to delete: it costs several processes for each request."""
+    if ctx.config.git.repository is None:
+        return
+    branch = ctx.config.git.branch_template.format(owner=name)
+    proof = git.proof_in_main(ctx.config.git.repository, branch, ctx.config.git.main_refs)
+    found.require(proof is not None, proof or "", f"branch {branch} is not proved to be in main")
 
 
 def _expired_files(ctx: Context, folder: Path, root: Path, citations: str) -> tuple[CaptureFile, ...]:
@@ -104,18 +124,16 @@ def _expired_files(ctx: Context, folder: Path, root: Path, citations: str) -> tu
         for name in names:
             path = Path(directory) / name
             extension = path.suffix.lower()
-            if extension not in settings.extensions or _kept(ctx, path, folder, root, citations):
+            if extension not in settings.extensions:
                 continue
-            modified = path.stat().st_mtime
-            if modified < cutoff or low_disk:
-                size = path.stat().st_size
-                ranked.append(
-                    (
-                        settings.extensions.index(extension),
-                        modified,
-                        CaptureFile(str(path), size, modified < cutoff),
-                    )
-                )
+            try:
+                status = path.lstat()
+            except FileNotFoundError:
+                continue
+            modified = status.st_mtime
+            if (modified < cutoff or low_disk) and not _kept(ctx, path, folder, root, citations):
+                item = CaptureFile(str(path), status.st_size, modified < cutoff)
+                ranked.append((settings.extensions.index(extension), modified, item))
     return tuple(item for *_, item in sorted(ranked, key=lambda r: (r[0], r[1], r[2].path)))
 
 

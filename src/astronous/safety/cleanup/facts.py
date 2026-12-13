@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
 from typing import Any
 
@@ -30,38 +31,49 @@ class Facts:
         return self.stages.get(owner)
 
     def is_stale(self, max_age_minutes: float) -> bool:
-        return not self.readable or self.age_minutes is None or self.age_minutes > max_age_minutes
+        """A file from the future is as old as one from the past: the clock moved, so its age is not known."""
+        return not self.readable or self.age_minutes is None or abs(self.age_minutes) > max_age_minutes
 
     def in_use(self, owner: str, finished: frozenset[str]) -> str | None:
         """Return why the request may still be using a machine, or None when it is finished or unknown."""
         stage = self.stages.get(owner)
         if stage is not None and stage not in finished:
             return f"request {owner} is in stage {stage}"
-        for name, batch in sorted(self.batches.items()):
-            if not batch.merged and owner in batch.requests:
-                return f"open batch {name} lists request {owner}"
+        if owner in self._open_batches:
+            return f"open batch {self._open_batches[owner]} lists request {owner}"
         return None
 
     def newest_merged(self, count: int) -> frozenset[str]:
-        merged = sorted((b.sequence, name) for name, b in self.batches.items() if b.merged)
-        return frozenset(name for _, name in merged[len(merged) - count :] if count)
+        return frozenset(self._merged[max(0, len(self._merged) - count) :])
+
+    @cached_property
+    def _open_batches(self) -> Mapping[str, str]:
+        """The first open batch, by name, of each request in one."""
+        opened = sorted((name, batch) for name, batch in self.batches.items() if not batch.merged)
+        return {request: name for name, batch in reversed(opened) for request in batch.requests}
+
+    @cached_property
+    def _merged(self) -> tuple[str, ...]:
+        """Merged batches, oldest first."""
+        merged = sorted((batch.sequence, name) for name, batch in self.batches.items() if batch.merged)
+        return tuple(name for _, name in merged)
 
 
 def load_facts(path: Path, now: float) -> Facts:
     """Read the facts file. Anything wrong with it gives an unreadable `Facts` that says what."""
     try:
+        # The time first: facts rewritten in between look older than they are, and are refused instead of trusted.
+        written_at = path.stat().st_mtime
         raw = read_json(path)
-    except StateError as error:
+    except (StateError, OSError) as error:
         return Facts(readable=False, problem=str(error))
-    if raw is None:
-        return Facts(readable=False, problem=f"{path} does not exist")
     try:
         stages, batches = _parse(raw)
     except (KeyError, TypeError, ValueError, AttributeError) as error:
         return Facts(
             readable=False, problem=f"{path} has an unexpected shape ({error!r}); see docs/modules/cleanup.md"
         )
-    age = (now - path.stat().st_mtime) / SECONDS_PER_MINUTE
+    age = (now - written_at) / SECONDS_PER_MINUTE
     return Facts(readable=True, age_minutes=age, stages=stages, batches=batches)
 
 

@@ -2,13 +2,14 @@
 and already in main. The request state alone never decides."""
 
 import os
+from contextlib import suppress
 from fnmatch import fnmatch
 from functools import partial
 from pathlib import Path
 
 from astronous.safety.cleanup import git
 from astronous.safety.cleanup.context import Context
-from astronous.safety.cleanup.model import Candidate, Entry, Findings, Kind, Verdict
+from astronous.safety.cleanup.model import Candidate, Entry, Findings, Kind, Verdict, printable
 from astronous.safety.cleanup.probe import LOCAL
 
 
@@ -41,7 +42,9 @@ def assess_worktree(ctx: Context, path: Path) -> Candidate | None:
     if not found.blockers:
         _check_git(ctx, path, real, found)
     size = _tree_size(real) if found.verdict is Verdict.SAFE else 0
-    return Candidate(f"worktree:{path.name}", Kind.WORKTREE, str(real), owner, found, size_bytes=size)
+    return Candidate(
+        f"worktree:{printable(path.name)}", Kind.WORKTREE, str(real), owner, found, size_bytes=size
+    )
 
 
 def remove(path: Path) -> str:
@@ -66,10 +69,10 @@ def _check_request(ctx: Context, owner: str, found: Findings) -> None:
         found.doubts.append(f"the facts are unreadable: {facts.problem}")
         return
     stage = facts.stage(owner)
-    if stage in ctx.config.facts.finished_stages:
+    if reason := facts.in_use(owner, ctx.config.facts.finished_stages):
+        found.blockers.append(reason)
+    elif stage in ctx.config.facts.finished_stages:
         found.proofs.append(f"request {owner} is finished ({stage})")
-    elif stage is not None:
-        found.blockers.append(f"request {owner} is in stage {stage}")
     elif ctx.config.worktrees.remove_unowned:
         found.proofs.append("no request owns it, and unowned worktrees may go")
     else:
@@ -98,6 +101,10 @@ def _check_git(ctx: Context, path: Path, real: Path, found: Findings) -> None:
 
 
 def _tree_size(path: Path) -> int:
-    return sum(
-        (Path(directory) / name).lstat().st_size for directory, _, names in os.walk(path) for name in names
-    )
+    total = 0
+    for directory, _, names in os.walk(path):
+        for name in names:
+            # A file may go while the tree is measured.
+            with suppress(FileNotFoundError):
+                total += (Path(directory) / name).lstat().st_size
+    return total

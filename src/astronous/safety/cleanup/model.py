@@ -6,6 +6,11 @@ from enum import StrEnum
 from typing import Any
 
 
+def printable(text: str) -> str:
+    """Escape the bytes of a path or command that are not UTF-8, so that a report of it can be written."""
+    return text.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
 class Kind(StrEnum):
     PROCESS = "process"
     WORKTREE = "worktree"
@@ -77,19 +82,19 @@ class Candidate:
         data: dict[str, Any] = {
             "id": self.id,
             "kind": self.kind.value,
-            "target": self.target,
-            "owner": self.owner,
+            "target": printable(self.target),
+            "owner": printable(self.owner),
             "verdict": self.verdict.value,
-            "proofs": found.proofs,
-            "blockers": found.blockers,
-            "doubts": found.doubts,
+            "proofs": [printable(text) for text in found.proofs],
+            "blockers": [printable(text) for text in found.blockers],
+            "doubts": [printable(text) for text in found.doubts],
             "size_bytes": self.size_bytes,
         }
         if self.process:
             data["process"] = {
                 "machine": self.process.machine,
                 "pid": self.process.pid,
-                "command": self.process.command,
+                "command": printable(self.process.command),
             }
         if self.files:
             data["file_count"] = len(self.files)
@@ -153,7 +158,7 @@ class Execution:
         return {
             "executed_at": int(self.executed_at),
             "removed": self.removed,
-            "kept": self.kept,
+            "kept": [{key: printable(text) for key, text in item.items()} for item in self.kept],
             "failed": self.failed,
             "freed_bytes": self.freed_bytes,
             "free_gb_after": self.free_gb_after,

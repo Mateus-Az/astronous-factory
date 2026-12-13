@@ -13,7 +13,7 @@ from astronous.safety.cleanup.audit import Scope, build_audit
 from astronous.safety.cleanup.context import Context
 from astronous.safety.cleanup.errors import BusyError, FactsStaleError
 from astronous.safety.cleanup.execute import execute
-from astronous.safety.cleanup.model import Audit, Execution
+from astronous.safety.cleanup.model import Audit, Execution, Kind
 from astronous.safety.cleanup.owners import Register, RemoteWork
 
 
@@ -54,9 +54,15 @@ def clean_up(ctx: Context, scope: Scope, *, wide: bool) -> tuple[Audit, Executio
                 "Check that whatever writes them is running, or list without --apply."
             )
         audit = list_candidates(ctx, scope)
-        execution = execute(ctx, audit, wide=wide)
+        execution = execute(ctx, audit, wide=wide, may_prune=_covers_every_worktree(ctx, scope))
         write_json(ctx.config.data_dir / "execution.json", execution.to_dict())
     return audit, execution
+
+
+def _covers_every_worktree(ctx: Context, scope: Scope) -> bool:
+    """A missing root may be a disk that is not mounted, so the records of its worktrees are kept."""
+    root = ctx.config.worktrees.root
+    return Kind.WORKTREE in scope.kinds and scope.owner is None and (root is None or root.is_dir())
 
 
 def register_work(ctx: Context, launch: Launch) -> RemoteWork:

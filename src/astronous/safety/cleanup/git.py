@@ -1,6 +1,7 @@
 """Questions to Git about a working copy, and the two commands that change one. Every question fails closed:
 an answer Git could not give is "no", never "yes"."""
 
+import os
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
@@ -18,7 +19,16 @@ _OPEN_OPERATIONS = (
 
 
 def _run(path: Path, args: Sequence[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["git", "-C", str(path), *args], capture_output=True, text=True, check=False)
+    """Run git on `path` alone: a variable such as `GIT_DIR`, set inside a hook, would answer about another repository."""
+    environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    return subprocess.run(
+        ["git", "-C", str(path), *args],
+        capture_output=True,
+        encoding="utf-8",
+        errors="surrogateescape",
+        env=environment,
+        check=False,
+    )
 
 
 def _text(path: Path, *args: str) -> str | None:
@@ -40,8 +50,8 @@ def open_operation(path: Path) -> str | None:
 
 
 def is_dirty(path: Path) -> bool:
-    """True when anything is edited or untracked, or when Git cannot tell."""
-    status = _text(path, "status", "--porcelain")
+    """True when anything is edited or untracked, or when Git cannot tell. Settings cannot hide a file from it."""
+    status = _text(path, "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none")
     return status is None or bool(status)
 
 
@@ -80,7 +90,7 @@ def prune(repository: Path) -> None:
 
 
 def remove_worktree(path: Path) -> None:
-    """Remove a worktree without `--force`: Git itself refuses a dirty one.
+    """Remove a worktree without `--force`: Git itself refuses a dirty one. Ignored files go with it.
 
     Raises:
         AdapterError: Git refused or could not find the repository.
@@ -88,11 +98,6 @@ def remove_worktree(path: Path) -> None:
     common = _text(path, "rev-parse", "--path-format=absolute", "--git-common-dir")
     if common is None:
         raise AdapterError(f"{path} is not a Git working copy; nothing was removed")
-    done = subprocess.run(
-        ["git", "--git-dir", common, "worktree", "remove", str(path)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    done = _run(Path(common), ["-c", "status.showUntrackedFiles=all", "worktree", "remove", str(path)])
     if done.returncode:
         raise AdapterError(f"git refused to remove {path}: {done.stderr.strip()}")

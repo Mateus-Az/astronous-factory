@@ -22,11 +22,18 @@ Runner = Callable[[str, Sequence[str]], str]
 """Run a command on a machine and return its output. Raises `AdapterError` when it fails."""
 
 # Output per process: pid|group|start (epoch of that machine)|user|cwd|command line
-_PROBE = (
-    "n=$(date +%s); ps -eo pid=,pgid=,etimes=,user= | while read i g e u; do "
-    "c=$(readlink /proc/$i/cwd 2>/dev/null) || continue; "
-    'echo "$i|$g|$((n-e))|$u|$c|$(tr "\\0" " " </proc/$i/cmdline)"; done'
-)
+# A process chooses its own folder and arguments: a line end or a `|` in them would start a false record or shift a field.
+_PROBE = r"""
+n=$(date +%s)
+ps -eo pid=,pgid=,etimes=,user= | while read -r i g e u; do
+  c=$(readlink "/proc/$i/cwd" 2>/dev/null) || continue
+  c=${c//|/$'\001'}; c=${c//$'\n'/$'\002'}; c=${c//$'\r'/$'\003'}
+  a=(); mapfile -d '' -t a 2>/dev/null <"/proc/$i/cmdline"
+  w=${a[*]}; w=${w//[$'\n\r']/ }
+  printf '%s|%s|%s|%s|%s|%s\n' "$i" "$g" "$((n-e))" "$u" "$c" "$w"
+done 2>/dev/null
+"""
+_CWD_CHARACTERS = str.maketrans("\1\2\3", "|\n\r")
 
 
 @dataclass(frozen=True)
@@ -50,7 +57,12 @@ def make_runner(remote_command: Sequence[str], timeout_seconds: float = 90) -> R
             command = [*prefix, shlex.join(argv)]
         try:
             done = subprocess.run(
-                command, capture_output=True, text=True, timeout=timeout_seconds, check=False
+                command,
+                capture_output=True,
+                encoding="utf-8",
+                errors="surrogateescape",
+                timeout=timeout_seconds,
+                check=False,
             )
         except (OSError, subprocess.TimeoutExpired) as error:
             raise AdapterError(
@@ -65,7 +77,7 @@ def make_runner(remote_command: Sequence[str], timeout_seconds: float = 90) -> R
 
 def list_processes(run: Runner, machine: str) -> list[Process]:
     found = []
-    for line in run(machine, ["bash", "-c", _PROBE]).splitlines():
+    for line in run(machine, ["bash", "-c", _PROBE]).split("\n"):
         fields = line.split("|", 5)
         if (
             len(fields) == 6
@@ -75,10 +87,30 @@ def list_processes(run: Runner, machine: str) -> list[Process]:
         ):
             found.append(
                 Process(
-                    int(fields[0]), int(fields[1]), float(fields[2]), fields[3], fields[4], fields[5].strip()
+                    int(fields[0]),
+                    int(fields[1]),
+                    float(fields[2]),
+                    fields[3],
+                    fields[4].translate(_CWD_CHARACTERS),
+                    fields[5].strip(),
                 )
             )
     return found
+
+
+@dataclass(frozen=True)
+class _Index:
+    by_pid: dict[int, Process]
+    by_group: dict[int, list[Process]]
+
+
+def _index(processes: Sequence[Process]) -> _Index:
+    by_pid: dict[int, Process] = {}
+    by_group: dict[int, list[Process]] = {}
+    for process in processes:
+        by_pid.setdefault(process.pid, process)
+        by_group.setdefault(process.pgid, []).append(process)
+    return _Index(by_pid, by_group)
 
 
 class ProcessTable:
@@ -87,6 +119,7 @@ class ProcessTable:
     def __init__(self, run: Runner) -> None:
         self._run = run
         self._cache: dict[str, list[Process]] = {}
+        self._indexes: dict[str, _Index] = {}
         self.unreachable: dict[str, str] = {}
         """Machines that could not be listed, with the reason. Their processes count as unknown, never as gone."""
 
@@ -99,13 +132,30 @@ class ProcessTable:
                 self.unreachable[machine] = str(error)
         return self._cache[machine]
 
+    def require(self, machine: str) -> list[Process]:
+        """Like `processes`, for who is about to act on an absence.
+
+        Raises:
+            AdapterError: The machine could not be listed.
+        """
+        found = self.processes(machine)
+        if machine in self.unreachable:
+            raise AdapterError(f"what runs on {machine} is unknown: {self.unreachable[machine]}")
+        return found
+
     def find(self, machine: str, pid: int) -> Process | None:
-        return next((p for p in self.processes(machine) if p.pid == pid), None)
+        return self._indexed(machine).by_pid.get(pid)
 
     def group(self, machine: str, pgid: int) -> list[Process]:
-        return [p for p in self.processes(machine) if p.pgid == pgid]
+        return self._indexed(machine).by_group.get(pgid, [])
+
+    def _indexed(self, machine: str) -> "_Index":
+        if machine not in self._indexes:
+            self._indexes[machine] = _index(self.processes(machine))
+        return self._indexes[machine]
 
     def refresh(self) -> None:
+        self._indexes.clear()
         self._cache.clear()
         self.unreachable.clear()
 

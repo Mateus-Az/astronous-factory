@@ -121,6 +121,6 @@ def main(
     except BusyError as error:
         print(f"cleanup: {error}", file=sys.stderr)
         return 4
-    except AstronousError as error:
+    except (AstronousError, OSError) as error:
         print(f"cleanup: {error}", file=sys.stderr)
         return 2

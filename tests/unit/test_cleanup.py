@@ -323,14 +323,18 @@ class WorktreeTests(GitCase):
     def test_registration_of_a_deleted_worktree_is_pruned(self) -> None:
         path = self.finished_worktree()
         ctx = self.context()
-        audit = list_candidates(ctx, Scope(frozenset()))
+        audit = list_candidates(ctx, Scope(frozenset({Kind.WORKTREE})))
         self.assertEqual(0, audit.prunable_worktrees)
         for child in sorted(path.rglob("*"), reverse=True):
             child.unlink() if not child.is_dir() else child.rmdir()
         path.rmdir()
-        self.assertEqual(1, list_candidates(self.context(), Scope(frozenset())).prunable_worktrees)
-        clean_up(self.context(), Scope(frozenset()), wide=False)
-        self.assertEqual(0, list_candidates(self.context(), Scope(frozenset())).prunable_worktrees)
+        self.assertEqual(
+            1, list_candidates(self.context(), Scope(frozenset({Kind.WORKTREE}))).prunable_worktrees
+        )
+        clean_up(self.context(), Scope(frozenset({Kind.WORKTREE})), wide=False)
+        self.assertEqual(
+            0, list_candidates(self.context(), Scope(frozenset({Kind.WORKTREE}))).prunable_worktrees
+        )
 
     def test_owner_option_removes_only_that_requests_worktree(self) -> None:
         first, second = self.finished_worktree("web-cart"), self.finished_worktree("web-shop")
