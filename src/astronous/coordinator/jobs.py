@@ -4,6 +4,7 @@ Nothing here judges a result; `results` reads it. A late or unknown answer chang
 """
 
 import json
+import math
 import sqlite3
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -11,15 +12,27 @@ from typing import Any
 
 from astronous.coordinator.moves import set_commit
 from astronous.coordinator.nearness import tell_about_delivery
-from astronous.coordinator.results import LOGIN, QUOTA, Ending, Result, read_ending
+from astronous.coordinator.results import (
+    EXIT,
+    INVALID,
+    LOGIN,
+    QUOTA,
+    Ending,
+    Result,
+    read_ending,
+)
 from astronous.coordinator.rows import SubjectRow, dump, select_subjects, store_fact
 from astronous.coordinator.store import Change
+from astronous.engine.actions import ActionKind
 from astronous.engine.facts import Binding, Fact
 from astronous.engine.flow import Flow
 
 PER_CLAIM = 8
 UNTIL_A_PERSON = 1e17
 """`paused_until` of an account that only a person may open again."""
+FAILING = "failing at once: "
+"""Start of the reason of an account paused because its runs fail at once."""
+_OF_THE_ACCOUNT = frozenset({EXIT, INVALID, "crash", "launch"})
 
 
 @dataclass(frozen=True)
@@ -90,6 +103,7 @@ def accept_result(change: Change, flows: Mapping[str, Flow], machine: str, resul
         (dump(result.raw), result.session, not_before, job["key"]),
     )
     close_job(change, job["key"], ending.status, ending.cause, ending.reason)
+    _stop_failing_account(change, flows[job["project"]], job, ending)
     return ""
 
 
@@ -116,6 +130,65 @@ def pause_account(change: Change, account: str, reason: str, seconds: float) -> 
     )
     change.facts.add(f"limit/account:{account}")
     change.due.add(f"account/{account}")
+
+
+def _stop_failing_account(change: Change, flow: Flow, job: sqlite3.Row, ending: Ending) -> None:
+    """Pause an account whose runs keep failing at once, and give their tries back to the requests."""
+    limit, window, account = flow.limits.fast_failures, flow.limits.fast_failure, job["account"]
+    if not limit or not account or job["kind"] != ActionKind.START_AGENT or job["stop_reason"]:
+        return
+    if ending.cause not in _OF_THE_ACCOUNT or change.now - job["started_at"] >= window:
+        return
+    known = change.connection.execute(
+        "SELECT reason FROM accounts WHERE id = ? AND paused_until > ?", (account, change.now)
+    ).fetchone()
+    # A run that was already under way when the account was paused is no fault of its request either.
+    if known and known["reason"].startswith(f"{FAILING}{ending.cause} "):
+        _give_back(change, [job["key"]])
+        return
+    last = change.connection.execute(
+        "SELECT key, cause, started_at, ended_at, not_before FROM jobs "
+        "WHERE account = ? AND kind = ? AND status IN ('finished', 'failed') "
+        "ORDER BY ended_at DESC LIMIT ?",
+        (account, ActionKind.START_AGENT, limit),
+    ).fetchall()
+    # A try that was given back is not counted again, so a resumed account starts from zero.
+    if len(last) < limit or any(
+        run["cause"] != ending.cause or run["ended_at"] - run["started_at"] >= window or run["not_before"]
+        for run in last
+    ):
+        return
+    reason = f"{FAILING}{ending.cause} {limit} times in a row, each in under {window:g} s"
+    pause_account(change, account, reason, 0.0)
+    _give_back(change, [run["key"] for run in last])
+    _ask_about_account(change, account, f"{account} is paused, {reason}. Last: {ending.reason[:500]}")
+
+
+def _give_back(change: Change, keys: list[str]) -> None:
+    """Stop counting these runs as tries: the engine skips one that was turned away until after it ended."""
+    for key in keys:
+        query = "SELECT subject, ended_at FROM jobs WHERE key = ?"
+        run = change.connection.execute(query, (key,)).fetchone()
+        change.connection.execute(
+            "UPDATE jobs SET not_before = ? WHERE key = ?", (math.nextafter(run["ended_at"], math.inf), key)
+        )
+        change.due.add(run["subject"])
+
+
+def _ask_about_account(change: Change, account: str, text: str) -> None:
+    subject = f"account/{account}"
+    change.connection.execute(
+        "INSERT INTO questions (id, purpose, subject, fact, entry, basis, text, options, evidence, asked_at) "
+        "SELECT ?, 'enable_account', ?, '', 0, '', ?, '[]', '[]', ? WHERE NOT EXISTS "
+        "(SELECT 1 FROM questions WHERE subject = ? AND answer IS NULL)",
+        (
+            f"{subject}/failing/{change.now}",
+            subject,
+            f"{text}\nFix it, then resume the account.",
+            change.now,
+            subject,
+        ),
+    )
 
 
 def _apply_ending(change: Change, flow: Flow, job: sqlite3.Row, ending: Ending) -> None:

@@ -14,7 +14,16 @@ from astronous.engine.flow import WATCHING, Flow, Limits, Rule, Stage, SubjectFl
 
 _DURATION = re.compile(r"(\d+)([smhd])")
 _SECONDS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
-_DURATIONS = {"deadline", "after", "valid_for", "retry_first", "retry_max", "lease_grace", "recheck"}
+_DURATIONS = {
+    "deadline",
+    "after",
+    "valid_for",
+    "retry_first",
+    "retry_max",
+    "lease_grace",
+    "recheck",
+    "fast_failure",
+}
 _SUBJECT_KINDS = ("request", "batch")
 _Parsed = TypeVar("_Parsed")
 
