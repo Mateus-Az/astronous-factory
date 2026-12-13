@@ -63,4 +63,6 @@ def _free_slot(
     if limit is None:
         return next(slot for slot in count(1) if slot not in taken)
     total = limit + (machine.urgent_slots if request.urgent else 0)
+    if len(taken) >= total:
+        return None
     return next((slot for slot in range(1, total + 1) if slot not in taken), None)

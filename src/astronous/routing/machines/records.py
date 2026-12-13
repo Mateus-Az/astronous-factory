@@ -19,9 +19,12 @@ Record = TypeVar("Record", bound=_Dataclass)
 
 def finite_number(value: object) -> float | None:
     """Return a usable number, or None: a NaN or a text must never pass for a reading."""
-    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+    if isinstance(value, bool) or not isinstance(value, int | float):
         return None
-    return value
+    try:
+        return value if math.isfinite(value) else None
+    except OverflowError:
+        return None
 
 
 def build(record: type[Record], data: object, where: str) -> Record:

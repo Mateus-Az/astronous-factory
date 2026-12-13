@@ -48,7 +48,7 @@ def track(activity: Mapping[str, Activity], fleet: Fleet) -> dict[str, Activity]
     tracked = {
         machine_id: item
         for machine_id, item in activity.items()
-        if fleet.now - item.measured_at <= policy.max_sample_gap_seconds
+        if 0 <= fleet.now - item.measured_at <= policy.max_sample_gap_seconds
     }
     for machine_id, sample in fleet.samples.items():
         if not sample.reachable:
@@ -69,7 +69,10 @@ def report(activity: Mapping[str, Activity], fleet: Fleet, queue: Mapping[str, i
     alerts, without_data = [], []
     for machine in _paid_machines(fleet):
         current = activity.get(machine.id)
-        if current is None or fleet.now - current.measured_at > fleet.catalog.policy.max_sample_age_seconds:
+        if (
+            current is None
+            or abs(fleet.now - current.measured_at) > fleet.catalog.policy.max_sample_age_seconds
+        ):
             without_data.append(machine.id)
         elif alert := _alert(machine, current, fleet, queue):
             alerts.append(alert)

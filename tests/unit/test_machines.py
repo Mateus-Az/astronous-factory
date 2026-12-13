@@ -675,5 +675,45 @@ class CommandTest(unittest.TestCase):
             load_samples(self.root / "samples.json")
 
 
+class ReviewDefectsTest(unittest.TestCase):
+    def test_non_urgent_reserve_respects_slot_limit_while_urgent_slot_is_held(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            router = MachineRouter(
+                Path(directory), catalog(machine("machine-a", cpu_slots=1, urgent_slots=1)), lambda: NOW
+            )
+            regular = router.reserve(ReservationRequest("machine-a", "build", "t1", 10, NOW))
+            urgent = router.reserve(ReservationRequest("machine-a", "build", "t2", 11, NOW, urgent=True))
+            assert regular is not None and urgent is not None
+            self.assertTrue(router.release(regular.id))
+            self.assertIsNone(router.reserve(ReservationRequest("machine-a", "build", "t3", 12, NOW)))
+
+    def test_clock_going_backwards_does_not_mark_a_busy_paid_machine_for_shutdown(self) -> None:
+        paid = catalog(machine("machine-a", paid=True, hourly_cost=1.0))
+        activity: dict[str, Activity] = {}
+        for minute in range(0, 36, 3):
+            moment = NOW + minute * 60
+            activity = track(activity, Fleet(paid, {"machine-a": sample(measured_at=moment)}, moment))
+        # Clock jumps back 10 minutes while the machine is now busy at 95% CPU.
+        stepped_back = NOW + 23 * 60
+        busy_fleet = Fleet(
+            paid, {"machine-a": sample(measured_at=stepped_back, cpu_percent=95)}, stepped_back
+        )
+        activity = track(activity, busy_fleet)
+        self.assertEqual(report(activity, busy_fleet, {"build": 0}).alerts, ())
+
+    def test_huge_integer_in_one_sample_does_not_crash_fleet_loading(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "samples.json"
+            path.write_text(
+                json.dumps(
+                    {"machines": {"machine-a": {**reading(), "load1": 10**400}, "machine-b": reading()}}
+                ),
+                encoding="utf-8",
+            )
+            samples = load_samples(path)
+            self.assertIsNone(samples["machine-a"].load1)
+            self.assertEqual(samples["machine-b"].load1, 1)
+
+
 if __name__ == "__main__":
     unittest.main()
