@@ -59,7 +59,9 @@ class MergeTrain:
 
     def plan(self) -> Plan:
         """Say what would enter now and why the rest waits. Changes no batch."""
-        return self._yard.plan(self._repository.fetch_target())
+        # Two fetches of the same reference at once refuse each other.
+        with self._store.train_lock():
+            return self._yard.plan(self._repository.fetch_target())
 
     def recent(self, count: int) -> tuple[Batch, ...]:
         return self._store.recent(count)
@@ -209,6 +211,7 @@ class MergeTrain:
                 queued=tuple(replace(item, stacked_commit="") for item in batch.all_branches),
                 unions=(),
                 tested_commit="",
+                approved_by="",
                 failures=(),
                 unisolated=(),
                 unstable_rounds=0,

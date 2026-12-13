@@ -1,5 +1,6 @@
 """Options of the merge train: packaged defaults with the user's file on top, checked before anything runs."""
 
+import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, fields
@@ -12,8 +13,8 @@ from astronous.common.files import read_yaml
 DEFAULTS = Path(__file__).with_name("defaults.yaml")
 _LISTS = ("runner", "known_failures", "standard_risks", "isolated_areas", "union_files")
 _REF_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]*")
+_PATHS = ("repository", "candidates_file", "worktrees_dir")
 _MINIMUMS = {
-    "runner_timeout_s": 1,
     "max_lanes": 1,
     "max_standard_batch": 1,
     "max_isolated_batch": 1,
@@ -58,7 +59,7 @@ def load_settings(user_file: Path, state_dir: Path) -> Settings:
 
 
 def parse_settings(overrides: Mapping[str, Any], state_dir: Path) -> Settings:
-    """Combine `overrides` with the packaged defaults. Empty paths become places under `state_dir`.
+    """Combine `overrides` with the packaged defaults. Empty and relative paths are places under `state_dir`.
 
     Raises:
         ConfigError: A key is unknown, a value has the wrong type, or the repository is missing.
@@ -71,16 +72,23 @@ def parse_settings(overrides: Mapping[str, Any], state_dir: Path) -> Settings:
     values = {**read_yaml(DEFAULTS), **overrides}
     _check_scalars(values)
     lists = {name: _texts(values[name], name) for name in _LISTS}
+    # Git resolves a relative path against the clone, Python against the current directory.
+    places = state_dir.absolute()
     paths = {
-        "repository": Path(values["repository"]).expanduser(),
-        "candidates_file": _path(values["candidates_file"], state_dir / "candidates.json"),
-        "worktrees_dir": _path(values["worktrees_dir"], state_dir / "worktrees"),
+        "repository": Path(values["repository"]).expanduser().absolute(),
+        "candidates_file": places / Path(values["candidates_file"] or "candidates.json").expanduser(),
+        "worktrees_dir": places / Path(values["worktrees_dir"] or "worktrees").expanduser(),
     }
+    if not isinstance(values["unique_declarations"], list | None):
+        raise ConfigError("merge_train.unique_declarations must be a list")
     unique = tuple(_unique(item) for item in values["unique_declarations"] or ())
     return Settings(**{**values, **lists, **paths, "unique_declarations": unique})
 
 
 def _check_scalars(values: Mapping[str, Any]) -> None:
+    for name in _PATHS:
+        if not isinstance(values[name], str):
+            raise ConfigError(f"merge_train.{name} must be a path, not {values[name]!r}")
     if not values["repository"]:
         raise ConfigError("merge_train.repository is empty; set it to the local clone of the project")
     for name in ("remote", "target"):
@@ -88,18 +96,17 @@ def _check_scalars(values: Mapping[str, Any]) -> None:
             raise ConfigError(f"merge_train.{name} is not a valid Git name: {values[name]!r}")
     for name, least in _MINIMUMS.items():
         value = values[name]
-        if isinstance(value, bool) or not isinstance(value, int | float) or value < least:
-            raise ConfigError(f"merge_train.{name} must be a number, {least} or more")
+        if isinstance(value, bool) or not isinstance(value, int) or value < least:
+            raise ConfigError(f"merge_train.{name} must be a whole number, {least} or more")
+    timeout = values["runner_timeout_s"]
+    if isinstance(timeout, bool) or not isinstance(timeout, int | float) or not 1 <= timeout < math.inf:
+        raise ConfigError("merge_train.runner_timeout_s must be a number of seconds, 1 or more")
 
 
 def _texts(value: Any, name: str) -> tuple[str, ...]:
     if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
         raise ConfigError(f"merge_train.{name} must be a list of texts")
     return tuple(value)
-
-
-def _path(value: str, default: Path) -> Path:
-    return Path(value).expanduser() if value else default
 
 
 def _unique(item: Any) -> UniqueDeclaration:

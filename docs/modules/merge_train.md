@@ -21,10 +21,11 @@ A machine failure ejects nobody: the command exits with 2, and running it again 
 
 ## Configuration
 
-`$ASTRONOUS_HOME/config/merge_train.yaml` overrides `defaults.yaml`, which explains every option:
+`$ASTRONOUS_HOME/config/merge_train.yaml` overrides `defaults.yaml`, which explains every option. A relative `candidates_file` or
+`worktrees_dir` is a place under the data directory. The variables of a Git hook reach neither Git nor the runner.
 ```yaml
 repository: ~/code/web-shop
-runner: [python3, tools/run_batch.py]
+runner: [python3, /srv/web-shop/run_batch.py]
 union_files: ["*CHANGELOG.md", "*.registry"]
 unique_declarations:
   - {files: ["*.registry"], pattern: 'register\([a-z_]+'}
@@ -47,4 +48,6 @@ Call `assemble` once per lane. In Python: `MergeTrain(settings, state_dir, candi
 
 - Needs Git 2.38 or later, one clone per project, and a worktree per lane that nobody else uses.
 - Rejecting or withdrawing a batch invalidates the one stacked on it, which is stacked and tested again.
+- The runner starts in the directory of the caller: give its files by absolute path. If the train itself is killed, a runner it
+  started keeps working in the lane; stop it before running `assemble` again.
 - Approval names a batch, not a commit: read `status` right before approving. Run logs stay until you remove them.

@@ -21,7 +21,7 @@ class Store:
         self._clock = clock
 
     def train_lock(self) -> AbstractContextManager[None]:
-        """Serialize choosing, approving and rejecting. Never held while something is built."""
+        """Serialize planning, choosing, approving and rejecting. Never held while something is built."""
         return exclusive_lock(self._directory / "train.lock")
 
     @contextmanager
@@ -38,7 +38,8 @@ class Store:
 
     def live(self) -> tuple[Batch, ...]:
         closed = set(self._numbers("closed"))
-        return tuple(self._read("live", number) for number in self._numbers("live") if number not in closed)
+        found = (self._find("live", number) for number in self._numbers("live") if number not in closed)
+        return tuple(batch for batch in found if batch)
 
     def recent(self, count: int) -> tuple[Batch, ...]:
         """Return the last `count` batches, live or closed, oldest first."""
@@ -46,10 +47,11 @@ class Store:
         return tuple(self.get(number) for number in numbers[-count:])
 
     def get(self, number: int) -> Batch:
-        # A crash while closing may leave both files; the closed one is the later.
-        for place in ("closed", "live"):
-            if self._path(place, number).exists():
-                return self._read(place, number)
+        # A crash while closing may leave both files; the closed one is the later. It is looked up again because
+        # another process may close the batch between the first two looks.
+        for place in ("closed", "live", "closed"):
+            if batch := self._find(place, number):
+                return batch
         raise MergeTrainError(f"there is no batch {number}; `status` lists them")
 
     def next_number(self) -> int:
@@ -85,9 +87,12 @@ class Store:
     def _path(self, place: str, number: int) -> Path:
         return self._directory / place / f"{number}.json"
 
-    def _read(self, place: str, number: int) -> Batch:
+    def _find(self, place: str, number: int) -> Batch | None:
+        """Read a batch, or return None when its file is not there: another process may close it at any time."""
         path = self._path(place, number)
         data = read_json(path)
+        if data is None and not path.exists():
+            return None
         if not isinstance(data, dict):
             raise StateError(f"{path} does not hold a batch; restore it or remove it")
         return Batch.from_dict(data)

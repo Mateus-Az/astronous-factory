@@ -35,7 +35,7 @@ def main(argv: Sequence[str] | None = None, clock: Clock = system_clock) -> int:
     args = _parser().parse_args(argv)
     try:
         code, payload = _COMMANDS[args.command](args, _build_train(args, clock))
-    except AdapterError as error:
+    except (AdapterError, OSError) as error:
         code, payload = ExitCode.MACHINE_FAILED, {"message": str(error)}
     except AstronousError as error:
         code, payload = ExitCode.REFUSED, {"message": str(error)}

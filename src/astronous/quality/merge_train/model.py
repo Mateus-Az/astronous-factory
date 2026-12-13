@@ -1,5 +1,6 @@
 """Values of the merge train: candidates, batches and what happened to each branch. No rule lives here."""
 
+import math
 import re
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
@@ -9,6 +10,13 @@ from typing import Any
 from astronous.common.errors import ConfigError, StateError
 
 _COMMIT = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
+_CANDIDATE_TYPES = {
+    "commit": ((str,), "a text"),
+    "risk": ((str,), "a text"),
+    "ready_since": ((int, float), "a number of seconds"),
+    "ready": ((bool,), "true or false"),
+    "urgent": ((bool,), "true or false"),
+}
 
 
 class Track(StrEnum):
@@ -70,12 +78,18 @@ class Candidate:
         Raises:
             ConfigError: A field is missing, unknown or has the wrong form.
         """
+        present = {name: value for name, value in data.items() if value is not None}
         try:
-            lists = {name: _texts(data.get(name)) for name in ("areas", "depends_on")}
-            candidate = cls(**{**data, **lists, "id": str(data["id"])})
+            lists = {name: _texts(present.get(name)) for name in ("areas", "depends_on")}
+            for name, (accepted, expected) in _CANDIDATE_TYPES.items():
+                if name in present and type(present[name]) not in accepted:
+                    raise TypeError(f"{name} must be {expected}")
+            candidate = cls(**{**present, **lists, "id": str(present["id"])})
         except (KeyError, TypeError) as error:
             raise ConfigError(f"candidate {data!r:.120} is malformed: {error}") from error
-        if not _COMMIT.fullmatch(str(candidate.commit)):
+        if not math.isfinite(candidate.ready_since):
+            raise ConfigError(f"candidate {candidate.id}: ready_since must be a finite number of seconds")
+        if not _COMMIT.fullmatch(candidate.commit):
             raise ConfigError(
                 f"candidate {candidate.id}: commit must be a full hash, not {candidate.commit!r}"
             )

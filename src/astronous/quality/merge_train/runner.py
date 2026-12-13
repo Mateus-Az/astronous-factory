@@ -11,6 +11,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import IO, Any
 
+from astronous.quality.merge_train.environment import child_environment
 from astronous.quality.merge_train.errors import InfrastructureError
 
 _TAIL_BYTES = 1 << 20
@@ -111,7 +112,12 @@ class CommandRunner:
         """Return the exit code, or None on a timeout."""
         try:
             process = subprocess.Popen(
-                self._command, stdin=subprocess.PIPE, stdout=output, stderr=errors, start_new_session=True
+                self._command,
+                stdin=subprocess.PIPE,
+                stdout=output,
+                stderr=errors,
+                env=child_environment(),
+                start_new_session=True,
             )
         except OSError as error:
             raise InfrastructureError(f"cannot start the runner {self._command[0]}: {error}") from error

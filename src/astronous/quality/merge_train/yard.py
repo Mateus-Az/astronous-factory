@@ -63,10 +63,18 @@ class Yard:
 
     def _landed(self, batch: Batch, state: BatchState) -> Iterable[Branch | Ejection]:
         """A branch found in the target landed whatever the batch did; the others land with it."""
-        has_landed = state is BatchState.LANDED
-        kinds = {EjectionKind.MERGED, EjectionKind.CONTAINED} if has_landed else {EjectionKind.MERGED}
-        carried = [item for item in batch.ejections if item.kind in kinds]
-        return [*carried, *batch.branches] if has_landed else carried
+        merged = [item for item in batch.ejections if item.kind is EjectionKind.MERGED]
+        return [*merged, *self._carried(batch), *batch.branches] if state is BatchState.LANDED else merged
+
+    def _carried(self, batch: Batch) -> Iterable[Ejection]:
+        """Return the contained branches still inside the stack: the branch that carried one may have left."""
+        contained = [item for item in batch.ejections if item.kind is EjectionKind.CONTAINED]
+        missing = self._repository.missing([item.commit for item in contained]) if contained else ()
+        return [
+            item
+            for item in contained
+            if item.commit not in missing and self._repository.is_ancestor(item.commit, batch.head)
+        ]
 
     def plan(self, target: str) -> Plan:
         candidates, ledger, live = tuple(self._candidates()), self._store.ledger(), self._store.live()

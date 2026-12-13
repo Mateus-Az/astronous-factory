@@ -1,16 +1,18 @@
 """Git operations of the merge train. Merges happen in the object store, so a crash leaves nothing half done."""
 
-import os
 import subprocess
 import tempfile
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from astronous.quality.merge_train.environment import child_environment
 from astronous.quality.merge_train.errors import InfrastructureError
 
 TIMEOUT_S = 600
 _TARGET_REF = "refs/merge-train/target"
+# The user's Git configuration may add each of these to every match, and then no two are equal.
+_BARE_MATCHES = ("--no-line-number", "--no-column", "--no-color", "--no-heading", "--no-break")
 
 
 @dataclass(frozen=True)
@@ -80,7 +82,7 @@ class Repository:
 
     def matches(self, revision: str, pattern: str, files: Sequence[str]) -> list[str]:
         """Return every text that matches an extended regular expression in the files of a revision."""
-        result = self._start("grep", "-hoE", "-e", pattern, revision, "--", *files)
+        result = self._start("grep", *_BARE_MATCHES, "-hoE", "-e", pattern, revision, "--", *files)
         if result.returncode not in (0, 1):
             raise self._failure("grep", result)
         return result.stdout.splitlines()
@@ -145,8 +147,9 @@ class Repository:
         )
         lane._run("reset", "--quiet", "--hard")
         lane._run("checkout", "--quiet", "--detach", commit)
-        lane._run("clean", "-fdq")
-        leftover = lane._run("status", "--porcelain")
+        # Forced twice to remove a repository that a test created. Submodules belong to the build.
+        lane._run("clean", "-ffdq")
+        leftover = lane._run("status", "--porcelain", "--ignore-submodules=all")
         if leftover:
             raise InfrastructureError(f"{worktree} is still dirty after a reset: {leftover[:200]}")
 
@@ -164,13 +167,14 @@ class Repository:
         result = self._start(*arguments, stdin=stdin, environment=environment)
         if result.returncode:
             raise self._failure(arguments[0], result)
-        return result.stdout.strip()
+        return result.stdout.strip("\n")
 
     def _start(
         self, *arguments: str, stdin: str = "", environment: Mapping[str, str] | None = None
     ) -> subprocess.CompletedProcess[str]:
-        raw = self._start_raw(arguments, stdin.encode(), environment)
-        stdout, stderr = (stream.decode(errors="replace") for stream in (raw.stdout, raw.stderr))
+        raw = self._start_raw(arguments, stdin.encode(errors="surrogateescape"), environment)
+        # A path may hold bytes that are not UTF-8; they must survive to name the file in the next command.
+        stdout, stderr = raw.stdout.decode(errors="surrogateescape"), raw.stderr.decode(errors="replace")
         return subprocess.CompletedProcess(raw.args, raw.returncode, stdout, stderr)
 
     def _start_raw(
@@ -182,15 +186,20 @@ class Repository:
                 input=stdin,
                 capture_output=True,
                 timeout=TIMEOUT_S,
-                env={**os.environ, **(environment or {})},
+                env={**child_environment(), **(environment or {})},
                 check=False,
             )
         except (OSError, subprocess.TimeoutExpired) as error:
             raise InfrastructureError(f"git {arguments[0]} did not run in {self._path}: {error}") from error
 
     def _failure(self, command: str, result: subprocess.CompletedProcess[str]) -> InfrastructureError:
-        detail = (result.stderr or result.stdout).strip()[-300:] or f"exit code {result.returncode}"
+        detail = printable(result.stderr or result.stdout).strip()[-300:] or f"exit code {result.returncode}"
         return InfrastructureError(f"git {command} failed in {self._path}: {detail}")
+
+
+def printable(text: str) -> str:
+    """Replace bytes that are not UTF-8, which Git allows in paths and the stored batch does not."""
+    return text.encode(errors="replace").decode()
 
 
 def _lines(items: Collection[str]) -> str:

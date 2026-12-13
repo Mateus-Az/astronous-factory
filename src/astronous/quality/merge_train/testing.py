@@ -195,7 +195,7 @@ class BatchRun:
     def _timed(self, phase: str) -> Iterator[None]:
         started = self._tools.clock()
         yield
-        spent = self._batch.seconds.get(phase, 0.0) + self._tools.clock() - started
+        spent = self._batch.seconds.get(phase, 0.0) + max(0.0, self._tools.clock() - started)
         self._save(seconds={**self._batch.seconds, phase: round(spent, 1)})
 
     def _record_flaky(self, tests: Sequence[str]) -> None:

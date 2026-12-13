@@ -4,7 +4,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from fnmatch import fnmatchcase
 
-from astronous.quality.merge_train.git import MergeAttempt, Repository
+from astronous.quality.merge_train.git import MergeAttempt, Repository, printable
 from astronous.quality.merge_train.model import (
     Batch,
     BatchState,
@@ -44,6 +44,7 @@ def without(batch: Batch, ejections: Sequence[Ejection]) -> Batch:
         ejections=(*batch.ejections, *ejections),
         unions=tuple(item for item in batch.unions if item.branch in remaining),
         tested_commit="",
+        approved_by="",
     )
 
 
@@ -99,7 +100,7 @@ class Stacker:
             self._require_unique(batch.head, branch.commit, tree, declaration)
         message = f"Merge {branch.id} (batch {batch.number})"
         commit = self._repository.commit_merge(tree, (batch.head, branch.commit), message)
-        unions = tuple(Union(branch.id, file) for file in attempt.conflicts)
+        unions = tuple(Union(branch.id, printable(file)) for file in attempt.conflicts)
         return replace(branch, stacked_commit=commit), unions
 
     def _require_dependencies(self, batch: Batch, branch: Branch) -> None:
@@ -183,8 +184,8 @@ class Stacker:
             id=branch.id,
             commit=branch.commit,
             kind=refusal.kind,
-            reason=reason,
-            files=refusal.files[:_MAX_FILES],
+            reason=printable(reason),
+            files=tuple(map(printable, refusal.files[:_MAX_FILES])),
             excerpt=refusal.excerpt,
             against=tuple((item.id, item.commit) for item in rivals),
         )
