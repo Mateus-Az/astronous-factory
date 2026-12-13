@@ -80,7 +80,9 @@ def load_config(path: Path | None = None, environ: Mapping[str, str] = os.enviro
     if path is not None and not path.is_file():
         raise ConfigError(f"{path} does not exist; create it or drop the option")
     override = read_yaml(override_path)
-    if not isinstance(override, Mapping):
+    if override is not None and not isinstance(override, Mapping):
+        raise ConfigError(f"{override_path} must hold a mapping of settings, not {type(override).__name__}")
+    if override is None:
         return parse_config(raw)
     return parse_config(merge(raw, _with_texts_beside(override, override_path)))
 
@@ -109,6 +111,8 @@ def parse_config(raw: Mapping[str, Any]) -> RolesConfig:
     """Build and validate a configuration from parsed YAML."""
     tools = _mapping(raw, "tools")
     result_tool = _text(raw, "result_tool")
+    texts = raw.get("texts_dir")
+    _require(texts is None or isinstance(texts, str), "texts_dir must be a folder name")
     roles = {name: _role(name, body) for name, body in _mapping(raw, "roles").items()}
     _require_distinct_names(roles.values())
     for mode in ACCESS_MODES:
@@ -191,7 +195,10 @@ def _require_distinct_names(roles: Iterable[Role]) -> None:
 
 
 def _role(name: str, body: Any) -> Role:
-    _require(_NAME.fullmatch(name) is not None, f"role name {name!r} must be letters, digits, `_` or `-`")
+    _require(
+        isinstance(name, str) and _NAME.fullmatch(name) is not None,
+        f"role name {name!r} must be letters, digits, `_` or `-`",
+    )
     _require(isinstance(body, Mapping), f"role {name} must be a mapping")
     contract, access = body.get("contract"), body.get("access")
     _require(contract in VERDICTS, f"role {name}: contract must be one of {', '.join(VERDICTS)}")

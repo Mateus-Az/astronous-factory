@@ -3,6 +3,7 @@
 Each contract returns every error found, not the first, so an agent fixes its answer in one retry.
 """
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -20,6 +21,8 @@ from astronous.quality.roles.vocabulary import (
     SEVERITIES,
     VERDICTS,
 )
+
+_NOT_HEX = re.compile(r"[^0-9a-f]")
 
 
 @dataclass(frozen=True)
@@ -70,11 +73,12 @@ def _head(role: Role, data: dict[str, Any], errors: Errors) -> dict[str, Any]:
 def _check_sha(normalized: dict[str, Any], data: dict[str, Any], tip_sha: str, errors: Errors) -> None:
     reviewed = clean(data.get("reviewed_sha")).lower()
     if reviewed:
-        normalized["reviewed_sha"] = reviewed
+        normalized["commit"] = tip_sha.lower() or reviewed
     if not tip_sha:
         return
     tip = tip_sha.lower()
-    if len(reviewed) < MIN_SHA_LENGTH or not (tip.startswith(reviewed) or reviewed.startswith(tip)):
+    unusable = len(reviewed) < MIN_SHA_LENGTH or _NOT_HEX.search(reviewed) is not None
+    if unusable or not (tip.startswith(reviewed) or reviewed.startswith(tip)):
         errors.append(f"verdict of an old sha or without reviewed_sha (current tip {tip[:12]})")
 
 

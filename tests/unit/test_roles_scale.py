@@ -17,7 +17,7 @@ class ScopeTest(unittest.TestCase):
         self.assertLessEqual(match.call_count, len(paths))
         self.assertEqual(out_of_scope(diff, areas[::-1]), ["src/ab/file", "src/a", "other"])
 
-    def test_a_glob_ending_in_slash_also_matches_its_literal_prefix(self) -> None:
+    def test_a_glob_ending_in_slash_matches_by_glob_only(self) -> None:
         paths = ["a*/x", "abc/x", "abc/", "x/y", "x/z"]
         diff = "".join(f"--- a/{path}\n+++ b/{path}\n" for path in paths)
-        self.assertEqual(out_of_scope(diff, ("a*/", "x/[yz]")), ["abc/x"])
+        self.assertEqual(out_of_scope(diff, ("a*/", "x/[yz]")), ["a*/x", "abc/x"])

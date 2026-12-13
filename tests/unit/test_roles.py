@@ -109,6 +109,18 @@ class ConfigurationTest(TemporaryDirectoryTest):
         with self.assertRaisesRegex(ConfigError, "role name"):
             load_config(path, self.environ)
 
+    def test_an_alias_cannot_walk_out_of_the_texts_directory(self) -> None:
+        path = self.root / "bad.yaml"
+        path.write_text("roles:\n  code:\n    aliases: [../outside]\n")
+        with self.assertRaisesRegex(ConfigError, "aliases"):
+            load_config(path, self.environ)
+
+    def test_boolean_limit_in_configuration_is_refused(self) -> None:
+        path = self.root / "bad.yaml"
+        path.write_text("limits:\n  round_limit: true\n")
+        with self.assertRaisesRegex(ConfigError, "positive integer"):
+            load_config(path, self.environ)
+
     def test_a_relative_texts_directory_is_read_next_to_the_file_that_names_it(self) -> None:
         (self.root / "texts").mkdir()
         path = self.root / "roles.yaml"
@@ -199,6 +211,17 @@ class StaticCheckTest(TemporaryDirectoryTest):
         directory.mkdir()
         (directory / "visual.md").write_text("Custom image text.")
         self.assertIn("Custom image", load_texts(self.config.role("image"), self.config, directory).body)
+
+    def test_explicit_texts_directory_wins_over_configured_directory(self) -> None:
+        configured, explicit = self.root / "configured", self.root / "explicit"
+        configured.mkdir()
+        explicit.mkdir()
+        (configured / "code.md").write_text("Configured text.")
+        (explicit / "code.md").write_text("Explicit text.")
+        path = self.root / "own.yaml"
+        path.write_text(f"texts_dir: {configured}\n")
+        config = load_config(path, self.environ)
+        self.assertEqual(load_texts(config.role("code"), config, explicit).body, "Explicit text.")
 
 
 def counter_nonce() -> Any:
@@ -376,6 +399,14 @@ class ScopeTest(unittest.TestCase):
         plain = "--- a/x y.py\n+++ b/x y.py\n@@ -1 +1 @@\n-a\n+b\n--- a/gone.py\n+++ /dev/null\n@@ -1 +0,0 @@\n-a\n"
         self.assertEqual(touched_files(plain), ["x y.py", "gone.py"])
 
+    def test_hunk_lines_that_look_like_headers_do_not_hide_the_changed_file(self) -> None:
+        diff = (
+            "diff --git a/src/a.py b/src/a.py\n--- a/src/a.py\n+++ b/src/a.py\n"
+            "@@ -1 +1,2 @@\n+++ b/outside/fake.py\nrename to outside/other.py\n"
+        )
+        self.assertEqual(touched_files(diff), ["src/a.py"])
+        self.assertEqual(out_of_scope(diff, ("src/",)), [])
+
 
 class VerdictTest(TemporaryDirectoryTest):
     def check(self, role: str, data: dict[str, Any], expect: Expectations | None = None) -> Any:
@@ -468,8 +499,18 @@ class ReviewVerdictTest(VerdictTest):
         self.assertEqual((result.exit_code, result.normalized["observations"][0]["line"]), (0, 7))
 
     def test_preexisting_observation_needs_file_and_line(self) -> None:
-        note = {"kind": "preexisting", "text": "already there"}
-        self.assert_refused(self.check("code", review("APPROVE", observations=[note])), "needs file and line")
+        for note in (
+            {"kind": "preexisting", "text": "already there"},
+            {"kind": "preexisting", "file": "b.py", "line": 0, "text": "missing line"},
+            {"kind": "preexisting", "line": 7, "text": "missing file"},
+        ):
+            self.assert_refused(
+                self.check("code", review("APPROVE", observations=[note])), "needs file and line"
+            )
+
+    def test_finding_with_an_unknown_axis_is_refused(self) -> None:
+        result = self.check("code", review("CHANGES", findings=[{**FINDING, "axis": "style"}]))
+        self.assert_refused(result, "axis must be")
 
     def test_lists_of_the_wrong_type_are_refused_not_iterated(self) -> None:
         self.assert_refused(self.check("code", review("APPROVE", findings="oops")), "findings must be a list")
@@ -484,6 +525,15 @@ class ImageVerdictTest(VerdictTest):
     def test_images_covering_fewer_files_than_the_input_are_refused(self) -> None:
         result = self.check("image", review("APPROVE", images=[IMAGE]), Expectations(image_count=2))
         self.assert_refused(result, "fewer than the 2")
+
+    def test_repeating_the_same_image_does_not_satisfy_image_count(self) -> None:
+        result = self.check("image", review("APPROVE", images=[IMAGE, IMAGE]), Expectations(image_count=2))
+        self.assert_refused(result, "fewer than the 2")
+
+    def test_image_entry_missing_required_observations_is_refused(self) -> None:
+        result = self.check("image", review("APPROVE", images=[{"file": "x.png"}]))
+        self.assert_refused(result, "missing seen")
+        self.assert_refused(result, "missing delivery_proof")
 
     def test_all_images_read_is_accepted_through_the_alias(self) -> None:
         images = [IMAGE, {**IMAGE, "file": "y.png"}]
@@ -511,7 +561,7 @@ class ImageVerdictTest(VerdictTest):
     def test_approve_with_every_required_scene_passes(self) -> None:
         expect = Expectations(required_scenes=("plain", "all-on", "night"))
         result = self.check(
-            "image", review("APPROVE", images=self.images_of("plain", "all-on", "night")), expect
+            "image", review("APPROVE", images=self.images_of("plain", "all-on", "Night")), expect
         )
         self.assertTrue(result.valid, result.errors)
 
@@ -534,6 +584,17 @@ class BuilderAndApproverTest(TemporaryDirectoryTest):
             self.check("builder", {"verdict": "READY", "summary": "d", "criteria_met": met}).exit_code, 0
         )
 
+    def test_builder_test_proof_missing_fields_is_refused(self) -> None:
+        data = {
+            "verdict": "READY",
+            "summary": "d",
+            "criteria_met": [{"criterion": "c", "evidence": "e"}],
+            "test_proofs": [{"target": "unit"}],
+        }
+        result = self.check("builder", data)
+        self.assertFalse(result.valid)
+        self.assertIn("test_proofs[1]: missing result", result.errors)
+
     def test_blocked_with_a_closed_question_exits_one(self) -> None:
         result = self.check("builder", {"verdict": "BLOCKED", "summary": "s", "questions": [QUESTION]})
         self.assertEqual((result.valid, result.exit_code), (True, 1))
@@ -555,6 +616,10 @@ class BuilderAndApproverTest(TemporaryDirectoryTest):
             "approver", {"verdict": "APPROVE", "summary": "s", "criteria_checked": [self.met]}
         )
         self.assertEqual(result.exit_code, 0)
+
+    def test_approver_approve_without_criteria_checked_is_refused(self) -> None:
+        result = self.check("approver", {"verdict": "APPROVE", "summary": "s"})
+        self.assertIn("APPROVE needs criteria_checked", result.errors)
 
     def test_approve_with_an_unmet_criterion_is_refused(self) -> None:
         data = {"verdict": "APPROVE", "summary": "s", "criteria_checked": [self.met, self.unmet]}
@@ -599,6 +664,10 @@ class ShaAndExtractionTest(TemporaryDirectoryTest):
         self.assertTrue(
             self.check(review("APPROVE", reviewed_sha="ABC1234FFFF"), tip="abc1234ffff0000").valid
         )
+        self.assertTrue(
+            self.check(review("APPROVE", reviewed_sha="abc1234ffff0000"), tip="abc1234ffff").valid
+        )
+        self.assertTrue(self.check(review("APPROVE", reviewed_sha="abc1234"), tip="abc1234ffff0000").valid)
 
     def test_verdict_without_a_sha_is_refused_when_a_tip_is_expected(self) -> None:
         self.assertIn("reviewed_sha", " ".join(self.check(review("APPROVE"), tip="abc1234").errors))
@@ -610,7 +679,7 @@ class ShaAndExtractionTest(TemporaryDirectoryTest):
         self.assertTrue(self.check(review("APPROVE")).valid)
 
     def test_the_last_verdict_in_free_text_wins_and_fences_are_ignored(self) -> None:
-        text = 'before {"verdict": "x"} ' + raw(review("DOUBT")) + " after {not json"
+        text = 'before {"verdict": "x"} ' + raw(review("DOUBT")) + ' {"tokens": 42} after {not json'
         result = validate_output(self.config, "code", text)
         self.assertEqual((result.valid, result.normalized["verdict"]), (True, "DOUBT"))
 
@@ -654,11 +723,15 @@ class CommandTest(TemporaryDirectoryTest):
         self.assertEqual((code, printed["valid"]), (3, False))
 
     def test_unknown_role_exits_two_with_the_error(self) -> None:
-        source = self.root / "raw.txt"
+        source, target = self.root / "raw.txt", self.root / "existing.json"
         source.write_text("x")
-        code, printed = self.run_command("validate", "--role", "poet", "--input", str(source))
+        target.write_text('{"keep": true}')
+        code, printed = self.run_command(
+            "--output", str(target), "validate", "--role", "poet", "--input", str(source)
+        )
         self.assertEqual(code, 2)
         self.assertIn("unknown role", printed["error"])
+        self.assertEqual(target.read_text(), '{"keep": true}')
 
     def test_check_and_list_describe_the_roles(self) -> None:
         self.assertEqual(self.run_command("check")[0], 0)
@@ -687,3 +760,59 @@ class CommandTest(TemporaryDirectoryTest):
         request = self.root / "request.json"
         request.write_text("[1, 2]")
         self.assertEqual(self.run_command("assemble", "--input", str(request))[0], 2)
+
+    def test_assemble_keeps_inline_diff_text_even_when_diff_path_is_given(self) -> None:
+        diff, request = self.root / "full.diff", self.root / "request.json"
+        diff.write_text("diff --git a/wrong.py b/wrong.py\n+++ b/wrong.py\n+wrong\n")
+        payload = {
+            "role": "code",
+            "criteria": ["c"],
+            "diff_text": DIFF,
+            "diff_path": str(diff),
+        }
+        request.write_text(json.dumps(payload))
+        code, printed = self.run_command("assemble", "--input", str(request))
+        self.assertEqual(code, 0)
+        self.assertIn("src/a.py", printed["prompt"])
+        self.assertNotIn("wrong.py", printed["prompt"])
+
+
+class ReviewDefectTest(TemporaryDirectoryTest):
+    def test_git_diff_hunk_lines_no_prefix_timestamps_and_invalid_octal_escapes(self) -> None:
+        hunk_spoof = (
+            "diff --git a/src/a.py b/src/a.py\n--- a/src/a.py\n+++ b/src/a.py\n"
+            "@@ -1,1 +1,1 @@\n--- old comment\n+++ b/outside/evil.py\n"
+        )
+        self.assertEqual(touched_files(hunk_spoof), ["src/a.py"])
+        no_prefix = "diff --git run.sh run.sh\nold mode 100644\nnew mode 100755\n"
+        self.assertEqual(touched_files(no_prefix), ["run.sh"])
+        plain_timestamped = (
+            "--- a/src/a.py\t2026-12-12 00:00:00.000000000 +0000\n"
+            "+++ b/src/a.py\t2026-12-12 00:00:01.000000000 +0000\n@@ -1 +1 @@\n-x\n+y\n"
+        )
+        self.assertEqual(touched_files(plain_timestamped), ["src/a.py"])
+        self.assertEqual(out_of_scope(plain_timestamped, ("src/*.py",)), [])
+        bad_octal = 'diff --git "a/x\\400.py" "b/x\\400.py"\nnew file mode 100644\n'
+        self.assertTrue(touched_files(bad_octal))
+
+    def test_non_mapping_override_config_and_non_string_keys_raise_config_error(self) -> None:
+        bad_list = self.root / "list.yaml"
+        bad_list.write_text("- not_a_mapping\n")
+        with self.assertRaises(ConfigError):
+            load_config(bad_list, self.environ)
+        bad_texts_dir = self.root / "bad_texts.yaml"
+        bad_texts_dir.write_text("texts_dir: 123\n")
+        with self.assertRaises(ConfigError):
+            load_config(bad_texts_dir, self.environ)
+        bad_role_key = self.root / "bad_role.yaml"
+        bad_role_key.write_text(
+            "roles:\n  123:\n    contract: review\n    access: read\n    sections: [CONTEXT]\n"
+        )
+        with self.assertRaises(ConfigError):
+            load_config(bad_role_key, self.environ)
+
+    def test_non_hex_suffix_on_short_tip_sha_is_refused(self) -> None:
+        answer = raw(review("APPROVE", reviewed_sha="abc1234-not-a-sha"))
+        result = validate_output(self.config, "code", answer, Expectations(tip_sha="abc1234"))
+        self.assertFalse(result.valid)
+        self.assertEqual(result.exit_code, 3)
