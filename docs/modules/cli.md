@@ -18,7 +18,7 @@ the processes and asks the coordinator over HTTP. It takes no decision about a r
 | `why REQUEST` | Every decision about it: rule, facts and reason |
 | `replay REQUEST` | Decides again from the stored facts and names every decision that would come out differently now |
 | `questions`, `answer ID ANSWER --basis B` | What waits for a person, and the answer |
-| `pause`, `resume` `account\|machine NAME --reason TEXT` | No new work there; what runs goes on |
+| `pause`, `resume` `account\|machine\|project NAME --reason TEXT` | No new work there; what runs goes on |
 | `reload` | Checks the file again and uses it if nothing is wrong |
 | `activate FLOW` | Lets a changed flow decide, as it is in the file now |
 

@@ -8,6 +8,7 @@ from typing import Any
 from astronous.config.model import Configuration
 from astronous.coordinator.capacity import AccountStatus, Fleet, MachineStatus
 from astronous.coordinator.placement import Recent, Task
+from astronous.coordinator.project_queue import read_pauses
 from astronous.coordinator.quota import read_quota
 from astronous.coordinator.rows import SubjectRow
 
@@ -25,7 +26,7 @@ def read_fleet(connection: sqlite3.Connection, configuration: Configuration, now
         name: AccountStatus(row["paused_until"], row["reason"], quota.get(name, ()))
         for name, row in paused.items()
     }
-    return Fleet(configuration, machines, accounts, now)
+    return Fleet(configuration, machines, accounts, now, read_pauses(connection))
 
 
 class RecentWork:

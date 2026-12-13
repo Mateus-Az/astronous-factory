@@ -14,6 +14,7 @@ from astronous.config.problems import unknown
 _ROUTES = {
     ("pause", "account"): ("accounts", "pause"),
     ("pause", "machine"): ("machines", "drain"),
+    ("pause", "project"): ("projects", "pause"),
     ("resume", "account"): ("accounts", "resume"),
     ("resume", "machine"): ("machines", "resume"),
     ("resume", "project"): ("projects", "resume"),

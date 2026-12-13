@@ -91,6 +91,8 @@ class Fleet:
     machines: Mapping[str, MachineStatus]
     accounts: Mapping[str, AccountStatus]
     now: float
+    paused_projects: Mapping[str, str] = field(default_factory=dict)
+    """Project to who paused it and why."""
 
     def account_obstacle(self, name: str) -> str:
         """Say why an account takes no work; empty when it does."""
@@ -133,10 +135,9 @@ def all_limits(fleet: Fleet) -> dict[str, Limit]:
     configuration = fleet.configuration
     limits = {FACTORY: Limit(configuration.factory.agents)}
     for project in configuration.projects.values():
-        is_open = project.enabled
-        limits[f"project:{project.name}"] = (
-            Limit(project.agents) if is_open else Limit(0, "it is not enabled")
-        )
+        pause = fleet.paused_projects.get(project.name)
+        closed = f"paused: {pause}" if pause else "" if project.enabled else "it is not enabled"
+        limits[f"project:{project.name}"] = Limit(0 if closed else project.agents, closed)
     for provider in configuration.providers.values():
         limits[f"provider:{provider.name}"] = Limit(provider.agents)
     for account in configuration.accounts.values():

@@ -14,8 +14,10 @@ from astronous.coordinator.errors import RefusalError, invalid, not_found
 from astronous.coordinator.held_groups import release_groups
 from astronous.coordinator.jobs import UNTIL_A_PERSON
 from astronous.coordinator.people import Answer, answer
+from astronous.coordinator.project_queue import order_queue, set_pause
 from astronous.coordinator.replay import replay
 from astronous.coordinator.reports import read_report
+from astronous.coordinator.rows import REQUEST
 from astronous.coordinator.runtime import Runtime
 from astronous.coordinator.snapshot import read_fleet
 from astronous.coordinator.splitting import open_accepted
@@ -43,7 +45,9 @@ class OperatorRoutes:
             ("POST", "/v1/accounts/{account}/resume", self.resume_account),
             ("POST", "/v1/machines/{machine}/drain", self.drain_machine),
             ("POST", "/v1/machines/{machine}/resume", self.resume_machine),
+            ("POST", "/v1/projects/{project}/pause", self.pause_project),
             ("POST", "/v1/projects/{project}/resume", self.resume_project),
+            ("POST", "/v1/projects/{project}/order", self.order_project),
             ("POST", "/v1/config/reload", self.reload),
             ("POST", "/v1/flows/{flow_hash}/activate", self.activate_flow),
             ("GET", "/v1/evidence/{sha256}", self.show_evidence),
@@ -120,13 +124,37 @@ class OperatorRoutes:
     def resume_machine(self, call: Call, machine: str) -> Reply:
         return self._set_machine(call, machine, "active")
 
+    def pause_project(self, call: Call, project: str) -> Reply:
+        by, reason = read_text(call.body, "by"), str(call.body.get("reason") or "")
+        self._require_project(project)
+        self._runtime.store.change(lambda change: set_pause(change, project, f"{by}: {reason}"))
+        return Reply(200, {"id": project, "state": "paused"})
+
     def resume_project(self, call: Call, project: str) -> Reply:
-        """Try the groups again whose base failed, for example because a machine was the cause."""
+        """End a pause, and try the groups again whose base failed, for example because of a machine."""
         read_text(call.body, "by")
+        self._require_project(project)
+
+        def store(change: Change) -> int:
+            set_pause(change, project, "")
+            return release_groups(change, project)
+
+        return Reply(200, {"id": project, "released": self._runtime.store.change(store)})
+
+    def order_project(self, call: Call, project: str) -> Reply:
+        """Make the waiting requests start in the order of the list."""
+        read_text(call.body, "by")
+        self._require_project(project)
+        names = call.body.get("requests")
+        if not isinstance(names, list) or not all(isinstance(item, str) for item in names):
+            raise invalid("`requests` must be a list of requests")
+        initial = self._runtime.active.flows[project].subjects[REQUEST].initial
+        changed = self._runtime.store.change(lambda change: order_queue(change, project, initial, names))
+        return Reply(200, {"id": project, "changed": changed})
+
+    def _require_project(self, project: str) -> None:
         if project not in self._runtime.active.configuration.projects:
             raise not_found(f"project {project}")
-        released = self._runtime.store.change(lambda change: release_groups(change, project))
-        return Reply(200, {"id": project, "released": released})
 
     def reload(self, call: Call) -> Reply:
         """Read the file again and use it, or say everything that is wrong with it and change nothing."""

@@ -8,7 +8,7 @@ from astronous.cli.forwarded import FORWARDED
 
 _Commands: TypeAlias = "argparse._SubParsersAction[argparse.ArgumentParser]"
 
-PAUSABLE = ("account", "machine")
+PAUSABLE = ("account", "machine", "project")
 FAILABLE = ("gate", "reviewer", "tests", "evidence")
 
 
@@ -85,15 +85,19 @@ def _add_request_commands(commands: _Commands) -> None:
 
 
 def _add_operation_commands(commands: _Commands) -> None:
-    pause = _add(commands, "pause", "give no new work to an account or a machine; what runs goes on")
+    pause = _add(
+        commands, "pause", "give no new work to an account, a machine or a project; what runs goes on"
+    )
     pause.add_argument("kind", choices=PAUSABLE)
     pause.add_argument("name")
     pause.add_argument("--reason", required=True)
     _add_author(pause)
     resume = _add(
-        commands, "resume", "give work again to an account or a machine, or try the base of a project again"
+        commands,
+        "resume",
+        "give work again to an account, a machine or a project, whose base is tried again too",
     )
-    resume.add_argument("kind", choices=(*PAUSABLE, "project"))
+    resume.add_argument("kind", choices=PAUSABLE)
     resume.add_argument("name")
     resume.add_argument("--reason", default="")
     _add_author(resume)

@@ -10,6 +10,7 @@ from typing import Any
 
 from astronous.config.model import Configuration
 from astronous.coordinator.held_groups import held_reasons
+from astronous.coordinator.project_queue import read_pauses
 from astronous.coordinator.queries import OPEN_QUESTIONS, summarize
 from astronous.coordinator.rows import REQUEST, SubjectRow, select_in
 from astronous.engine.flow import Flow
@@ -30,6 +31,7 @@ def show_board(
     totals of the stages count everything, so a board can say how many it does not show.
     """
     projects, rows = [], []
+    pauses = read_pauses(connection)
     for name, project in sorted(configuration.projects.items()):
         totals = {
             row["stage"]: row["total"]
@@ -43,6 +45,7 @@ def show_board(
             {
                 "id": name,
                 "enabled": project.enabled,
+                "paused": name in pauses,
                 "agent_limit": project.agents,
                 "stages": [{"id": stage, "total": totals.get(stage, 0)} for stage in sorted(stages)],
             }
