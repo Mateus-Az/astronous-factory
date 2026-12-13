@@ -24,7 +24,7 @@ from astronous.worker.facts import RepositoryWatch
 from astronous.worker.lease import boot_clock
 from astronous.worker.loop import Machine, MachineLostError
 from astronous.worker.observer import Observer
-from astronous.worker.service import WorkerSettings, build, run
+from astronous.worker.service import WorkerSettings, _loop_guard, build, run
 from astronous.worker.workspace import Repositories
 
 SECRET = "worker-secret"
@@ -218,6 +218,17 @@ class LoopCase(unittest.TestCase):
             if time.monotonic() > deadline:
                 raise AssertionError("the condition did not become true in time")
             time.sleep(0.01)
+
+
+class LoopGuardSettingsTest(unittest.TestCase):
+    def test_the_limits_of_the_owner_reach_the_worker(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            root = home / "worker" / "here"
+            self.assertEqual(_loop_guard(root)._config.stall_minutes, 25)
+            (home / "config").mkdir()
+            (home / "config" / "loop_guard.yaml").write_text("stall_minutes: 60\n", encoding="utf-8")
+            self.assertEqual(_loop_guard(root)._config.stall_minutes, 60)
 
 
 class ServiceTest(LoopCase):

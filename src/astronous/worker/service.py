@@ -228,7 +228,8 @@ def _thread(name: str, body: Callable[[], None]) -> threading.Thread:
 
 
 def _loop_guard(root: Path) -> LoopGuard:
-    return LoopGuard(StateStore(root / "loop_guard", system_clock), load_loop_guard())
+    own = root.parents[1] / "config" / "loop_guard.yaml"
+    return LoopGuard(StateStore(root / "loop_guard", system_clock), load_loop_guard(own))
 
 
 def folder_name(machine: str) -> str:
