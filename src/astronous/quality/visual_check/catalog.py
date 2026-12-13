@@ -8,7 +8,7 @@ import re
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from astronous.common import files
@@ -26,7 +26,7 @@ _PRESENCE_KEYS = {
 }  # fmt: skip
 _SCENE_KEYS = {"id", "profile", "scenario", "frame", "mode", "settings", "all_on", "presences"}
 _CATALOG_KEYS = {
-    "noise", "frame", "validation_pattern", "exit_pattern", "all_on_file", "settings_prefix", "sanity", "scenes",
+    "captures", "noise", "frame", "validation_pattern", "exit_pattern", "all_on_file", "settings_prefix", "sanity", "scenes",
 }  # fmt: skip
 
 
@@ -65,6 +65,8 @@ class Scene:
 
 @dataclass(frozen=True)
 class Catalog:
+    captures: str
+    """Folder of a project where its evidence gate leaves one folder per scene."""
     noise: float
     validation_pattern: re.Pattern[str]
     exit_pattern: re.Pattern[str]
@@ -100,6 +102,7 @@ def parse_catalog(raw: Mapping[str, Any]) -> Catalog:
     )
     _check_scenes(scenes)
     return Catalog(
+        captures=_folder_inside(merged, "captures"),
         noise=_number(merged, "noise", 0.5, "catalog"),
         validation_pattern=_pattern(merged, "validation_pattern", "errors"),
         exit_pattern=_pattern(merged, "exit_pattern", "code"),
@@ -243,6 +246,13 @@ def _optional_text(raw: Mapping[str, Any], key: str, where: str) -> str | None:
     if value is not None and not isinstance(value, str):
         raise ConfigError(f"{where} needs a text for '{key}', got {value!r}")
     return value or None
+
+
+def _folder_inside(raw: Mapping[str, Any], key: str) -> str:
+    path = PurePosixPath(_optional_text(raw, key, "catalog") or "")
+    if not path.parts or path.is_absolute() or ".." in path.parts:
+        raise ConfigError(f"catalog needs a folder inside the project for '{key}', got {raw.get(key)!r}")
+    return str(path)
 
 
 def _only_known(raw: Mapping[str, Any], allowed: set[str], where: str) -> None:

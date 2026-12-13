@@ -1,5 +1,6 @@
 # Default scenes for visual_check. Copy this file, change it, and pass it with --catalog.
 # Every name below is invented; use the settings your own application reads.
+captures: captures          # where the evidence gate of a project leaves them; only the running factory reads it
 noise: 0.5                  # mean channel difference (0-255) that is only capture noise
 frame: 240                  # frame number every scene is judged on, unless the scene sets its own
 validation_pattern: 'validation summary: errors=(?P<errors>\d+)(?: warnings=(?P<warnings>\d+))?'

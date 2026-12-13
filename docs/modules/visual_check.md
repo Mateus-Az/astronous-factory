@@ -31,6 +31,24 @@ scenes:
       - {name: panel is drawn, kind: region, box: [0.6, 0.55, 1.0, 1.0], min_percent: 5, min_contrast: 0.02}
 ```
 
+## In the running factory
+
+Put the catalog under `rules.visual_check` in `astronous.yaml`; without it nothing is judged. When the `evidence` gate of a project
+passed, the worker judges the scenes in the folder `captures` of the project (default `captures`) and adds `visual_check.md` and
+`visual_check.json` to the evidence that a person sees.
+
+```yaml
+gates:
+  shop-frames: {steps: {capture: [tools/capture, --out, shots]}, files: "shots/**/*"}
+rules:
+  visual_check:
+    captures: shots
+    scenes: [{id: cart}, {id: checkout, mode: report}]
+```
+
+`FAIL` fails the evidence with the report as the reason. `ENVIRONMENT`, or a capture that came with the repository, is no answer, so the
+job runs again. A project that leaves no such folder is not judged. There is one catalog for all projects, and no reference frames yet.
+
 ## Use and API
 
 ```sh
