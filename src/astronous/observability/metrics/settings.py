@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from astronous.common.errors import ConfigError
@@ -60,6 +60,7 @@ def _build(values: Mapping[str, Any]) -> Settings:
     _check_types(values)
     stages = tuple(values["stages"])
     _check_stage_names(values, stages)
+    _check_summary_file(values["summary_file"])
     percentiles = _percentiles(values["forecast_percentiles"])
     return Settings(
         items_glob=values["items_glob"],
@@ -93,6 +94,12 @@ def _check_types(values: Mapping[str, Any]) -> None:
             raise ConfigError(f"metrics: {key} must be a positive integer, got {values[key]!r}")
     if not isinstance(values["recent_hours"], int | float) or values["recent_hours"] <= 0:
         raise ConfigError(f"metrics: recent_hours must be positive, got {values['recent_hours']!r}")
+
+
+def _check_summary_file(name: Any) -> None:
+    path = PurePosixPath(str(name))
+    if path.is_absolute() or ".." in path.parts:
+        raise ConfigError(f"metrics: summary_file must stay inside the records folder, got {name!r}")
 
 
 def _check_stage_names(values: Mapping[str, Any], stages: tuple[str, ...]) -> None:

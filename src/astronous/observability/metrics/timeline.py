@@ -42,7 +42,7 @@ def time_split(item: Item, cycle: Cycle, settings: Settings) -> dict[str, float]
             continue
         kind = (
             "rework"
-            if returned
+            if returned or transition.stage in settings.rework_stages
             else "waiting"
             if transition.stage in settings.waiting_stages
             else "work_first_round"

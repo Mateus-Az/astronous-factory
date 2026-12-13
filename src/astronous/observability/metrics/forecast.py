@@ -104,7 +104,7 @@ def _remaining(finished: Finished, settings: Settings, stage: str, label: str | 
 def _queue(
     items: Sequence[Item], finished: Finished, settings: Settings, query: ForecastQuery, rng: random.Random
 ) -> dict[str, Any]:
-    cycles = [cycle.minutes for item, cycle in finished if _matches(item, settings, query.label_value)]
+    cycles = sorted(cycle.minutes for item, cycle in finished if _matches(item, settings, query.label_value))
     slots = query.slots or max(1, sum(1 for i in items if i.stage == settings.start_stage))
     totals = _simulate(cycles, query.queue_size or 0, slots, settings.simulation_rounds, rng)
     note = f"simulated {len(totals)} draws over {len(cycles)} real cycles"

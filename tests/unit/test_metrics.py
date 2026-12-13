@@ -528,5 +528,59 @@ class CommandLineTest(Workspace):
         self.assertIn("first pass -", text)
 
 
+class ReviewDefectsTest(Workspace):
+    def test_symlink_and_summary_path_leaving_root_are_refused(self) -> None:
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        secret = Path(outside.name) / "secret.json"
+        secret.write_text(
+            json.dumps({"id": "leaked", "stage": "merged", "since": at(0), "history": []}), encoding="utf-8"
+        )
+        (self.root / "items").mkdir(parents=True, exist_ok=True)
+        (self.root / "items/link.json").symlink_to(secret)
+        records = self.records()
+        self.assertEqual([item.id for item in records.items], [])
+        self.assertTrue(records.warnings)
+        self.write("metrics.yaml", "summary_file: ../escape.json\n")
+        with self.assertRaises(ConfigError):
+            load_settings(self.root / "metrics.yaml")
+
+    def test_rework_stage_counts_as_rework_in_time_split(self) -> None:
+        history = [
+            stay("build", 100, 80, "blocked"),
+            stay("blocked", 80, 20, "build"),
+            stay("build", 20, 0, "merged"),
+        ]
+        self.add_item("blocked-item", history, round=2)
+        split = self.summary()["time_split_pct"]
+        self.assertEqual(split, {"work_first_round": 20.0, "waiting": 0.0, "rework": 80.0})
+
+    def test_zero_window_is_refused_and_batch_rejections_respect_window(self) -> None:
+        with self.assertRaises(metrics.MetricsError):
+            self.summary(window_hours=0)
+        self.add_batch("old", state="integrated", closed_at=at(600), items=["a"], rejected=["b", "c", "d"])
+        self.add_batch("recent", state="integrated", closed_at=at(10), items=["e", "f"])
+        summary = self.summary(window_hours=2)
+        self.assertEqual(summary["batches"]["count"], 1)
+        self.assertEqual(summary["quality"]["rejected_from_batch_pct"], 0.0)
+
+    def test_huge_integer_in_one_record_does_not_abort_load_records(self) -> None:
+        self.add_quick("good", 30)
+        self.write(
+            "items/huge.json", json.dumps({"id": "huge", "stage": "gate", "since": 10**400, "history": []})
+        )
+        records = self.records()
+        self.assertEqual(sorted(item.id for item in records.items), ["good", "huge"])
+
+    def test_queue_forecast_does_not_depend_on_item_order(self) -> None:
+        for index, minutes in enumerate((10, 20, 80, 15, 120, 35, 90, 5)):
+            self.add_quick(f"item-{index}", minutes)
+        items = list(self.records().items)
+        query = ForecastQuery(queue_size=10, slots=2)
+        forward = metrics.forecast(items, SETTINGS, NOW, query, random.Random(0))
+        backward = metrics.forecast(list(reversed(items)), SETTINGS, NOW, query, random.Random(0))
+        self.assertEqual(forward, backward)
+
+
 if __name__ == "__main__":
     unittest.main()

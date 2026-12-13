@@ -64,9 +64,13 @@ def parse_batch(raw: Any) -> Batch | None:
 
 def number(value: Any) -> float | None:
     """Return the value as a finite float, or None. Booleans are not numbers here."""
-    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+    if isinstance(value, bool) or not isinstance(value, int | float):
         return None
-    return float(value)
+    try:
+        result = float(value)
+    except OverflowError:
+        return None
+    return result if math.isfinite(result) else None
 
 
 @dataclass(frozen=True)
@@ -95,6 +99,9 @@ def _read_json_files(root: Path, pattern: str, warnings: list[str]) -> list[tupl
     found: list[tuple[str, Any]] = []
     for path in sorted(root.glob(pattern)):
         name = path.relative_to(root).as_posix()
+        if not path.resolve().is_relative_to(root.resolve()):
+            warnings.append(f"{name}: leads outside the records folder, ignored")
+            continue
         try:
             found.append((name, json.loads(path.read_text(encoding="utf-8"))))
         except (OSError, ValueError, RecursionError) as error:

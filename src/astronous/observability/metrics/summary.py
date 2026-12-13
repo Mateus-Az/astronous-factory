@@ -30,8 +30,8 @@ def build_summary(
 
     Failed and returned items stay in every rate: leaving them out would make the factory look faster.
     """
-    if window_hours is not None and not (math.isfinite(window_hours) and window_hours >= 0):
-        raise MetricsError(f"the window must be a number of hours of at least 0, got {window_hours}")
+    if window_hours is not None and not (math.isfinite(window_hours) and window_hours > 0):
+        raise MetricsError(f"the window must be a number of hours above 0, got {window_hours}")
     cutoff = now - window_hours * SECONDS_PER_HOUR if window_hours else 0.0
     items = records.items
     finished = [(i, c) for i in items if (c := finished_cycle(i, settings)) and c.end >= cutoff]
@@ -50,7 +50,7 @@ def build_summary(
         ),
         "incomplete": sum(1 for i in items if not i.transitions),
         "batches": _batches(records, cutoff, settings),
-        "quality": _quality(records, finished, now, window_hours, settings),
+        "quality": _quality(records, finished, (_span_hours(finished, now, window_hours), cutoff), settings),
         "bottleneck": worst(ranking),
         "bottleneck_ranking": ranking,
         "outliers": slow_cycles(finished, settings.max_outliers)
@@ -141,8 +141,10 @@ def _batches(records: Records, cutoff: float, settings: Settings) -> dict[str, A
 
 
 def _quality(
-    records: Records, finished: Finished, now: float, window_hours: float | None, settings: Settings
+    records: Records, finished: Finished, span: tuple[float, float], settings: Settings
 ) -> dict[str, Any]:
+    """`span` is the hours the report covers and the moment its window starts."""
+    hours, cutoff = span
     decided = [i for i in records.items if i.stage == settings.done_stage or came_back(i, settings)]
     returned = sum(came_back(i, settings) for i in decided)
     first_try = sum(i.stage == settings.done_stage and not came_back(i, settings) for i in decided)
@@ -150,8 +152,8 @@ def _quality(
         "first_pass_pct": _pct(first_try, len(decided)),
         "rework_pct": _pct(returned, len(decided)),
         "mean_rounds": round(sum(i.round for i in decided) / len(decided), 2) if decided else None,
-        "rejected_from_batch_pct": _rejected_pct(records),
-        "throughput_per_hour": round(len(finished) / _span_hours(finished, now, window_hours), 2),
+        "rejected_from_batch_pct": _rejected_pct(_batches_since(records, cutoff)),
+        "throughput_per_hour": round(len(finished) / hours, 2),
         "build_minutes_per_delivery": _build_cost(records.items, settings),
     }
 
@@ -160,9 +162,9 @@ def _pct(part: int, whole: int) -> float | None:
     return round(100 * part / whole, 1) if whole else None
 
 
-def _rejected_pct(records: Records) -> float | None:
-    accepted = sum(len(b.item_ids) for b in records.batches)
-    rejected = sum(b.rejected_count for b in records.batches)
+def _rejected_pct(batches: Sequence[Any]) -> float | None:
+    accepted = sum(len(b.item_ids) for b in batches)
+    rejected = sum(b.rejected_count for b in batches)
     return _pct(rejected, accepted + rejected)
 
 
