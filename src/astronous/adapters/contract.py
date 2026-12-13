@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-from astronous.adapters.events import Cause, Pause, Signals
+from astronous.adapters.events import Cause, Pause, Signals, WindowReading
 from astronous.adapters.model import Assignment
 from astronous.adapters.output import OutputReader
 from astronous.adapters.process import GroupProcess
@@ -40,6 +40,8 @@ class Observation:
     session: str = ""
     pause: Pause | None = None
     usage: Mapping[str, Any] = field(default_factory=dict)
+    quota: Mapping[str, WindowReading] = field(default_factory=dict)
+    """What the work said about the quota of its account, by window."""
     steps: tuple[StepResult, ...] = ()
 
 

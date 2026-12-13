@@ -21,6 +21,12 @@ each quota window reaches its ceiling. It only reads logs; it never calls a mode
   a negative or non-finite price, or an `expected` entry that is not `provider:account` is refused when it is loaded.
 - **Several writers.** `collect` and `record` read, merge and write the store under one lock, so two running at once keep both updates.
 
+## In the running factory
+The workers read the quota of each account when its adapter declares
+[`quota_reading`](adapters.md#reading-the-quota). The coordinator keeps the last reading of each window, lets `forecast` compare it with the
+ceiling of the account (`limits.week: 85%`) and renewal, and gives new work to the account with the most room. This needs no file below: the
+logs, prices and the stores of this page serve the command and the panel.
+
 ## Configuration
 `$ASTRONOUS_HOME/config/usage.yaml` over `defaults.yaml` (next to the code). One source reads one log layout:
 

@@ -18,9 +18,13 @@ _PLACEHOLDER = re.compile(r"\{([A-Za-z_]+)\}")
 """A single word in braces, so an argument may still hold a piece of JSON."""
 _KEYS = frozenset(
     {"start", "resume", "input", "environment", "events", "session", "ended", "quota", "login", "usage"}
-    | {"silence"}
+    | {"silence", "quota_reading"}
 )
 _SIGNAL_KEYS = {"event", "reset_field", "exit", "error_output", "pause"}
+_READING_KEYS = {"command", "every", "windows"}
+_WINDOW_KEYS = {"event", "used", "resets", "full"}
+_LEAST_PAUSE_S = 60.0
+"""Between two questions about one account: the program usually asks its provider, which counts that too."""
 
 Match = Mapping[str, Any]
 """Fields an event must have, each with this exact value. A dot goes into a nested object."""
@@ -45,6 +49,27 @@ class PauseRule:
 
 
 @dataclass(frozen=True)
+class WindowRule:
+    """Where an event, or the answer of the command, says how much of one quota window is used."""
+
+    used: str
+    resets: str = ""
+    event: Match | None = None
+    full: float = 100.0
+    """What the provider writes when nothing is left: 100 for a percentage, 1 for a fraction."""
+
+
+@dataclass(frozen=True)
+class QuotaReadingRule:
+    """How to learn how much of an account is used, before its provider refuses."""
+
+    windows: Mapping[str, WindowRule]
+    command: tuple[str, ...] = ()
+    """Empty when only the events of the agents tell it."""
+    every_s: float = 600.0
+
+
+@dataclass(frozen=True)
 class AdapterDefinition:
     name: str
     start: tuple[str, ...]
@@ -56,6 +81,7 @@ class AdapterDefinition:
     ended: Match | None = None
     quota: PauseRule | None = None
     login: PauseRule | None = None
+    quota_reading: QuotaReadingRule | None = None
     usage_event: Match | None = None
     usage_field: str = ""
     silence_s: float | None = None
@@ -104,6 +130,7 @@ def parse_definition(name: str, settings: Mapping[str, Any]) -> AdapterDefinitio
         ended=reader.read("ended", lambda value: _match(_only(value, "event")), None),
         quota=reader.read("quota", _quota_rule, None),
         login=reader.read("login", _pause_rule, None),
+        quota_reading=reader.read("quota_reading", _quota_reading, None),
         usage_event=reader.read("usage", lambda value: _match(_usage(value)["event"]), None),
         usage_field=reader.read("usage", lambda value: str(_usage(value)["field"]), ""),
         silence_s=reader.read("silence", parse_duration, None),
@@ -222,6 +249,37 @@ def _quota_rule(value: Any) -> PauseRule:
     return rule
 
 
+def _quota_reading(value: Any) -> QuotaReadingRule:
+    if not isinstance(value, dict) or set(value) - _READING_KEYS:
+        raise ConfigError(f"must be a mapping with some of: {', '.join(sorted(_READING_KEYS))}")
+    windows = value.get("windows")
+    if not isinstance(windows, dict) or not windows:
+        raise ConfigError(
+            "needs `windows`, such as {week: {used: weekly.used_percent, resets: weekly.resets_at}}"
+        )
+    every_s = parse_duration(value.get("every", "10m"))
+    if every_s < _LEAST_PAUSE_S:
+        raise ConfigError("`every` must be 1m or more")
+    command = _command(value["command"]) if "command" in value else ()
+    if {name for argument in command for name in _PLACEHOLDER.findall(argument)} - {"account_home"}:
+        raise ConfigError("`command` may only use the placeholder {account_home}")
+    return QuotaReadingRule(
+        {str(name): _window(name, rule) for name, rule in windows.items()}, command, every_s
+    )
+
+
+def _window(name: Any, value: Any) -> WindowRule:
+    if not isinstance(value, dict) or set(value) - _WINDOW_KEYS or not isinstance(value.get("used"), str):
+        raise ConfigError(
+            f"window {name} needs `used`, the field with the used share, and may have: event, full, resets"
+        )
+    full = value.get("full", 100)
+    if type(full) not in (int, float) or not full > 0:
+        raise ConfigError(f"`full` of window {name} must be a number above 0, such as 1 for a fraction")
+    event = _match(value["event"]) if "event" in value else None
+    return WindowRule(value["used"], str(value.get("resets", "")), event, float(full))
+
+
 def _contradictions(definition: AdapterDefinition) -> list[str]:
     problems = []
     if not definition.start:
@@ -232,7 +290,13 @@ def _contradictions(definition: AdapterDefinition) -> list[str]:
     if definition.resume and not definition.session_field:
         problems.append("resume: needs `session`, or there is never a session to resume")
     rules = (definition.quota, definition.login)
-    reads_events = definition.session_field or definition.ended or definition.usage_event
+    reading = definition.quota_reading
+    reads_events = (
+        definition.session_field
+        or definition.ended
+        or definition.usage_event
+        or (reading and not reading.command)
+    )
     if not definition.has_events and (reads_events or any(rule and rule.event for rule in rules)):
         problems.append("events: must be json_lines, because another key reads events")
     return problems

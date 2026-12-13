@@ -5,7 +5,15 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-from astronous.adapters import AdapterDefinition, Assignment, Cause, Step, parse_definition
+from astronous.adapters import (
+    AdapterDefinition,
+    Assignment,
+    Cause,
+    Step,
+    WindowReading,
+    parse_definition,
+    read_quota,
+)
 from astronous.adapters.command import plan
 from astronous.adapters.environment import allowed, wrapped
 from astronous.adapters.events import Pause, Signals, cause_of_end, fold, read_events, with_exit
@@ -52,6 +60,27 @@ class DeclarationTest(unittest.TestCase):
             "input: `file` and the placeholder": {**TEXT, "input": "file"},
             "resume: needs `session`": {**TEXT, "resume": ["agent-cli", "resume"]},
             "silence: must be a duration": {**TEXT, "silence": 20},
+            "quota_reading: needs `windows`": {**TEXT, "quota_reading": {"command": ["limits"]}},
+            "quota_reading: window week needs `used`": {
+                **TEXT,
+                "quota_reading": {"command": ["limits"], "windows": {"week": {"field": "used"}}},
+            },
+            "quota_reading: `every` must be 1m": {
+                **TEXT,
+                "quota_reading": {
+                    "command": ["limits"],
+                    "every": "5s",
+                    "windows": {"week": {"used": "used"}},
+                },
+            },
+            "quota_reading: `command` may only use": {
+                **TEXT,
+                "quota_reading": {"command": ["limits", "{model}"], "windows": {"week": {"used": "used"}}},
+            },
+            "events: must be json_lines, because": {
+                **TEXT,
+                "quota_reading": {"windows": {"week": {"used": "used"}}},
+            },
         }
         for message, settings in cases.items():
             with self.subTest(message):
@@ -111,6 +140,44 @@ class EventTest(unittest.TestCase):
                 pause = self.end([event], 1)[1].pause
                 assert pause is not None
                 self.assertEqual(pause.seconds_from(1000.0), 3600.0)
+
+    def test_quota_windows_are_read_from_events_and_the_last_reading_of_each_counts(self) -> None:
+        week = {
+            "event": {"type": "limits", "window": "seven_day"},
+            "used": "used",
+            "full": 1,
+            "resets": "until",
+        }
+        short = {
+            "event": {"type": "limits", "window": "five_hour"},
+            "used": "used",
+            "full": 1,
+            "resets": "until",
+        }
+        rule = {"windows": {"week": week, "short": short}}
+        told: dict[str, Any] = {"type": "limits", "window": "seven_day", "used": 0.46, "until": 5000}
+        events = [
+            told,
+            {**told, "used": 0.47},
+            {"type": "limits", "window": "five_hour", "used": 0.02, "until": -1},
+            {"type": "message", "window": "seven_day", "used": 0.9},
+            {**told, "used": None},
+        ]
+        signals = Signals()
+        for event in events:
+            signals = fold(definition(quota_reading=rule), signals, event)
+        self.assertEqual(signals.quota, {"week": WindowReading(47.0, 5000.0), "short": WindowReading(2.0)})
+
+    def test_answer_of_the_quota_program_is_one_object_or_lines(self) -> None:
+        rule = definition(quota_reading={"command": ["limits"], "windows": {"week": {"used": "week.used"}}})
+        assert rule.quota_reading is not None
+        for printed in (
+            '{\n "week": {"used": "47%"}\n}',
+            'hello\n{"week": {"used": 12}}\n{"week": {"used": 47}}\n',
+        ):
+            self.assertEqual(read_quota(rule.quota_reading, printed), {"week": WindowReading(47.0)})
+        for printed in ("47%", '{"week": {"used": true}}', '{"week": {"used": NaN}}', "", "[1]"):
+            self.assertEqual(read_quota(rule.quota_reading, printed), {})
 
     def test_exit_code_and_text_only_count_together(self) -> None:
         parsed = parse_definition("agent", TEXT)

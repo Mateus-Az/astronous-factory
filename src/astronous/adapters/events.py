@@ -12,7 +12,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
-from astronous.adapters.model import AdapterDefinition, Match, PauseRule
+from astronous.adapters.model import AdapterDefinition, Match, PauseRule, QuotaReadingRule
 
 _LAUNCH_EXIT_CODES = (126, 127)
 """What `sh` answers when a command is missing or cannot be executed."""
@@ -52,11 +52,22 @@ class Pause:
 
 
 @dataclass(frozen=True)
+class WindowReading:
+    """How much of one quota window of an account is used."""
+
+    used_percent: float
+    resets_at: float | None = None
+    """Epoch seconds; None when the provider does not say."""
+
+
+@dataclass(frozen=True)
 class Signals:
     session: str = ""
     ended: bool = False
     pause: Pause | None = None
     usage: Mapping[str, Any] = field(default_factory=dict)
+    quota: Mapping[str, WindowReading] = field(default_factory=dict)
+    """By window, the last reading of each."""
 
 
 def read_events(lines: Iterable[str]) -> Iterable[Mapping[str, Any]]:
@@ -80,10 +91,48 @@ def fold(definition: AdapterDefinition, signals: Signals, event: Mapping[str, An
     if _matches(event, definition.usage_event):
         usage = _field(event, definition.usage_field)
         signals = replace(signals, usage=usage if isinstance(usage, dict) else {})
+    if definition.quota_reading and (found := _read_windows(definition.quota_reading, event)):
+        signals = replace(signals, quota={**signals.quota, **found})
     for cause, rule in ((Cause.QUOTA, definition.quota), (Cause.LOGIN, definition.login)):
         if rule and _matches(event, rule.event):
             signals = replace(signals, pause=_pause(cause, rule, event))
     return signals
+
+
+def read_quota(rule: QuotaReadingRule, printed: str) -> dict[str, WindowReading]:
+    """Read what the declared command printed: one JSON object, or one on each line."""
+    try:
+        whole = json.loads(printed)
+    except (ValueError, RecursionError):
+        whole = None
+    events = [whole] if isinstance(whole, dict) else read_events(printed.splitlines())
+    return {name: reading for event in events for name, reading in _read_windows(rule, event).items()}
+
+
+def _read_windows(rule: QuotaReadingRule, event: Mapping[str, Any]) -> dict[str, WindowReading]:
+    found = {}
+    for name, window in rule.windows.items():
+        used = _amount(_field(event, window.used))
+        if used is not None and (window.event is None or _matches(event, window.event)):
+            resets_at = _moment(_field(event, window.resets))
+            found[name] = WindowReading(
+                # Zero or less is a provider's way to say that the window has not begun.
+                round(100 * used / window.full, 2),
+                resets_at if resets_at and resets_at > 0 else None,
+            )
+    return found
+
+
+def _amount(value: Any) -> float | None:
+    """Return a number, also from a text such as `47%`; anything else is no reading, never zero."""
+    if isinstance(value, str):
+        try:
+            value = float(value.strip().removesuffix("%"))
+        except ValueError:
+            return None
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value) or value < 0:
+        return None
+    return float(value)
 
 
 def with_exit(

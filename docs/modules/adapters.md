@@ -12,7 +12,7 @@ An adapter is an entry of `adapters` in `astronous.yaml`. A new kind of agent ne
 adapters:
   agent-events:
     start: [agent-cli, run, --json, --model, "{model}"]   # a list of arguments; no shell reads it
-    resume: [agent-cli, resume, "{session}", --json]      # optional; without it every attempt starts fresh
+    resume: [agent-cli, resume, "{session}", --json, --model, "{model}"]   # optional; without it every attempt starts fresh
     input: stdin                                          # stdin | file (then use {input_file}) | argument (added last)
     environment: {AGENT_CLI_HOME: "{account_home}"}
     events: json_lines                                    # json_lines | none
@@ -28,6 +28,29 @@ adapters:
     events: none
     quota: {exit: [75], error_output: "usage limit reached", pause: 1h}
 ```
+
+### Reading the quota
+
+Optional. It says how much of an account is used *before* the provider refuses; the coordinator chooses the account with it.
+
+```yaml
+    quota_reading:
+      command: [agent-cli, limits, --json]   # optional; a list of arguments, with {account_home} as the only placeholder
+      every: 10m                             # pause between two runs for one account, 1m or more
+      windows:                               # names are yours; `limits.week` of an account refers to one
+        week: {used: weekly.used_percent, resets: weekly.resets_at}
+        short: {event: {type: limits, window: five_hour}, used: utilization, full: 1, resets: resets_at}
+```
+
+- `used`* is the field with the used share, as a number or a text such as `47%`. `full` is what it says when all is used: `100`, or `1` for a
+  fraction. `resets` is the time of the renewal, in the forms `reset_field` accepts. `event` limits a window to the events with these fields.
+- With `command`, the worker runs the program once per enabled account, without a shell, with the variables of `environment`, 30 seconds to
+  answer and one at a time. It prints one JSON object or one per line. It runs outside the sandbox, because a person declared it.
+- The events of the agents are read with the same `windows`, also without `command`; that needs `events: json_lines`.
+- A field that is missing or is no number is no reading, never zero. A program that fails is logged and asked again after `every`.
+
+Name in `resume` what `start` chooses, `{model}` and `{effort}`: after a failed round [model_policy](model_policy.md) may ask for a
+stronger one, and a conversation that cannot change it is left behind for a new one.
 
 Placeholders: `{model} {effort} {session} {account_home} {input_file}`, `{variant}` in the steps of a gate, and `{memory}` (bytes) in the
 `wrap` of a machine. A placeholder without a value for a job is an error, not an empty argument. `parse_definition(name, settings)` raises

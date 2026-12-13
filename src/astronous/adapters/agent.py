@@ -49,7 +49,12 @@ class AgentAdapter:
             for event in read_events(lines):
                 handle.signals = fold(self._definition, handle.signals, event)
         if running:
-            return Observation(True, handle.process.output_size(), session=handle.signals.session)
+            return Observation(
+                True,
+                handle.process.output_size(),
+                session=handle.signals.session,
+                quota=handle.signals.quota,
+            )
         return self._ending(handle)
 
     def stop(self, handle: Handle) -> None:
@@ -74,6 +79,7 @@ class AgentAdapter:
             session=signals.session,
             pause=signals.pause,
             usage=signals.usage,
+            quota=signals.quota,
         )
 
 
