@@ -1,0 +1,49 @@
+# state
+
+Package `astronous.engine.state`. Keeps one record per request and allows only valid moves between stages. It does not choose the next
+move (the flow does), does not start or stop agents, and only reads Git.
+
+## How it decides
+
+1. **Moves.** A request goes only to a stage listed in `next`. A return or a cancellation needs a reason.
+2. **Merged is proved.** No `next` can list the `done` stage. The branch must have no commit missing from the base, and work of its own:
+   a branch that was never used, or that only moved forward to the base, is not merged.
+3. **Evidence.** The moves in `verdict_for` need a JSON verdict written after the stage began, about the current commit and round. Every
+   execution of the stage must have finished. A new commit after the check sends the request back to `verification`.
+4. **Rework and machine failure are counted apart.** Past `max_reworks` returns, or `max_infrastructure_failures` failures in a row in one
+   role, the request waits for a person. A machine failure counts no return; the wait before the next try doubles.
+5. **Recovery.** An execution whose worker is gone becomes `lost`, and files written before the recovery are drafts. `recover` returns the
+   session and worktree to reopen.
+6. **Open work.** Merged commits do not close a request that is still being built, or that was returned and not fixed.
+
+A verdict is `{"commit": "…", "round": 1, "verdict": "APPROVE"}`; `"passed": true` may replace `verdict`. A batch result has
+`"commits": {"request-id": "…"}` instead of `commit` and `round`.
+
+## Configuration
+
+`state.yaml` in the package has every key, with comments. Override top-level keys in `$ASTRONOUS_HOME/config/state.yaml`. Stage names are
+free: `roles` says which stage plays each part. `stages` and `roles` are replaced whole.
+
+```yaml
+repository: ~/code/web-shop
+base_ref: origin/main
+branch_template: "work/{id}"      # short name of a local or remote branch
+max_parallel: 200
+```
+
+## API
+
+`python3 -m astronous.engine.state create|move|start|finish|fail|show|recover|reconcile|queue|check-merged` prints JSON and exits with 0,
+or 1 when something was refused. Records live in `$ASTRONOUS_HOME/state/requests/`, in `open/` and `closed/`.
+
+In code, `Tracker(settings, RequestStore(root), clock, is_alive)` has the same operations. `is_alive(handle)` answers for any kind of
+worker: a local process, or a lease held by another machine. `transitions`, `executions` and `queue` are pure and work with another store.
+
+## Limits
+
+- A squashed or rebased merge reads as not merged. A commit reverted in the base still reads as merged.
+- Git is read from the local clone: fetch first. It needs Git 2.41 or newer. A stale clone errs towards "not merged".
+- Recovery also voids verdicts already finished in that stage.
+- The command line finds processes through `/proc`, so `start` works on Linux only.
+- `max_parallel` only marks requests as `no_slot` in the queue; it does not refuse a start.
+- A quiet `reconcile` runs two Git processes per repository and checks the file date of every open request.

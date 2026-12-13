@@ -1,0 +1,38 @@
+# Defaults. Override any top-level key in $ASTRONOUS_HOME/config/state.yaml; `stages` and `roles` are replaced whole.
+repository: .
+base_ref: origin/main
+branch_template: "work/{id}"
+
+max_reworks: 2 # automatic returns before a person is asked
+max_infrastructure_failures: 3 # machine failures in a row, per role
+retry_delay_s: 60 # doubles after each failure
+retry_delay_max_s: 1800
+max_parallel: 20 # requests with a running agent
+
+accepted_verdicts: [APPROVE]
+accepted_with_reason: [CHANGES] # minor findings: accepted only when the move carries a reason
+
+roles:
+  initial: queue
+  verification: gate # where a new commit sends a request back
+  rework: rework
+  escalation: escalated
+  done: main # entered only with proof from Git
+  cancelled: cancelled
+
+# next: destinations a caller may ask for      verdict_for: destinations that need an accepted verdict
+# runs_agents: executions may start here       waits_for_person: a decision here resets the rework count
+# before_delivery: work of the round is open   bound_to_commit: earlier checks cover one commit only
+stages:
+  queue: {next: [build, cancelled], before_delivery: true}
+  build: {next: [gate, escalated], runs_agents: true, before_delivery: true}
+  gate: {next: [review, batch, rework, escalated], verdict_for: [review, batch], runs_agents: true}
+  review: {next: [batch, rework, escalated], verdict_for: [batch], runs_agents: true, bound_to_commit: true}
+  batch: {next: [tests, rework, gate], bound_to_commit: true}
+  tests: {next: [evidence, batch, rework], verdict_for: [evidence], runs_agents: true, bound_to_commit: true}
+  evidence: {next: [approval, batch, rework], verdict_for: [approval], runs_agents: true, bound_to_commit: true}
+  approval: {next: [batch, rework, escalated, cancelled], waits_for_person: true, bound_to_commit: true}
+  rework: {next: [queue, build]}
+  escalated: {next: [queue, build, batch, cancelled], waits_for_person: true}
+  main: {}
+  cancelled: {}
