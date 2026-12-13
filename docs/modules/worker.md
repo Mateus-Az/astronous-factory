@@ -31,7 +31,7 @@ enabled accounts. In code: `astronous.worker.service.run(WorkerSettings(machine,
 | Kind | What it does | Answer |
 |---|---|---|
 | `agent` | Own tree at `start_commit`, prompt from `quality.roles`, verdict read from `$ASTRONOUS_OUTPUT` | Delivered commit, question or verdict |
-| `command` | Runs the steps and collects `files` for every variant | Passed or failed, with the shortened output of each step |
+| `command` | Runs the steps and collects `files` for every variant; on a gate, names the [required tests](precheck.md#in-the-running-factory) to them | Passed or failed, with the shortened output of each step |
 | `assemble` | Stacks the members on the base with `merge_train`, then pushes | Batch commit, or the members that do not fit |
 | `isolate` | Repeats the steps on parts of the stack, the base included | `found`, `base_broken` or `inconclusive` |
 | `merge` | Moves the target branch from `expected_base` to the approved commit, or not at all | `merged` or `base_moved` |

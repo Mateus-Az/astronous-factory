@@ -97,6 +97,8 @@ class Gate:
     """Pattern of the evidence each variant must leave, with `{variant}` as placeholder."""
     unavailable: tuple[int, ...] = ()
     """Exit codes of a step that mean "its machine failed", so nobody changes the code because of them."""
+    ran: str = ""
+    """File in the project where the steps write the tests they ran, one per line; empty to check nothing."""
 
 
 @dataclass(frozen=True)

@@ -50,6 +50,15 @@ checkout and before the first step of its `gate`. A refusal is a failed gate: th
 `src/cart.py:41 merge-conflict marker left in the file` as the reason, and no step runs. An approved change keeps its warnings in the
 output of the gate. Secrets are looked for earlier, in every commit, before a builder's work leaves its machine.
 
+The factory does not know which tests a gate runs, so there `mirrors` reject nothing by themselves:
+
+- Every step of the `gate` gets the required names in `ASTRONOUS_REQUIRED_TESTS`, one per line; the variable is absent when
+  the change requires none. The project's script adds them to its run. Without `ran`, this only informs.
+- A gate may declare `ran: reports/tests-ran.txt`, a file inside the project where its steps write the tests they ran, one
+  per line (with `variants`, append). Steps that pass fail then, naming each required test that is not in it. A file that
+  came with the commit does not count. The factory trusts what the script writes; it cannot see the tests run.
+- Only the job `gate` runs the precheck, so `ran` does nothing on the gates of `tests` or `evidence`.
+
 ## Use
 `python -m astronous.quality.precheck ../web-shop --tests unit,shader-contracts --format lines`, later
 `... --verify ~/.astronous/precheck/web-shop.json`. Python: `run(Request(worktree, base, tests, full), load_config(),

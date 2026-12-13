@@ -1,5 +1,6 @@
 """Runs the declared steps on one commit and turns them into an answer: passed, failed, or no answer."""
 
+import glob
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
@@ -23,6 +24,7 @@ _MAX_STEP_BYTES = 16 << 20
 _MAX_FINDINGS = 20
 _UNAVAILABLE = "unavailable"
 _PRECHECK = "precheck.json"
+_REQUIRED_TESTS = "ASTRONOUS_REQUIRED_TESTS"
 _MAX_WORDS = 3000
 """Characters of one broken step that travel in the reason; the coordinator keeps 4,000 of a reason."""
 
@@ -48,6 +50,8 @@ def run_command(context: JobContext) -> Outcome:
         check = run_check(context, context.path, context.job.place.start_commit)
     except RefusedError as error:
         check = Check(Cause.EXIT, None, {"steps": [], "precheck": error.report, "reason": str(error)})
+    if context.job.ran and check.cause is Cause.OK:
+        check = _judge_by_ran_tests(context, check)
     if context.job.step == "gate" and check.cause is Cause.OK:
         check = _judge_by_owner_rules(context, check)
     if context.job.visual_check is not None and check.cause is Cause.OK:
@@ -80,6 +84,22 @@ def _judge_by_owner_rules(context: JobContext, check: Check) -> Check:
     return replace(check, cause=Cause.INVALID_OUTPUT, output={**output, "reason": reason})
 
 
+def _judge_by_ran_tests(context: JobContext, check: Check) -> Check:
+    """Fail steps that passed without running a test the change requires, as told by the file the gate declares."""
+    required = check.output.get("precheck", {}).get("required_tests")
+    if not required:
+        return check
+    # Found like evidence: inside the tree, and written by this run, never one that came with the commit.
+    pattern = glob.escape(context.job.ran)
+    report = collect(Request(context.path / "tree", pattern, (), context.path / "started")).files.values()
+    ran = {line.strip() for path in report for line in path.read_text("utf-8", "replace").splitlines()}
+    missing = [test for test in required if test not in ran]
+    if not missing:
+        return check
+    reason = f"required tests did not run (not listed in {context.job.ran}): {', '.join(missing)}"
+    return replace(check, cause=Cause.EXIT, exit_code=1, output={**check.output, "reason": reason})
+
+
 def _judge_by_frames(context: JobContext, rules: Mapping[str, Any], check: Check) -> Check:
     """Add what `visual_check` measured to the evidence. A blocking defect fails it; a missing capture is no answer."""
     cause, reason, found = judge_frames(rules, context.path, context.job.subject, check.found)
@@ -97,7 +117,11 @@ def run_check(context: JobContext, folder: Path, commit: str) -> Check:
     def prepare() -> Assignment:
         folder.mkdir(exist_ok=True)
         place = context.check_out(commit, tree)
-        write_json(folder / _PRECHECK, look(context, tree.resolve()))
+        early = look(context, tree.resolve())
+        write_json(folder / _PRECHECK, early)
+        if required := early.get("required_tests"):
+            named = {**place.environment, _REQUIRED_TESTS: "\n".join(required)}
+            place = replace(place, environment=named)
         return Assignment(
             # Resolved, because a copy of the pool is behind a link.
             directory=tree.resolve(),

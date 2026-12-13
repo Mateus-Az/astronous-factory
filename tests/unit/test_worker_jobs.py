@@ -331,6 +331,35 @@ class CommandJobTest(JobCase):
         self.assertIn("b.txt outside the areas of the request (a.txt)", outcome.output["reason"])
         self.assertNotIn("CHANGELOG", outcome.output["reason"])
 
+    def mirrored_gate(self, script: str, files: dict[str, str] | None = None, **spec: Any) -> Outcome:
+        """Run a gate on a change of `a.txt`, which the rules mirror to two tests."""
+        tip = self.commit("work", {"a.txt": "b\n", **(files or {})}, self.base)
+        mirrors = [{"when": ["a.txt"], "require": ["test_a", "test_b"]}]
+        return self.check(
+            script,
+            job="gate",
+            workspace={"start_commit": tip, "expected_base": self.base},
+            precheck={"mirrors": mirrors},
+            **spec,
+        )
+
+    def test_a_mirrored_change_names_its_tests_to_the_gate_command(self) -> None:
+        outcome = self.mirrored_gate('echo "$ASTRONOUS_REQUIRED_TESTS"')
+        self.assertEqual(outcome.output["steps"][0]["text"].split(), ["test_a", "test_b"])
+        self.assertEqual(outcome.output["precheck"]["required_tests"], ["test_a", "test_b"])
+
+    def test_gate_that_skipped_a_required_test_fails_with_its_name(self) -> None:
+        outcome = self.mirrored_gate("echo test_a >ran.txt", ran="ran.txt")
+        self.assertEqual((outcome.cause, outcome.exit_code), (Cause.EXIT, 1))
+        self.assertTrue(outcome.output["reason"].endswith("(not listed in ran.txt): test_b"))
+        outcome = self.mirrored_gate('echo "$ASTRONOUS_REQUIRED_TESTS" >ran.txt', ran="ran.txt")
+        self.assertIs(outcome.cause, Cause.OK)
+
+    def test_a_list_of_run_tests_that_came_with_the_commit_proves_nothing(self) -> None:
+        outcome = self.mirrored_gate("true", {"ran.txt": "test_a\ntest_b\n"}, ran="ran.txt")
+        self.assertIs(outcome.cause, Cause.EXIT)
+        self.assertIn("test_a, test_b", outcome.output["reason"])
+
     def test_two_checks_at_once_work_in_folders_with_different_names(self) -> None:
         names = [self.check('basename "$(pwd -P)"').output["steps"][0]["text"].strip() for _ in range(2)]
         self.assertNotEqual(*names)
