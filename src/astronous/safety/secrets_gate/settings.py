@@ -20,6 +20,14 @@ NUMBER_KEYS = (
     "min_literal_length",
     "min_literal_length_in_logs",
 )
+TEXT_LIST_KEYS = (
+    "skip_directories",
+    "sensitive_file_patterns",
+    "template_file_patterns",
+    "reserved_email_domains",
+    "reserved_email_suffixes",
+    "automated_email_names",
+)
 
 
 @dataclass(frozen=True)
@@ -33,6 +41,8 @@ class RuleSpec:
     check: str
     needs: tuple[str, ...]
     mask_only: bool
+    continues: str = ""
+    """Pattern of the lines after a match that carry the rest of the value; empty for a value of one line."""
 
 
 @dataclass(frozen=True)
@@ -67,10 +77,14 @@ def load_settings(user_path: Path | None = None) -> Settings:
     """
     defaults = dict(read_yaml(DEFAULTS_PATH, {}))
     user = (read_yaml(user_path, {}) if user_path else {}) or {}
+    if not isinstance(user, dict):
+        raise ConfigError(f"{user_path} must be a mapping of settings; see the packaged defaults.yaml")
     unknown = sorted(set(user) - set(defaults) - {"disabled_rules"})
     if unknown:
         raise ConfigError(f"{user_path}: unknown key(s) {unknown}; valid keys are {sorted(defaults)}")
     merged = {**defaults, **user}
+    for rule in _mappings(user, "rules"):
+        _require_rule_keys(rule)
     merged["rules"] = _merge_rules(
         defaults["rules"], user.get("rules") or [], user.get("disabled_rules") or []
     )
@@ -90,6 +104,10 @@ def _merge_rules(
 
 
 def _build(values: Mapping[str, Any]) -> Settings:
+    for key in TEXT_LIST_KEYS:
+        _require_texts(values[key], key)
+    if not isinstance(values["actions"], Mapping):
+        raise ConfigError("secrets_gate: actions must map a category to what to do")
     actions = dict(values["actions"])
     rules = tuple(_rule_spec(raw, actions) for raw in values["rules"])
     names = [rule.name for rule in rules]
@@ -110,11 +128,14 @@ def _build(values: Mapping[str, Any]) -> Settings:
         names=NamePolicy(
             sensitive=_patterns(values["sensitive_file_patterns"], "sensitive_file_patterns"),
             templates=_patterns(values["template_file_patterns"], "template_file_patterns"),
-            backup_suffix=_pattern(values["backup_suffix_pattern"], "backup_suffix_pattern"),
+            backup_suffix=_pattern(values["backup_suffix_pattern"], "backup_suffix_pattern", re.IGNORECASE),
         ),
         checks=CheckPolicy(
             placeholder=_pattern(values["placeholder_pattern"], "placeholder_pattern", re.IGNORECASE),
             environment_read=_pattern(values["environment_read_pattern"], "environment_read_pattern"),
+            environment_reference=_pattern(
+                values["environment_reference_pattern"], "environment_reference_pattern"
+            ),
             reserved_email_domains=frozenset(values["reserved_email_domains"]),
             reserved_email_suffixes=tuple(values["reserved_email_suffixes"]),
             automated_email_names=frozenset(values["automated_email_names"]),
@@ -124,18 +145,27 @@ def _build(values: Mapping[str, Any]) -> Settings:
     )
 
 
-def _rule_spec(raw: Mapping[str, Any], actions: Mapping[str, str]) -> RuleSpec:
+def _require_rule_keys(raw: Mapping[str, Any]) -> None:
     missing = [key for key in ("name", "category", "pattern") if key not in raw]
     if missing:
         raise ConfigError(f"secrets_gate: a rule is missing {missing}: {dict(raw)}")
+
+
+def _rule_spec(raw: Mapping[str, Any], actions: Mapping[str, str]) -> RuleSpec:
+    name = str(raw["name"])
+    group = raw.get("group", 0)
+    if isinstance(group, bool) or not isinstance(group, int) or group < 0:
+        raise ConfigError(f"secrets_gate: rule {name!r} needs a whole number in `group`, got {group!r}")
+    _require_texts(raw.get("needs", []), f"needs of rule {name!r}")
     spec = RuleSpec(
-        name=str(raw["name"]),
+        name=name,
         category=str(raw["category"]),
         pattern=str(raw["pattern"]),
-        group=int(raw.get("group", 0)),
+        group=group,
         check=str(raw.get("check", "")),
         needs=tuple(str(word).lower() for word in raw.get("needs", ())),
         mask_only=bool(raw.get("mask_only", False)),
+        continues=str(raw.get("continues", "")),
     )
     if spec.check and spec.check not in CHECK_NAMES:
         raise ConfigError(
@@ -145,6 +175,7 @@ def _rule_spec(raw: Mapping[str, Any], actions: Mapping[str, str]) -> RuleSpec:
         raise ConfigError(
             f"secrets_gate: rule {spec.name!r} has category {spec.category!r} with no entry in actions"
         )
+    _pattern(spec.continues, f"continues of rule {spec.name!r}")
     compiled = _pattern(spec.pattern, f"rule {spec.name!r}")
     if spec.group > compiled.groups:
         raise ConfigError(
@@ -162,6 +193,18 @@ def _pattern(text: str, where: str, flags: int = 0) -> re.Pattern[str]:
 
 def _patterns(texts: Sequence[str], where: str) -> tuple[re.Pattern[str], ...]:
     return tuple(_pattern(text, where, re.IGNORECASE) for text in texts)
+
+
+def _mappings(values: Mapping[str, Any], key: str) -> list[Mapping[str, Any]]:
+    found = values.get(key) or []
+    if not isinstance(found, list) or not all(isinstance(item, Mapping) for item in found):
+        raise ConfigError(f"secrets_gate: {key} must be a list of mappings")
+    return found
+
+
+def _require_texts(value: Any, where: str) -> None:
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise ConfigError(f"secrets_gate: {where} must be a list of text, got {value!r}")
 
 
 def _require_positive(values: Mapping[str, Any], key: str) -> None:

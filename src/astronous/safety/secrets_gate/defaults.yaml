@@ -11,10 +11,12 @@ min_literal_length_in_logs: 6
 skip_directories: [.git, node_modules, __pycache__, build, .cache, .venv, dist]
 
 placeholder_pattern: 'your[_-]|example|sample|placeholder|changeme|dummy|fake|redacted|x{4,}|\*{4,}|<[^>]*>|\bTODO\b'
-environment_read_pattern: 'os\.environ|getenv|process\.env|\$\{?\w|%\w+%'
+# Code that reads the environment clears its whole line; a variable or a template clears only the value that contains it.
+environment_read_pattern: 'os\.environ|getenv|process\.env'
+environment_reference_pattern: '\$\{?\w|%\w+%|\$?\{+[\w. ]+\}+'
 reserved_email_domains: [example.com, example.org, example.net, localhost]
 # Suffixes also cover retina image names, which look like an address.
-reserved_email_suffixes: [.local, .invalid, .test, .example, .png, .jpg, .gif, .svg, .webp]
+reserved_email_suffixes: [.example.com, .example.org, .example.net, .local, .internal, .invalid, .test, .example, .png, .jpg, .gif, .svg, .webp]
 automated_email_names: [git, noreply, no-reply]
 
 sensitive_file_patterns:
@@ -23,14 +25,14 @@ sensitive_file_patterns:
   - '(?:^|/)\.credentials\.json$'
   - '(?:^|/)credentials[\w.-]*\.json$'
   - '(?:^|/)service-account[\w.-]*\.json$'
-  - '(?:^|/)id_(?:rsa|ed25519|ecdsa)$'
-  - '(?:^|/)\.npmrc$'
+  - '(?:^|/)id_(?:rsa|dsa|ed25519|ecdsa)(?:_sk)?$'
+  - '(?:^|/)\.(?:npmrc|netrc|pypirc|pgpass|git-credentials)$'
   - '(?:^|/)\.aws/credentials$'
-  - '\.(?:pem|key|p12)$'
+  - '\.(?:pem|key|p12|pfx|ppk|jks|keystore)$'
 template_file_patterns:
   - '\.env\.(?:example|sample|template)$'
 # A backup suffix is removed before the name is judged, so `auth.json.bak-3` is as sensitive as `auth.json`.
-backup_suffix_pattern: '(?:\.bak[\w-]*|\.old|\.orig|~)$'
+backup_suffix_pattern: '(?:\.bak[\w-]*|\.old|\.orig|~)+$'
 
 actions:
   secret: remove it from the file and from history, then rotate the credential
@@ -38,7 +40,9 @@ actions:
   personal_data: remove it or mask it
 
 # Order is priority when two matches overlap. `group` is the part of the match that is the value.
-# `needs` lists lowercase words one of which must be on the line; it keeps a large scan fast.
+# `needs` lists lowercase words one of which must be on the line; it keeps a large scan fast. `continues` matches the lines
+# after a match that carry the rest of the value. `(?<=\\[nrt])` accepts a key right after a line end written as `\n`, as in
+# a JSON log. Runs before a fixed character have a maximum, because an open one takes hours on a line of a million letters.
 rules:
   - name: base64-attachment
     category: secret
@@ -47,64 +51,78 @@ rules:
     needs: [base64]
   - name: private-key
     category: secret
-    pattern: '-----BEGIN [A-Z ]*PRIVATE KEY-----'
+    pattern: '-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----(?:[\w+/=:,.\s\\-]{0,20000}?-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|(?:(?:\\[nr]|\s)*[A-Za-z0-9+/=]{40,})*)'
+    continues: '(?:^|[\s"''])[A-Za-z0-9+/=]{40,}["'',\s\\nr]*$|^\s*[A-Za-z0-9+/=]{1,76}\s*$|^\s*(?:Proc-Type|DEK-Info|Version|Comment):|^\s*$'
     needs: [private key]
   - name: github-token
     category: secret
-    pattern: '\bgh[pousr]_[A-Za-z0-9]{36,}|\bgithub_pa[t]_\w{22,}'
+    pattern: '(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))gh[pousr]_[A-Za-z0-9]{36,}|github_pa[t]_\w{22,}'
     check: live_value
     needs: [gh, github_pa]
   - name: aws-access-key
     category: secret
-    pattern: '\b(?:AKIA|ASIA)[0-9A-Z]{16}\b'
+    pattern: '(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))(?:AKIA|ASIA)[0-9A-Z]{16}\b'
     check: live_value
     needs: [akia, asia]
   - name: google-api-key
     category: secret
-    pattern: '\bAIza[\w-]{35}\b'
+    pattern: '(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))AIza[\w-]{35}(?![\w-])'
     check: live_value
     needs: [aiza]
   - name: sk-api-key
     category: secret
-    pattern: '\bsk-(?:ant-|proj-)?[\w-]{32,}'
+    pattern: '(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))sk-(?:ant-|proj-)?[\w-]{32,}'
     check: live_value
     needs: [sk-]
   - name: slack-token
     category: secret
-    pattern: '\bxox[abprs]-[\w-]{20,}'
+    pattern: '(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))xox[abprs]-[\w-]{20,}'
     check: live_value
     needs: [xox]
   - name: huggingface-token
     category: secret
-    pattern: '\bhf_[A-Za-z0-9]{30,}'
+    pattern: '(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))hf_[A-Za-z0-9]{30,}'
     check: live_value
     needs: [hf_]
   - name: jwt
     category: secret
-    pattern: '\beyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,}'
+    pattern: '(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,}'
     check: live_value
     needs: [eyj]
   - name: url-credential
     category: secret
-    pattern: '\b[a-z][a-z0-9+.-]*://[^\s/:@''"]+:([^\s/@''"]+)@[^\s/''"]+'
+    pattern: '(?i)\b[a-z][a-z0-9+.-]{0,30}://[^\s/:@''"]{0,256}:([^\s/@''"]+)@[^\s/''"]+'
     group: 1
     check: url_password
     needs: ['://']
   - name: bearer-token
     category: secret
-    pattern: '\bBearer\s+([A-Za-z0-9._~+/=-]{16,})'
+    pattern: '(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))(?i:bearer)\s+([A-Za-z0-9._~+/=-]{16,})'
     group: 1
     check: literal_value
     needs: [bearer]
+  - name: basic-credential
+    category: secret
+    pattern: '(?i)authorization\\*["'']?\s*[:=]\s*\\*["'']?basic\s+([A-Za-z0-9+/=]{8,})'
+    group: 1
+    check: live_value
+    needs: [authorization]
   - name: credential-assignment
     category: secret
-    pattern: '(?i)(?:api[_-]?key|secret|token|passw(?:or)?d|bearer|private[_-]?key)[\w.-]*["'']?\s*[:=]\s*["'']?([A-Za-z0-9][A-Za-z0-9_\-+/=.~]*)'
+    pattern: '(?i)(?:api[_-]?key|secret|token|passw(?:or)?d|passphrase|bearer|private[_-]?key)[\w.-]{0,64}\\*["'']?\s*[:=]\s*\\*["'']?([A-Za-z0-9][A-Za-z0-9_\-+/=.~]*)'
     group: 1
     check: literal_value
-    needs: [api, secret, token, passw, bearer, private]
+    needs: [api, secret, token, passw, passphrase, bearer, private]
+  # A quoted value may hold any character, and the name may come with a type or an index: `KEY: str = "…"`, `h["token"] => "…"`.
+  - name: quoted-credential
+    category: secret
+    pattern: '(?i)(?:api[_-]?key|secret|token|passw(?:or)?d|passphrase|private[_-]?key)[\w.-]{0,64}\\{0,4}["''`\])]{0,3}\s{0,20}(?::\s{0,20}[&\w<>\[\].|]{1,40}\s{0,20}=|:=|=>|[:=])\s{0,20}\\{0,4}["''`]([^\s"''`\\]+)'
+    group: 1
+    check: literal_value
+    needs: [api, secret, token, passw, passphrase, private]
   - name: email
     category: personal_data
-    pattern: '[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}'
+    pattern: '[\w.+-]{1,64}@(?:[\w-]{1,63}\.){1,10}[A-Za-z]{2,}'
     check: email_address
     needs: ['@']
   - name: phone-number

@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 from astronous.common.clock import Clock, system_clock
-from astronous.common.errors import AstronousError
+from astronous.common.errors import AstronousError, ConfigError
 from astronous.common.files import write_text
 from astronous.common.paths import config_path, home
 from astronous.safety.secrets_gate import runner
@@ -81,6 +81,8 @@ def _scan_log(args: argparse.Namespace, gate: Gate, _: Settings, streams: Stream
     if args.source == "-":
         source = io.TextIOWrapper(streams.stdin, "utf-8", "surrogateescape", newline="")
         return _emit(runner.check_log(gate, source, runner.STDIN_LABEL, args.clean_output), args, streams)
+    if args.clean_output and args.clean_output.exists() and args.clean_output.samefile(args.source):
+        raise ConfigError("--clean-output is the log itself; write the masked copy to another file")
     with runner.open_log(Path(args.source)) as file:
         return _emit(runner.check_log(gate, file, args.source, args.clean_output), args, streams)
 
@@ -107,7 +109,7 @@ def _waivers(args: argparse.Namespace, path: Path, settings: Settings, today: da
 
 
 def _emit(report: Report, args: argparse.Namespace, streams: Streams) -> int:
-    text = json.dumps(report.to_dict(), indent=2, ensure_ascii=False) + "\n"
+    text = json.dumps(report.to_dict(), indent=2) + "\n"
     if args.output:
         write_text(args.output, text)
     streams.stdout.write(text.encode("utf-8"))

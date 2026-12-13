@@ -6,49 +6,74 @@ import tempfile
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import TextIO
+from typing import IO, TextIO
 
 from astronous.common.errors import AdapterError, ConfigError
 from astronous.safety.secrets_gate.gate import Gate
 from astronous.safety.secrets_gate.model import Finding, Report
-from astronous.safety.secrets_gate.settings import Settings
 
 STDIN_LABEL = "<stdin>"
-GIT_SAFE_OPTIONS = ("--no-color", "--no-ext-diff", "--no-textconv", "-U0")
+DIFF_OPTIONS = (
+    *("--no-color", "--no-ext-diff", "--no-textconv", "-U0"),
+    *("--text", "--src-prefix=a/", "--dst-prefix=b/"),
+)
+"""Make the diff the same on every machine and whatever the branch says: without `--text`, one line in `.gitattributes`
+hides the content of any file."""
+
+HISTORY_OPTIONS = ("-p", "--cc", *DIFF_OPTIONS, "--format=%x00%H")
+"""`--cc` also shows what a merge commit adds by itself; Git leaves merges out by default."""
+
+UTF16_MARKS = (b"\xff\xfe", b"\xfe\xff")
 
 
 def check_diff(gate: Gate, worktree: Path, base_ref: str) -> Report:
     """Check what the current branch adds on top of `base_ref`."""
     _refuse_option_like(base_ref)
-    return gate.check_patch(_git(worktree, "diff", *GIT_SAFE_OPTIONS, f"{base_ref}...HEAD"))
+    with _git_lines(worktree, "diff", *DIFF_OPTIONS, f"{base_ref}...HEAD", "--") as lines:
+        return gate.check_patch_lines(lines)
 
 
 def check_history(gate: Gate, worktree: Path, base_ref: str) -> Report:
     """Check every commit between `base_ref` and the current branch."""
     _refuse_option_like(base_ref)
-    log = _git(worktree, "log", "-p", *GIT_SAFE_OPTIONS, "--format=%x00%H", f"{base_ref}..HEAD")
-    return gate.check_history(log)
+    with _git_lines(worktree, "log", *HISTORY_OPTIONS, f"{base_ref}..HEAD", "--") as lines:
+        return gate.check_history_lines(lines)
 
 
 def check_repo(gate: Gate, root: Path) -> Report:
-    """Check the files Git tracks."""
-    listing = _git(root, "ls-files", "-z")
-    return _check_files(gate, root, "repo", [name for name in listing.split("\0") if name])
+    """Check the files Git tracks, except in `skip_directories`."""
+    with _git_output(root, "ls-files", "-z") as stream:
+        names = [os.fsdecode(name) for name in stream.read().split(b"\0") if name]
+    skipped = gate.settings.skip_directories
+    return _check_files(
+        gate, root, "repo", [name for name in names if not skipped.intersection(name.split("/"))]
+    )
 
 
 def check_folder(gate: Gate, root: Path) -> Report:
-    """Check every file under a folder, tracked or not, backups included."""
+    """Check every file under a folder, tracked or not, backups included.
+
+    Raises:
+        ConfigError: `root` is not a folder. A mistyped path is never a clean scan.
+    """
+    if not root.is_dir():
+        raise ConfigError(f"{root} is not a folder; pass the folder to scan")
     return _check_files(gate, root, "folder", list(_walk(root, gate.settings.skip_directories)))
 
 
 def check_log(gate: Gate, source: TextIO, label: str, clean_output: Path | None = None) -> Report:
     """Check a log line by line; with `clean_output`, also write a masked copy and leave the original alone."""
     findings = gate.scan_name(label)
+    masker = gate.masker()
     with _optional_atomic_writer(clean_output) as sink:
-        for number, line in enumerate(source, 1):
-            findings += gate.scan_log_line(label, number, line)
-            if sink:
-                sink.write(gate.mask_line(line).text)
+
+        def copied() -> Iterator[str]:
+            for line in source:
+                if sink:
+                    sink.write(masker.mask(line).text)
+                yield line
+
+        findings += gate.scan_log_lines(label, copied())
     return gate.conclude("log", findings, 1)
 
 
@@ -59,57 +84,97 @@ def open_log(path: Path) -> TextIO:
 
 def _check_files(gate: Gate, root: Path, mode: str, names: Iterable[str]) -> Report:
     findings: list[Finding] = []
+    too_big: list[str] = []
     checked = 0
     for name in names:
-        found = _scan_file(gate, root, name)
-        if found is not None:
-            findings += found
-            checked += 1
-    return gate.conclude(mode, findings, checked)
+        path = root / name
+        try:
+            if path.is_symlink():
+                continue
+            if gate.is_sensitive_name(name):
+                findings += gate.scan_name(name)
+            elif not path.is_file():
+                continue
+            elif path.stat().st_size > gate.settings.max_file_bytes:
+                too_big.append(name)
+                continue
+            else:
+                encoding = _text_encoding(path, gate.settings.binary_probe_bytes)
+                if encoding is None:
+                    continue
+                with path.open(encoding=encoding, errors="replace") as stream:
+                    findings += gate.scan_source_lines(name, stream)
+        except FileNotFoundError:
+            continue
+        except OSError as error:
+            raise _unreadable(error) from error
+        checked += 1
+    return gate.conclude(mode, findings, checked, too_big)
 
 
-def _scan_file(gate: Gate, root: Path, name: str) -> list[Finding] | None:
-    """Return the findings of a file, or None when it is not scanned: link, skipped folder, binary, too big."""
-    path = root / name
-    settings = gate.settings
-    if path.is_symlink() or settings.skip_directories.intersection(Path(name).parts):
-        return None
-    if gate.is_sensitive_name(name):
-        return gate.scan_name(name)
-    try:
-        if not _is_small_text(path, settings):
-            return None
-        with path.open(encoding="utf-8", errors="replace") as stream:
-            return gate.scan_source_lines(name, stream)
-    except OSError:
-        return None
-
-
-def _is_small_text(path: Path, settings: Settings) -> bool:
-    if not path.is_file() or path.stat().st_size > settings.max_file_bytes:
-        return False
+def _text_encoding(path: Path, probe_bytes: int) -> str | None:
+    """Return how to read the file, or `None` for a binary one."""
     with path.open("rb") as stream:
-        return b"\0" not in stream.read(settings.binary_probe_bytes)
+        start = stream.read(probe_bytes)
+    if start.startswith(UTF16_MARKS):
+        return "utf-16"
+    return None if b"\0" in start else "utf-8"
 
 
 def _walk(root: Path, skip_directories: frozenset[str]) -> Iterator[str]:
-    for directory, subdirectories, files in os.walk(root, followlinks=False):
+    for directory, subdirectories, files in os.walk(root, followlinks=False, onerror=_stop_the_walk):
         subdirectories[:] = sorted(name for name in subdirectories if name not in skip_directories)
         for name in sorted(files):
             yield (Path(directory) / name).relative_to(root).as_posix()
 
 
-def _git(worktree: Path, *arguments: str) -> str:
+def _stop_the_walk(error: OSError) -> None:
+    if not isinstance(error, FileNotFoundError):
+        raise _unreadable(error) from error
+
+
+def _unreadable(error: OSError) -> AdapterError:
+    """A file that cannot be read may hold a secret, so the scan has no answer instead of a clean one."""
+    return AdapterError(
+        f"{error.filename} cannot be read ({error.strerror}); fix its permissions or add its folder to skip_directories"
+    )
+
+
+@contextmanager
+def _git_lines(worktree: Path, *arguments: str) -> Iterator[Iterator[str]]:
+    """Give the output line by line. Only a line feed ends a line: a carriage return may be inside an added one."""
+    with _git_output(worktree, *arguments) as stream:
+        yield (raw.rstrip(b"\n").decode("utf-8", "replace") for raw in stream)
+
+
+@contextmanager
+def _git_output(worktree: Path, *arguments: str) -> Iterator[IO[bytes]]:
+    """Run git and give its output as a stream, so that the size of a history does not matter.
+
+    Raises:
+        AdapterError: git could not be started or failed; what was read so far must not be trusted.
+    """
     command = ["git", "-C", str(worktree), "-c", "core.quotepath=off", *arguments]
     try:
-        result = subprocess.run(command, capture_output=True, text=True, errors="replace", check=False)
+        process = subprocess.Popen(
+            command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+        )
     except OSError as error:
         raise AdapterError(f"git could not be started ({error}); install git and try again") from error
-    if result.returncode:
+    assert process.stdout is not None
+    try:
+        with process.stdout:
+            yield process.stdout
+            process.stdout.read()
+    except BaseException:
+        process.kill()
+        raise
+    finally:
+        status = process.wait()
+    if status:
         raise AdapterError(
-            f"`git {arguments[0]}` failed in {worktree} (exit {result.returncode}); check the path and the ref"
+            f"`git {arguments[0]}` failed in {worktree} (exit {status}); check the path and the ref"
         )
-    return result.stdout
 
 
 def _refuse_option_like(base_ref: str) -> None:

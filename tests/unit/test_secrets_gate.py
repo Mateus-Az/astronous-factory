@@ -26,6 +26,7 @@ from astronous.safety.secrets_gate import (
     load_waivers,
 )
 from astronous.safety.secrets_gate.cli import main
+from astronous.safety.secrets_gate.detect import Masker
 from astronous.safety.secrets_gate.patch import parse_patch
 from astronous.safety.secrets_gate.runner import open_log
 
@@ -398,14 +399,14 @@ class MaskTest(TemporaryDirectoryTestCase):
         line = "token=" + "tk9" + "Xz81Qa"
         self.assertTrue(gate.check_patch(added("a.py", line)).passed)
         self.assertEqual(
-            ["credential-assignment"], [item.rule for item in gate.scan_log_line("a.log", 1, line)]
+            ["credential-assignment"], [item.rule for item in gate.scan_log_lines("a.log", [line])]
         )
-        self.assertEqual("token=[redacted:credential-assignment]", gate.mask_line(line).text)
+        self.assertEqual("token=[redacted:credential-assignment]", gate.mask_text(line).text)
 
     def test_base64_attachment_is_masked_but_does_not_block(self) -> None:
         line = "data:image/png;base64," + "QUJD" * 100
         self.assertTrue(self.gate().check_patch(added("a.json", line)).passed)
-        self.assertEqual("[redacted:base64-attachment]", self.gate().mask_line(line).text)
+        self.assertEqual("[redacted:base64-attachment]", self.gate().mask_text(line).text)
 
 
 class RepositoryTestCase(TemporaryDirectoryTestCase):
@@ -470,7 +471,7 @@ class RunnerTest(RepositoryTestCase):
 
     def test_a_failed_masked_copy_leaves_no_partial_file(self) -> None:
         clean = self.root / "clean.log"
-        failing = mock.patch.object(Gate, "mask_line", side_effect=RuntimeError("boom"))
+        failing = mock.patch.object(Masker, "mask", side_effect=RuntimeError("boom"))
         with self.assertRaises(RuntimeError), failing, open_log(self.root_file("a.log", "x\n")) as source:
             check_log(self.gate(), source, "a.log", clean)
         self.assertEqual([], [path for path in self.root.iterdir() if path.name.startswith(".clean")])

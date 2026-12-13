@@ -56,6 +56,8 @@ class Report:
     findings: tuple[Finding, ...]
     waived: tuple[Waived, ...]
     files_checked: int
+    files_too_big: tuple[str, ...] = ()
+    """Files over the size limit. Nothing was read from them, so a report that passes says nothing about them."""
 
     @property
     def passed(self) -> bool:
@@ -69,9 +71,11 @@ class Report:
                 "blocked": len(self.findings),
                 "waived": len(self.waived),
                 "files_checked": self.files_checked,
+                "files_too_big": len(self.files_too_big),
             },
             "findings": [finding.to_dict() for finding in self.findings],
             "waived": [vars(item) for item in self.waived],
+            "files_too_big": list(self.files_too_big),
         }
 
 

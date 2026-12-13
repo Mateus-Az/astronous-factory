@@ -18,6 +18,11 @@ class CheckPolicy:
 
     placeholder: re.Pattern[str]
     environment_read: re.Pattern[str]
+    """Code that reads the environment; it clears every value on its line."""
+
+    environment_reference: re.Pattern[str]
+    """A variable in place of a value, such as `${NAME}`; it clears only the value that contains it."""
+
     reserved_email_domains: frozenset[str]
     reserved_email_suffixes: tuple[str, ...]
     automated_email_names: frozenset[str]
@@ -52,13 +57,19 @@ class Checks:
             len(value) >= self._min_literal_length
             and any(character.isdigit() for character in value)
             and any(character.isalpha() for character in value)
-            and self.live_value(value, line)
-            and not self._policy.environment_read.search(line)
+            and self._is_written_out(value, line)
         )
 
     def url_password(self, value: str, line: str) -> bool:
-        """The password of `scheme://user:password@host` is not a placeholder and not read from the environment."""
-        return self.live_value(value, line) and not self._policy.environment_read.search(line)
+        """The password of `scheme://user:<password>@host` is not a placeholder and not read from the environment."""
+        return self._is_written_out(value, line)
+
+    def _is_written_out(self, value: str, line: str) -> bool:
+        return (
+            self.live_value(value, line)
+            and not self._policy.environment_reference.search(value)
+            and not self._policy.environment_read.search(line)
+        )
 
     def email_address(self, value: str, _line: str) -> bool:
         """An address of a real mailbox: not reserved for examples, not a robot, not an image name such as a retina icon."""

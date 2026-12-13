@@ -6,15 +6,15 @@ A waiver is keyed by the fingerprint of the value, so a different secret in the 
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import date, timedelta
-from fnmatch import fnmatch
+from datetime import date, datetime, timedelta
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
 import yaml
 
 from astronous.common.errors import ConfigError
-from astronous.common.files import read_yaml, write_text
+from astronous.common.files import exclusive_lock, read_yaml, write_text
 from astronous.safety.secrets_gate.model import Finding, Waived
 
 ANY_RULE = "*"
@@ -38,8 +38,12 @@ class Waiver:
         return (
             self.fingerprint == finding.fingerprint
             and self.rule in (ANY_RULE, finding.rule)
-            and fnmatch(finding.path, self.path)
+            and (finding.path == self.path or fnmatchcase(finding.path, self.path))
         )
+
+    def is_active(self, today: date) -> bool:
+        """A waiver dated in the future has not started: its validity would be longer than allowed."""
+        return self.created <= today <= self.expires
 
     def to_dict(self) -> dict[str, str]:
         return {
@@ -58,14 +62,16 @@ def parse_waiver(raw: Mapping[str, Any], today: date, max_days: int) -> Waiver:
     """Validate one waiver.
 
     Raises:
-        ConfigError: A field is missing or malformed, the path is a bare `*`, or the validity is too long.
+        ConfigError: A field is missing or malformed, the path covers every file, or the validity is too long.
     """
+    if not isinstance(raw, Mapping):
+        raise ConfigError(f"a waiver must be a mapping with {list(REQUIRED_FIELDS)}, got {raw!r}")
     missing = [name for name in REQUIRED_FIELDS if not str(raw.get(name) or "").strip()]
     if missing:
         raise ConfigError(f"waiver is missing {missing}; every waiver needs {list(REQUIRED_FIELDS)}")
     path, fingerprint = str(raw["path"]).strip(), str(raw["fingerprint"])
-    if path == "*":
-        raise ConfigError('waiver path "*" would cover every file; name the file or a narrower glob')
+    if not path.strip("*?/."):
+        raise ConfigError(f'waiver path "{path}" would cover every file; name the file or a narrower glob')
     if not FINGERPRINT.fullmatch(fingerprint):
         raise ConfigError("waiver fingerprint must be 12 lowercase hex characters, as the finding shows it")
     created, expires = _date(raw.get("created") or today, "created"), _date(raw["expires"], "expires")
@@ -95,6 +101,8 @@ def load_waivers(path: Path, today: date, max_days: int) -> list[Waiver]:
     entries = data.get("waivers") if isinstance(data, dict) else None
     if entries is None and data:
         raise ConfigError(f"{path} must be a mapping with a `waivers` list")
+    if not isinstance(entries or [], list):
+        raise ConfigError(f"`waivers` in {path} must be a list")
     return [parse_waiver(entry, today, max_days) for entry in entries or []]
 
 
@@ -108,13 +116,14 @@ def add_waiver(path: Path, raw: Mapping[str, Any], today: date, max_days: int) -
     if waiver.expires < today:
         raise ConfigError("waiver expiry is already in the past; choose a date from today on")
     same = (waiver.path, waiver.rule, waiver.fingerprint)
-    kept = [
-        item
-        for item in load_waivers(path, today, max_days)
-        if (item.path, item.rule, item.fingerprint) != same
-    ]
-    document = {"waivers": [item.to_dict() for item in [*kept, waiver]]}
-    write_text(path, yaml.safe_dump(document, sort_keys=False))
+    with exclusive_lock(path.with_name(f"{path.name}.lock")):
+        kept = [
+            item
+            for item in load_waivers(path, today, max_days)
+            if (item.path, item.rule, item.fingerprint) != same
+        ]
+        document = {"waivers": [item.to_dict() for item in [*kept, waiver]]}
+        write_text(path, yaml.safe_dump(document, sort_keys=False))
     return waiver
 
 
@@ -128,7 +137,7 @@ def apply_waivers(
     blocking, waived = [], []
     for finding in findings:
         covering = [waiver for waiver in waivers if waiver.covers(finding)]
-        active = [waiver for waiver in covering if waiver.expires >= today]
+        active = [waiver for waiver in covering if waiver.is_active(today)]
         if active:
             waived.append(Waived(finding.path, finding.line, finding.rule, active[0].id))
         else:
@@ -137,6 +146,8 @@ def apply_waivers(
 
 
 def _date(value: Any, name: str) -> date:
+    if isinstance(value, datetime):
+        return value.date()
     if isinstance(value, date):
         return value
     try:
