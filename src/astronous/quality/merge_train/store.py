@@ -37,9 +37,15 @@ class Store:
                 yield True
 
     def live(self) -> tuple[Batch, ...]:
-        closed = set(self._numbers("closed"))
-        found = (self._find("live", number) for number in self._numbers("live") if number not in closed)
-        return tuple(batch for batch in found if batch)
+        found = (self._find("live", number) for number in self._numbers("live"))
+        return tuple(batch for batch in found if batch and not self.is_closed(batch.number))
+
+    def is_closed(self, number: int) -> bool:
+        return self._path("closed", number).exists()
+
+    def half_closed(self) -> tuple[int, ...]:
+        """Return the closed batches whose live file is still there, because `forget_live` did not run."""
+        return tuple(number for number in self._numbers("live") if self.is_closed(number))
 
     def recent(self, count: int) -> tuple[Batch, ...]:
         """Return the last `count` batches, live or closed, oldest first."""
@@ -63,14 +69,19 @@ class Store:
         return stamped
 
     def close(self, batch: Batch, outcomes: dict[str, LedgerEntry]) -> Batch:
-        """Move a batch out of the live set and record what happened to its branches. Safe to repeat."""
+        """Record the end of a batch and what happened to its branches. Safe to repeat.
+
+        The live file stays until `forget_live`, so that a crash in between is noticed and finished.
+        """
         stamped = replace(batch, updated_at=self._clock())
         if outcomes:
             entries = {name: asdict(entry) for name, entry in (self.ledger() | outcomes).items()}
             write_json(self._directory / "ledger.json", entries)
         write_json(self._path("closed", batch.number), stamped.to_dict())
-        self._path("live", batch.number).unlink(missing_ok=True)
         return stamped
+
+    def forget_live(self, number: int) -> None:
+        self._path("live", number).unlink(missing_ok=True)
 
     def ledger(self) -> dict[str, LedgerEntry]:
         stored = read_json(self._directory / "ledger.json", {})

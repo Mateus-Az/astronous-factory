@@ -200,6 +200,7 @@ class RaceTest(ShopTest):
         def closing(path: Path, **options: Any) -> str:
             if path.parent.name == "live":
                 store.close(batch, {})
+                store.forget_live(batch.number)
             return real(path, **options)
 
         for look_up, expected in ((store.live, ()), (lambda: store.get(1).number, 1)):

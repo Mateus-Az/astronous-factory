@@ -48,7 +48,7 @@ def _section_of(line: str) -> str:
 
 
 def _join(sections: dict[str, list[str]]) -> list[str]:
-    if any(line.strip() for line in sections["base"]):
+    if sections["base"]:
         raise NotAdditiveError("both sides changed lines that already existed")
     ours = sections["ours"]
     if ours and not ours[-1].endswith("\n"):

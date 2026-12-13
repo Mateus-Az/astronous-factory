@@ -5,17 +5,21 @@ Merges delivered branches in tested batches, takes out the one that breaks, and 
 ## How it decides
 
 1. **Batch.** Ready branches, urgent first and then oldest, up to a size. Risky ones, and what depends on them, travel in a
-   separate track. A dependency must be in the target, proved by Git, or earlier in the same batch.
+   separate track. A dependency must be in the target, proved by Git, or earlier in the same batch; this is proved again when the
+   batch is stacked on another base.
 2. **Lanes.** While a batch awaits approval, the next one is stacked on it, one level deep, and tested in another lane.
 3. **Stack.** One merge commit per branch, made in the object store. A conflict ejects the branch and its dependents, unless
-   both sides only added lines to a file in `union_files`. A name declared twice is refused before any build.
+   both sides only added lines to a file in `union_files`; replacing a blank line is not adding. A name declared twice is
+   refused before any build.
 4. **Test.** The whole head runs. Failed tests are repeated; one that passes once is `flaky` and blames nobody. Otherwise stack
    positions run in parallel on free lanes until the first failing one is found, base included, and confirmed by one more run.
 5. **Eject.** The culprit leaves, the stack below it is kept, the rest is stacked again and the whole head is retested.
-6. **Hold.** A broken base (`base_broken`), an unstable result or `max_runs` (`failed`, with suspects in `unisolated`) blames
-   nobody. The same work is not tried again until the target moves or a person runs `resume` or `reject`.
-7. **Approve.** Refused when the target moved, the tests are of another commit, or a branch was withdrawn. Git,
-   not a flag, says whether the batch landed, so a crash after the push is harmless. The push never forces.
+6. **Hold.** A broken base (`base_broken`), an unstable result, `max_runs` or a position that does not build while tests are being
+   traced (`failed`, with suspects in `unisolated`) blames nobody. The same work is not tried again until the target
+   moves or a person runs `resume` or `reject`.
+7. **Approve.** Refused when the target moved, the tests are of another commit, or a branch was withdrawn. A branch that contains the
+   withdrawn commit leaves too, until it has a new commit or the same one is delivered again. Git, not a flag, says whether the
+   batch landed, so a crash after the push is harmless. The push only goes forward, and only from the base that was tested.
 
 A machine failure ejects nobody: the command exits with 2, and running it again resumes.
 
@@ -46,6 +50,9 @@ Call `assemble` once per lane. In Python: `MergeTrain(settings, state_dir, candi
 
 ## Limits
 
+- A branch built on work that was never delivered, or that left in another batch, lands that work with it; only commits of
+  branches of the same batch are recognized.
+- A lane that is a symbolic link is refused. `worktrees_dir` itself may be one.
 - Needs Git 2.38 or later, one clone per project, and a worktree per lane that nobody else uses.
 - Rejecting or withdrawing a batch invalidates the one stacked on it, which is stacked and tested again.
 - Hooks of the clone run only on the push; what a checkout hook prepared belongs in the runner.

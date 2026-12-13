@@ -4,7 +4,15 @@ import heapq
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 
-from astronous.quality.merge_train.model import Batch, BatchState, Candidate, Ejection, LedgerEntry, Track
+from astronous.quality.merge_train.model import (
+    Batch,
+    BatchState,
+    Candidate,
+    Ejection,
+    EjectionKind,
+    LedgerEntry,
+    Track,
+)
 
 
 @dataclass(frozen=True)
@@ -82,8 +90,10 @@ def plan_batches(facts: Facts, policy: Policy) -> Plan:
     held_back = {item.id for item in waiting}
     pool = _build_pool([item for item in ready if item.id not in held_back], facts, policy)
     batches: list[PlannedBatch] = []
+    attempts = _failed_attempts(facts)
     for batch in _fill(pool, policy):
-        holder = _identical_attempt(batch, facts)
+        branches = {(item.id, item.commit) for item in batch.candidates}
+        holder = next((number for number, tried in attempts.items() if branches <= tried), None)
         if holder is None:
             batches.append(batch)
             continue
@@ -118,6 +128,7 @@ class _WaitingReasons:
         self._open = {
             branch.id: item.number for item in facts.live if item.is_open for branch in item.all_branches
         }
+        self._delivered = {(item.id, item.commit) for item in facts.candidates if item.ready}
         self._live = {(branch.id, branch.commit) for item in facts.live for branch in item.all_branches}
         # A batch that failed without a culprit needs a person; a broken base only needs the target to move,
         # and one of the new branches may be the repair.
@@ -156,7 +167,9 @@ class _WaitingReasons:
         return self._ejections.get((candidate.id, candidate.commit))
 
     def _still_stands(self, ejection: Ejection) -> bool:
-        """A clash ends when the branches on the other side are gone too."""
+        """A clash ends when the branches on the other side are gone; a carrier is free when what it carries is back."""
+        if ejection.kind is EjectionKind.CARRIER:
+            return not set(ejection.against) <= self._delivered
         return not ejection.against or all(self._is_around(*other) for other in ejection.against)
 
     def _is_around(self, branch: str, commit: str) -> bool:
@@ -225,11 +238,10 @@ def _take_batch(
     return tuple(chosen.values())
 
 
-def _identical_attempt(batch: PlannedBatch, facts: Facts) -> int | None:
-    """Return the held batch that already failed with these branches, or more, on the same base."""
-    branches = {(item.id, item.commit) for item in batch.candidates}
-    for held in facts.live:
-        tried = {(item.id, item.commit) for item in held.all_branches}
-        if held.is_held and held.base == facts.base and branches <= tried:
-            return held.number
-    return None
+def _failed_attempts(facts: Facts) -> dict[int, set[tuple[str, str]]]:
+    """Return the branches of each held batch that failed on the present base."""
+    return {
+        held.number: {(item.id, item.commit) for item in held.all_branches}
+        for held in facts.live
+        if held.is_held and held.base == facts.base
+    }

@@ -13,6 +13,7 @@ from astronous.quality.merge_train.git import Repository
 from astronous.quality.merge_train.model import (
     Batch,
     BatchState,
+    Branch,
     Candidate,
     Ejection,
     EjectionKind,
@@ -93,7 +94,7 @@ class MergeTrain:
             with self._store.train_lock():
                 target = self._yard.settle()
                 batch = self._store.get(number)
-                if not self._yard.needs_work(batch, target):
+                if self._store.is_closed(number) or not self._yard.needs_work(batch, target):
                     return Outcome(
                         ExitCode.REFUSED, f"batch {number} is {batch.state}; nothing to resume", batch
                     )
@@ -117,6 +118,10 @@ class MergeTrain:
             target = self._yard.settle()
             batch = self._store.get(number)
             if batch.state is BatchState.LANDED:
+                if not self._repository.is_ancestor(batch.head, target):
+                    return Outcome(
+                        ExitCode.REFUSED, "it landed, and was taken out of the target later", batch
+                    )
                 return Outcome(ExitCode.DONE, "already in the target", batch)
             problem = self._approval_problem(batch, target)
             if problem:
@@ -141,7 +146,11 @@ class MergeTrain:
         """Close a batch. The named branches, or all, wait for a new commit; the others go back to the queue."""
         with ExitStack() as hold, self._store.train_lock():
             batch = self._store.get(number)
-            if not (batch.is_open or batch.is_held):
+            if batch.state is BatchState.READY:
+                # An approval may have died between the push and its record; Git says what is true.
+                self._yard.settle()
+                batch = self._store.get(number)
+            if self._store.is_closed(number) or not (batch.is_open or batch.is_held):
                 return Outcome(ExitCode.REFUSED, f"batch {number} is already {batch.state}", batch)
             if not self._claim([batch.lane], hold):
                 return Outcome(
@@ -202,6 +211,7 @@ class MergeTrain:
         """Save the batch as in progress; when its base is gone or it was held, stack it again from scratch."""
         if batch.is_held or not self._yard.is_current(batch, target):
             base, parent = self._yard.choose_base(target, excluding=batch.number)
+            batch = without(batch, self._yard.lost_dependencies(batch, target))
             batch = replace(
                 batch,
                 state=BatchState.ASSEMBLING,
@@ -240,17 +250,31 @@ class MergeTrain:
         return f"approve batch {batch.parent} first" if batch.base != target else ""
 
     def _withdrawn(self, batch: Batch) -> tuple[Ejection, ...]:
+        """Return the branches that are not delivered any more, then the ones whose commits would bring them along."""
         delivered = {item.id: item.commit for item in self._candidates() if item.ready}
-        return tuple(
+        members: tuple[Branch | Ejection, ...] = (*batch.branches, *self._yard.carried(batch))
+        gone = tuple(
             Ejection(
                 item.id, item.commit, EjectionKind.WITHDRAWN, "withdrawn or delivered again after the tests"
             )
-            for item in batch.branches
+            for item in members
             if delivered.get(item.id) != item.commit
         )
+        left = {item.id for item in gone}
+        carriers = (self._carrier(item, gone) for item in batch.branches if item.id not in left)
+        return (*gone, *filter(None, carriers))
+
+    def _carrier(self, branch: Branch, gone: Sequence[Ejection]) -> Ejection | None:
+        carried = [item for item in gone if self._repository.is_ancestor(item.commit, branch.commit)]
+        if not carried:
+            return None
+        names = ", ".join(item.id for item in carried)
+        reason = f"contains {names}, withdrawn; leave it out, or deliver the same commit of it again"
+        against = tuple((item.id, item.commit) for item in carried)
+        return Ejection(branch.id, branch.commit, EjectionKind.CARRIER, reason, against=against)
 
     def _land(self, batch: Batch) -> Outcome:
-        complaint = self._repository.push_target(batch.head)
+        complaint = self._repository.push_target(batch.base, batch.head)
         # The remote is asked again: a push may succeed and still be reported as failed, and the reverse.
         if self._repository.is_ancestor(batch.head, self._repository.fetch_target()):
             return Outcome(ExitCode.DONE, "landed", self._yard.close(batch, BatchState.LANDED))

@@ -47,9 +47,15 @@ class Repository:
         self._run("fetch", "--quiet", "--no-tags", self._remote, f"+refs/heads/{self._target}:{_TARGET_REF}")
         return self._run("rev-parse", "--verify", _TARGET_REF)
 
-    def push_target(self, commit: str) -> str:
-        """Try to advance the target. Returns Git's complaint; never forces, so a moved target refuses it."""
-        result = self._start("push", "--quiet", self._remote, f"{commit}:refs/heads/{self._target}")
+    def push_target(self, base: str, commit: str) -> str:
+        """Try to advance the target from `base`, where it must still be. Returns Git's complaint."""
+        if not self.is_ancestor(base, commit):
+            return f"{commit[:9]} does not contain {base[:9]}, so it would remove commits from the target"
+        # A plain push also accepts a target that went back, and would restore what somebody removed from it.
+        # The lease refuses that; it would allow a rewrite too, which is why the ancestor was checked first.
+        target = f"refs/heads/{self._target}"
+        lease = f"--force-with-lease={target}:{base}"
+        result = self._start("push", "--quiet", lease, self._remote, f"{commit}:{target}")
         return result.stderr.strip()[-300:] if result.returncode else ""
 
     def missing(self, commits: Collection[str]) -> frozenset[str]:
@@ -138,6 +144,9 @@ class Repository:
             InfrastructureError: The directory is not a linked worktree of this repository, so its content may
                 belong to somebody.
         """
+        # A link could lead to a worktree of the same clone where somebody works, and cleaning it would lose that work.
+        if worktree.is_symlink() or (worktree / ".git").is_symlink():
+            raise InfrastructureError(f"{worktree} is a symbolic link; remove it, and the lane is made again")
         if not worktree.exists():
             worktree.parent.mkdir(parents=True, exist_ok=True)
             # Forced only to reuse the record of a lane whose directory was deleted; pruning would touch others.

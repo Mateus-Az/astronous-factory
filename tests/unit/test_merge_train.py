@@ -69,6 +69,31 @@ def shape(result: Plan) -> list[tuple[str, list[str]]]:
 
 
 class PlannerTest(unittest.TestCase):
+    def test_planning_does_not_rescan_live_branches_for_each_new_batch(self) -> None:
+        live = tuple(
+            Batch(
+                n,
+                Track.STANDARD,
+                n,
+                BatchState.TESTING,
+                "base",
+                branches=(Branch(f"old{n}", commit_of(str(n))),),
+            )
+            for n in range(1, 1001)
+        )
+        queued = [candidate(f"next{n}") for n in range(10000)]
+        reads = 0
+        original = Batch.all_branches
+
+        def counted(batch: Batch) -> tuple[Branch, ...]:
+            nonlocal reads
+            reads += 1
+            self.assertLessEqual(reads, 5 * len(live), "rescanning live batches")
+            return original.__get__(batch)
+
+        with mock.patch.object(Batch, "all_branches", property(counted)):
+            self.assertEqual(len(plan(queued, live=live).batches), 3334)
+
     def test_risky_branches_and_their_dependents_travel_apart(self) -> None:
         risky = candidate("risky", 3, "high")
         child = candidate("child", 1, depends_on=("risky",))
@@ -351,6 +376,173 @@ class TrainTest(unittest.TestCase):
         batches = self.shop.train(**options).plan().batches
         return [item.id for item in batches[0].candidates] if batches else []
 
+    def test_lane_symlink_cannot_clean_another_worktree(self) -> None:
+        shop = self.shop
+        shop.deliver("a")
+        other = shop.root / "other"
+        shop.git("worktree", "add", "-q", "--detach", str(other))
+        (other / "draft").write_text("unfinished")
+        lane = shop.root / "state/worktrees/merge-train-lane-1"
+        lane.parent.mkdir(parents=True)
+        lane.symlink_to(other, target_is_directory=True)
+        outcome = shop.train().assemble()
+        self.assertTrue((other / "draft").is_file())
+        self.assertEqual(outcome.code, ExitCode.MACHINE_FAILED)
+
+    def test_approval_cannot_restore_a_rewound_target(self) -> None:
+        shop, train = self.shop, self.shop.train()
+        original = shop.target()
+        shop.move_target({"temporary": "withdrawn later"})
+        shop.deliver("a")
+        train.assemble()
+        push = Repository.push_target
+
+        def rewind(repository: Repository, *commits: str) -> str:
+            shop.git("update-ref", "refs/heads/main", original, where="server.git")
+            return push(repository, *commits)
+
+        with mock.patch.object(Repository, "push_target", rewind):
+            outcome = train.approve(1, "owner")
+        self.assertEqual((outcome.code, shop.target()), (ExitCode.REFUSED, original))
+
+    def test_approval_does_not_report_a_removed_batch_as_already_present(self) -> None:
+        shop, train = self.shop, self.shop.train()
+        before = shop.target()
+        shop.deliver("a")
+        train.assemble()
+        self.assertEqual(train.approve(1, "owner").code, ExitCode.DONE)
+        shop.git("update-ref", "refs/heads/main", before, where="server.git")
+        self.assertEqual(train.approve(1, "owner").code, ExitCode.REFUSED)
+        self.assertEqual(shop.target(), before)
+
+    def test_live_listing_does_not_scan_the_archive(self) -> None:
+        store = self.shop.train()._store
+        store.save(Batch(1, Track.STANDARD, 1, BatchState.TESTING, "base"))
+        with mock.patch.object(store, "_numbers", wraps=store._numbers) as scans:
+            self.assertEqual([batch.number for batch in store.live()], [1])
+        self.assertNotIn(mock.call("closed"), scans.call_args_list)
+
+    def test_restack_checks_dependencies_removed_from_the_target(self) -> None:
+        shop, train = self.shop, self.shop.train()
+        original = shop.target()
+        shop.deliver("parent")
+        train.assemble()
+        train.approve(1, "owner")
+        shop.candidates.clear()
+        shop.deliver("child", depends_on=("parent",))
+        shop.deliver("other")
+        self.assertEqual(names(train.assemble().batch), ["child", "other"])
+        shop.git("update-ref", "refs/heads/main", original, where="server.git")
+        restacked = train.assemble().batch
+        self.assertEqual((names(restacked), ejected(restacked)), (["other"], {"child": "dependency"}))
+
+    def test_withdrawal_also_removes_carriers_of_the_commit(self) -> None:
+        shop, train = self.shop, self.shop.train()
+        parent = shop.deliver("parent")
+        shop.deliver("carrier", start="work/parent")
+        shop.deliver("other")
+        train.assemble()
+        shop.candidates.remove(parent)
+        self.assertEqual(train.approve(1, "owner").code, ExitCode.REFUSED)
+        self.assertEqual(names(train.assemble().batch), ["other"])
+        self.assertEqual(self.planned(), [])
+
+    def test_contained_delivery_still_needs_approval_if_withdrawn(self) -> None:
+        shop, train = self.shop, self.shop.train()
+        parent = shop.deliver("parent", ready_since=4)
+        shop.deliver("carrier", start="work/parent")
+        shop.deliver("other")
+        self.assertEqual(ejected(train.assemble().batch), {"parent": "contained"})
+        shop.candidates.remove(parent)
+        before = shop.target()
+        outcome = train.approve(1, "owner")
+        self.assertEqual((outcome.code, shop.target()), (ExitCode.REFUSED, before))
+        self.assertEqual(names(train.assemble().batch), ["other"])
+
+    def test_carrier_is_free_again_when_the_same_commit_is_delivered_again(self) -> None:
+        shop, train = self.shop, self.shop.train()
+        parent = shop.deliver("parent")
+        shop.deliver("carrier", start="work/parent")
+        train.assemble()
+        shop.candidates.remove(parent)
+        self.assertEqual(train.approve(1, "owner").code, ExitCode.REFUSED)
+        self.assertEqual(train.assemble().code, ExitCode.REFUSED)
+        self.assertEqual(self.planned(), [])
+        shop.candidates.append(parent)
+        self.assertEqual(self.planned(), ["parent", "carrier"])
+
+    def test_rejection_after_a_landing_that_was_interrupted_respects_git(self) -> None:
+        shop, train = self.shop, self.shop.train()
+        shop.deliver("a")
+        head = train.assemble().batch.head
+        with (
+            mock.patch.object(train._yard, "close", side_effect=KeyboardInterrupt),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            train.approve(1, "owner")
+        self.assertEqual(shop.target(), head)
+        outcome = shop.train().reject(1, "too late")
+        self.assertEqual((outcome.code, train.get(1).state), (ExitCode.REFUSED, BatchState.LANDED))
+
+    def test_interrupted_close_stops_protecting_the_stack_later(self) -> None:
+        shop, train = self.shop, self.shop.train()
+        shop.deliver("a")
+        train.assemble()
+        with (
+            mock.patch.object(Repository, "release", side_effect=KeyboardInterrupt),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            train.reject(1, "withdrawn")
+        shop.train().assemble()
+        self.assertEqual(train.get(1).state, BatchState.REJECTED)
+        self.assertEqual(shop.git("for-each-ref", "refs/merge-train/batch-1"), "")
+
+    def test_retired_hold_cannot_be_resumed_as_an_invisible_batch(self) -> None:
+        shop = self.shop
+        shop.move_target({"broken": "BROKEN:t1\n"})
+        shop.deliver("a")
+        self.assertEqual(shop.train().assemble().batch.state, BatchState.BASE_BROKEN)
+        shop.move_target({"broken": "fixed"})
+        runs = len(shop.requests)
+        outcome = shop.train().resume(1)
+        self.assertEqual((outcome.code, len(shop.requests)), (ExitCode.REFUSED, runs))
+
+    def test_a_different_failure_on_confirmation_proves_no_culprit(self) -> None:
+        shop = self.shop
+        shop.deliver("a")
+        failure = RunResult(Status.TESTS_FAILED, ("t1",))
+        answers = [failure, failure, RunResult(Status.PASSED), RunResult(Status.BUILD_FAILED)]
+        with mock.patch.object(shop, "run", side_effect=answers):
+            batch = shop.train(retries=1, max_unstable_rounds=1).assemble().batch
+        assert batch is not None
+        self.assertEqual((batch.state, ejected(batch)), (BatchState.FAILED, {}))
+
+    def test_intermediate_build_break_cannot_prove_the_head_test_failure(self) -> None:
+        shop = self.shop
+        shop.deliver("api", {"api": "new signature"})
+        shop.deliver("caller", {"use": "calls old()"})
+        shop.deliver("fix", {"use": "calls new()"}, start="work/caller")
+        shop.deliver("bad", {"bad": "BROKEN:t1\n"})
+        batch = shop.train(max_lanes=1, retries=1, max_unstable_rounds=1).assemble().batch
+        assert batch is not None
+        self.assertEqual((batch.state, ejected(batch)), (BatchState.FAILED, {}))
+
+    def test_a_base_that_does_not_build_is_blamed_even_when_a_branch_repairs_it(self) -> None:
+        shop = self.shop
+        shop.move_target({"module": "BROKEN:build"})
+        shop.deliver("repair", {"module": "works"})
+        shop.deliver("bad", {"bad": "BROKEN:t1\n"})
+        batch = shop.train(max_lanes=1).assemble().batch
+        self.assertEqual((batch.state, ejected(batch)), (BatchState.BASE_BROKEN, {}))
+
+    def test_whitespace_line_replacement_is_not_an_addition(self) -> None:
+        shop = self.shop
+        shop.move_target({"layout": "start\n    \nend\n"})
+        for name in ("a", "b"):
+            shop.deliver(name, {"layout": f"start\n{name}\nend\n"})
+        batch = shop.train(union_files=["layout"]).assemble().batch
+        self.assertEqual(ejected(batch), {"b": "conflict"})
+
     def test_next_batch_is_tested_while_the_first_awaits_approval(self) -> None:
         shop, train = self.shop, self.shop.train()
         shop.deliver("a")
@@ -590,9 +782,9 @@ class TrainTest(unittest.TestCase):
         moved: list[str] = []
         real = Repository.push_target
 
-        def race(repository: Repository, commit: str) -> str:
+        def race(repository: Repository, *commits: str) -> str:
             moved.append(shop.move_target({"other.txt": "y\n"}))
-            return real(repository, commit)
+            return real(repository, *commits)
 
         with mock.patch.object(Repository, "push_target", race):
             outcome = train.approve(1, "owner")

@@ -108,11 +108,13 @@ class BatchRun:
                 cuts = choose_cuts(span, min(len(lanes), self._runs_left(span)))
                 results = self._run_cuts(lanes, cuts, result)
                 span = narrow(span, {cut: not found.passed for cut, found in results.items()})
-                result = results.get(span.failing, result)
+                found = results.get(span.failing, result)
+                self._require_same_kind(span.failing, result, found)
+                result = found
             # The position before it was already seen passing, so this run completes the proof.
             self._runs_left(span)
             proof = self._run_cuts(lanes, (span.failing,), result)[span.failing]
-        if proof.passed:
+        if proof.status is not result.status:
             self._count_unstable_round(result)
         elif span.failing == 0:
             failing = ", ".join(proof.failures[:8]) or "it does not build"
@@ -120,6 +122,15 @@ class BatchRun:
             raise _HeldError(BatchState.BASE_BROKEN, reason, failures=proof.failures)
         else:
             self._eject(span.failing, proof)
+
+    def _require_same_kind(self, position: int, expected: RunResult, found: RunResult) -> None:
+        """Hold the batch when the tests could not be asked: a later branch repairs this build, and nobody is proved guilty."""
+        is_unbuildable = found.status is Status.BUILD_FAILED and expected.status is Status.TESTS_FAILED
+        # The base is different: if it does not build, that alone is the answer.
+        if is_unbuildable and position:
+            name = self._batch.branches[position - 1].id
+            reason = f"the stack does not build at {name}, so the failed tests cannot be traced to a branch"
+            raise _HeldError(BatchState.FAILED, reason, unisolated=self._names())
 
     def _count_unstable_round(self, result: RunResult) -> None:
         self._record_flaky(result.failures or ("build",))

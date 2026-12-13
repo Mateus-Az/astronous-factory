@@ -50,10 +50,18 @@ class EjectionKind(StrEnum):
     MERGED = "merged"
     CONTAINED = "contained"
     WITHDRAWN = "withdrawn"
+    CARRIER = "carrier"
+    """Contains the commit of a withdrawn branch, so it would land that work too."""
 
 
 FINAL_KINDS = frozenset(
-    {EjectionKind.CONFLICT, EjectionKind.EMPTY, EjectionKind.BROKEN, EjectionKind.REJECTED}
+    {
+        EjectionKind.CONFLICT,
+        EjectionKind.EMPTY,
+        EjectionKind.BROKEN,
+        EjectionKind.REJECTED,
+        EjectionKind.CARRIER,
+    }
 )
 """The same commit does not come back after these; the other kinds say nothing about the commit itself."""
 
@@ -115,7 +123,10 @@ class Ejection:
     files: tuple[str, ...] = ()
     excerpt: str = ""
     against: tuple[tuple[str, str], ...] = ()
-    """Branches of the stack (id, commit) that changed the same files; empty when the target itself did."""
+    """Branches of the stack (id, commit) that changed the same files; empty when the target itself did.
+
+    For a carrier, the withdrawn branches that it contains.
+    """
 
     @property
     def is_final(self) -> bool:
