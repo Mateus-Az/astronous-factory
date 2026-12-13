@@ -1,5 +1,6 @@
 """Messaging settings: packaged defaults plus the user's overrides. Reads files; decides nothing."""
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -7,6 +8,7 @@ from typing import Any
 
 from astronous.common.errors import ConfigError
 from astronous.common.files import read_yaml
+from astronous.knowledge.messaging.model import MessageError, validate_name
 
 DEFAULTS_PATH = Path(__file__).with_name("defaults.yaml")
 
@@ -62,6 +64,11 @@ def _build(values: Mapping[str, Any]) -> Settings:
         raise ConfigError("messaging: priorities must list at least one entry")
     if values["default_kind"] not in kinds:
         raise ConfigError(f"messaging: default_kind {values['default_kind']!r} is not in kinds {list(kinds)}")
+    for key in ("broadcast", "escalation_recipient"):
+        try:
+            validate_name(str(values[key]), key)
+        except MessageError as error:
+            raise ConfigError(f"messaging: {error}") from error
     for key in (
         "max_text_bytes",
         "max_data_bytes",
@@ -69,7 +76,7 @@ def _build(values: Mapping[str, Any]) -> Settings:
         "max_subject_chars",
         "max_open_per_inbox",
     ):
-        if not isinstance(values[key], int) or values[key] < 1:
+        if isinstance(values[key], bool) or not isinstance(values[key], int) or values[key] < 1:
             raise ConfigError(f"messaging: {key} must be a positive integer, got {values[key]!r}")
     return Settings(
         broadcast=values["broadcast"],
@@ -88,6 +95,6 @@ def _build(values: Mapping[str, Any]) -> Settings:
 
 def _priority_rule(name: str, raw: Mapping[str, Any]) -> PriorityRule:
     ttl = raw.get("ttl_minutes")
-    if not isinstance(ttl, int | float) or ttl <= 0:
+    if isinstance(ttl, bool) or not isinstance(ttl, int | float) or not math.isfinite(ttl) or ttl <= 0:
         raise ConfigError(f"messaging: priority {name!r} needs a positive ttl_minutes, got {ttl!r}")
     return PriorityRule(float(ttl), bool(raw.get("requires_confirmation", False)))

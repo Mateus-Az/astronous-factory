@@ -10,6 +10,7 @@ Layout under the root, one JSON file per fact so concurrent writers never share 
 
 import json
 import logging
+import zlib
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from pathlib import Path
@@ -20,6 +21,7 @@ from astronous.knowledge.messaging.model import Message, Receipt
 
 LOG = logging.getLogger(__name__)
 T = TypeVar("T")
+_LOCK_STRIPES = 64
 
 
 def _receipt_from(raw: Mapping[str, Any]) -> Receipt:
@@ -32,6 +34,9 @@ class MessageStore:
 
     def save(self, message: Message) -> None:
         write_json(self._root / "inbox" / message.recipient / f"{message.id}.json", message.to_dict())
+
+    def holds(self, message: Message) -> bool:
+        return (self._root / "inbox" / message.recipient / f"{message.id}.json").exists()
 
     def inbox(self, recipient: str) -> list[Message]:
         """Return the messages of one inbox, oldest first. A missing inbox is an empty one."""
@@ -64,6 +69,14 @@ class MessageStore:
     def locked(self, recipient: str) -> AbstractContextManager[None]:
         """Serialize read-then-write of one recipient's receipts; other recipients are not blocked."""
         return exclusive_lock(self._root / "locks" / f"{recipient}.lock")
+
+    def message_locked(self, message_id: str) -> AbstractContextManager[None]:
+        """Serialize cancel, confirm and delivery of one message, so a cancelled message is never delivered or confirmed.
+
+        LIMIT: messages share a fixed set of locks by hash of their id; give each its own when contention shows.
+        """
+        stripe = zlib.crc32(message_id.encode()) % _LOCK_STRIPES
+        return exclusive_lock(self._root / "locks" / "messages" / f"{stripe}.lock")
 
     def inbox_locked(self, recipient: str) -> AbstractContextManager[None]:
         """Serialize the check-then-write of senders to one inbox, apart from the readers' lock."""

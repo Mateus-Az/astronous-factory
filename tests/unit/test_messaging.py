@@ -615,5 +615,123 @@ class CommandLineTest(unittest.TestCase):
         self.assertEqual((code, "--data" in err), (1, True))
 
 
+class ReviewDefectsTest(MessagingCase):
+    def test_audience_path_traversal_is_refused_without_quarantining_external_files(self) -> None:
+        self.send("all", priority="urgent", ttl_minutes=1)
+        outside_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(outside_dir.cleanup)
+        victim = Path(outside_dir.name) / "victim.json"
+        victim.write_text('{"important": true}', encoding="utf-8")
+        self.clock.advance(5)
+        for bad in (str(victim.with_suffix("")), "../../inbox/all/fake"):
+            with self.subTest(bad=bad), self.assertRaises(MessageError):
+                self.messenger.pending(PendingQuery(audience=(bad,)))
+        self.assertTrue(victim.exists())
+        self.assertFalse((self.root / "quarantine").exists())
+
+    def test_settings_refuse_invalid_broadcast_and_escalation_recipient_names(self) -> None:
+        for key in ("broadcast", "escalation_recipient"):
+            path = self.root / f"{key}.yaml"
+            path.write_text(f'{key}: "../escape"\n', encoding="utf-8")
+            with self.subTest(key=key), self.assertRaises(ConfigError):
+                load_settings(path)
+
+    def test_settings_refuse_non_finite_ttl_and_boolean_limits(self) -> None:
+        cases = (
+            "priorities:\n  normal: {ttl_minutes: .nan}\n",
+            "priorities:\n  normal: {ttl_minutes: .inf}\n",
+            "priorities:\n  normal: {ttl_minutes: true}\n",
+            "max_open_per_inbox: true\n",
+        )
+        for index, content in enumerate(cases):
+            path = self.root / f"bad-{index}.yaml"
+            path.write_text(content, encoding="utf-8")
+            with self.subTest(content=content), self.assertRaises(ConfigError):
+                load_settings(path)
+
+    def test_concurrent_confirm_and_cancel_cannot_both_succeed(self) -> None:
+        sent = self.send(priority="urgent").message
+        gate = threading.Barrier(2, timeout=0.5)
+
+        class RacingStore(MessageStore):
+            def cancelled_ids(self) -> set[str]:
+                found = super().cancelled_ids()
+                with contextlib.suppress(threading.BrokenBarrierError):
+                    gate.wait()
+                return found
+
+            def receipts_of(self, message_id: str) -> dict[str, messaging.Receipt]:
+                found = super().receipts_of(message_id)
+                with contextlib.suppress(threading.BrokenBarrierError):
+                    gate.wait()
+                return found
+
+        racer = Messenger(RacingStore(self.root), self.settings, self.clock)
+        outcomes: list[str] = []
+
+        def do_confirm() -> None:
+            try:
+                racer.confirm(sent.id, "front-a", "done")
+                outcomes.append("confirmed")
+            except MessageError:
+                outcomes.append("confirm-refused")
+
+        def do_cancel() -> None:
+            try:
+                racer.cancel(sent.id, "withdrawn")
+                outcomes.append("cancelled")
+            except MessageError:
+                outcomes.append("cancel-refused")
+
+        threads = [threading.Thread(target=do_confirm), threading.Thread(target=do_cancel)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        both_succeeded = "confirmed" in outcomes and "cancelled" in outcomes
+        self.assertFalse(both_succeeded, f"both succeeded: {outcomes}")
+
+    def test_concurrent_read_and_cancel_cannot_deliver_a_cancelled_message(self) -> None:
+        sent = self.send().message
+        gate = threading.Barrier(2, timeout=0.5)
+
+        class RacingStore(MessageStore):
+            def cancelled_ids(self) -> set[str]:
+                found = super().cancelled_ids()
+                with contextlib.suppress(threading.BrokenBarrierError):
+                    gate.wait()
+                return found
+
+            def mark_cancelled(self, message_id: str, reason: str, at: float) -> None:
+                with contextlib.suppress(threading.BrokenBarrierError):
+                    gate.wait()
+                super().mark_cancelled(message_id, reason, at)
+
+        racer = Messenger(RacingStore(self.root), self.settings, self.clock)
+        delivered: list[str] = []
+
+        def do_read() -> None:
+            delivered.extend(m.id for m in racer.read("front-a").messages)
+
+        def do_cancel() -> None:
+            racer.cancel(sent.id, "withdrawn")
+
+        threads = [threading.Thread(target=do_read), threading.Thread(target=do_cancel)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        if sent.id in self.store.cancelled_ids():
+            self.assertEqual(delivered, [], "delivered a message that was already cancelled")
+
+    def test_colliding_message_id_does_not_overwrite_an_existing_message(self) -> None:
+        colliding = Messenger(self.store, self.settings, self.clock, lambda: "0000")
+        first = colliding.send(Draft("front-a", "coordinator", "first message")).message
+        second = colliding.send(Draft("front-a", "coordinator", "second message")).message
+        self.assertNotEqual(first.id, second.id)
+        texts = {message.text for message in self.store.inbox("front-a")}
+        self.assertEqual(texts, {"first message", "second message"})
+
+
 if __name__ == "__main__":
     unittest.main()

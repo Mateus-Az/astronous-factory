@@ -7,7 +7,7 @@ import json
 import math
 import secrets
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -104,6 +104,7 @@ class Messenger:
         now = self._clock()
         message = self._build(draft, now)
         with self._store.inbox_locked(message.recipient):
+            message = self._unused_id(message)
             live = self._live(message.recipient)
             repeated = self._same_generation(message, live)
             if repeated:
@@ -149,9 +150,9 @@ class Messenger:
             raise MessageError(
                 f"message {message_id} does not exist for {recipient}; check the id with `pending`"
             )
-        if message_id in self._store.cancelled_ids():
-            raise MessageError(f"message {message_id} was cancelled; there is nothing to confirm")
-        with self._store.locked(recipient):
+        with self._store.message_locked(message_id), self._store.locked(recipient):
+            if message_id in self._store.cancelled_ids():
+                raise MessageError(f"message {message_id} was cancelled; there is nothing to confirm")
             current = self._store.receipt(message_id, recipient)
             if current.confirmed_at is not None:
                 return current
@@ -170,13 +171,22 @@ class Messenger:
         message = self._store.find(validate_name(message_id, "message id"), self._store.recipients())
         if message is None:
             raise MessageError(f"message {message_id} does not exist; check the id with `pending`")
-        if any(receipt.confirmed_at is not None for receipt in self._store.receipts_of(message_id).values()):
-            raise MessageError(f"message {message_id} was already confirmed and cannot be withdrawn")
-        self._cancel(message, reason[: self._settings.max_note_chars], now)
+        with self._store.message_locked(message_id):
+            confirmed = (receipt.confirmed_at for receipt in self._store.receipts_of(message_id).values())
+            if any(moment is not None for moment in confirmed):
+                raise MessageError(f"message {message_id} was already confirmed and cannot be withdrawn")
+            self._cancel(message, reason[: self._settings.max_note_chars], now)
 
     def pending(self, query: PendingQuery) -> list[PendingItem]:
-        """List what still needs an action, without delivering or changing anything."""
+        """List what still needs an action, without delivering or changing anything.
+
+        Raises:
+            MessageError: A name in `recipient` or `audience` is not a valid reader name.
+        """
         now = self._clock()
+        for name in (query.recipient, *query.audience):
+            if name:
+                self._reader(name)
         items = []
         for message in self._messages_for(query):
             for recipient in self._targets(message, query):
@@ -299,6 +309,14 @@ class Messenger:
         stamp = datetime.fromtimestamp(now, UTC).strftime("%Y%m%dT%H%M%S%f")
         return f"{stamp}-{self._token()}"
 
+    def _unused_id(self, message: Message) -> Message:
+        """A message never takes the file of another: a clash adds a counter to the id."""
+        base, number = message.id, 1
+        while self._store.holds(message):
+            number += 1
+            message = replace(message, id=f"{base}-{number}")
+        return message
+
     def _live(self, recipient: str) -> list[Message]:
         cancelled = self._store.cancelled_ids()
         return [message for message in self._store.inbox(recipient) if message.id not in cancelled]
@@ -313,9 +331,7 @@ class Messenger:
     def _withdraw_unreceived(
         self, live: list[Message], subject: str, reason: str, now: float
     ) -> list[Message]:
-        replaced = [m for m in live if m.subject == subject and not self._store.receipts_of(m.id)]
-        for message in replaced:
-            self._cancel(message, reason, now)
+        replaced = [m for m in live if m.subject == subject and self._cancel_unreceived(m, reason, now)]
         return [message for message in live if message not in replaced]
 
     def _make_room(self, new: Message, live: list[Message], now: float) -> None:
@@ -329,12 +345,19 @@ class Messenger:
             for message in open_messages
             if rank(message.priority) < rank(new.priority) and not self._store.receipts_of(message.id)
         ]
-        if not yielding:
+        if not any(self._cancel_unreceived(message, "gave-way", now) for message in yielding):
             raise MessageError(
                 f"inbox {new.recipient} is full ({len(open_messages)} open messages); "
                 "wait for confirmations or cancel some"
             )
-        self._cancel(yielding[0], "gave-way", now)
+
+    def _cancel_unreceived(self, message: Message, reason: str, now: float) -> bool:
+        """Cancel a message that no reader has received, looking again under its lock; say whether it was."""
+        with self._store.message_locked(message.id):
+            if self._store.receipts_of(message.id):
+                return False
+            self._cancel(message, reason, now)
+            return True
 
     def _cancel(self, message: Message, reason: str, now: float) -> None:
         self._store.mark_cancelled(message.id, reason, now)
@@ -358,7 +381,9 @@ class Messenger:
 
     def _deliver(self, message: Message, recipient: str, now: float) -> bool:
         """Mark delivery under a lock, so of two simultaneous readers exactly one receives the message."""
-        with self._store.locked(recipient):
+        with self._store.message_locked(message.id), self._store.locked(recipient):
+            if message.id in self._store.cancelled_ids():
+                return False
             if self._store.receipt(message.id, recipient).delivered_at is not None:
                 return False
             self._store.save_receipt(message.id, recipient, Receipt(delivered_at=now))
