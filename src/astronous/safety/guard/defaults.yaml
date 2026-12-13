@@ -5,8 +5,8 @@ log_denials: true
 # Rules that only warn and log (the action is allowed). Use it to try a new rule before it blocks anyone.
 observe_rules: []
 
-# Roles that may only read and search.
-read_only_roles: [reviewer]
+# Roles that may only read and search: `reviewer`, and every role of roles.yaml that has read access.
+read_only_roles: [reviewer, code, image, network, approver]
 
 # Pushing to these branches is denied; so is any force push outside the scope's allowed branch.
 protected_branches: [main, master]

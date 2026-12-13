@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Any
 
 from astronous.common.errors import ConfigError
+from astronous.common.files import read_yaml
+from astronous.quality import roles
 from astronous.safety.guard import Decision, Event, Guard, InvalidEventError, Scope, build_policy, evaluate
 from astronous.safety.guard.audit import audit_log
 from astronous.safety.guard.cli import Streams, run
@@ -406,6 +408,11 @@ class RoleAndPrecedenceTest(GuardTestCase):
         self.assertTrue(act("read", "src/x.py", role="reviewer").allowed)
         self.assertTrue(act("search", "src", role="reviewer").allowed)
         self.assert_denied(act("read", ".env", role="reviewer"), "credential")
+
+    def test_every_role_that_only_reads_in_the_roles_module_is_read_only_here(self) -> None:
+        shipped = read_yaml(Path(roles.__file__).with_name("roles.yaml"))["roles"]
+        readers = {name for name, role in shipped.items() if role["access"] == "read"}
+        self.assertLessEqual(readers, build_policy({}).read_only_roles)
 
     def test_other_roles_are_not_restricted_by_role(self) -> None:
         self.assertTrue(judge("ls", role="coordinator").allowed)
