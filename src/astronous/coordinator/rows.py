@@ -25,6 +25,8 @@ _WORK = frozenset(
 _NOT_THE_PLACE = frozenset({"stopped", "invalid_output", "silence", "timeout"})
 """Failures of the agent. The same place may try again, where its conversation can go on; after a machine failure
 the engine prefers an offer that was not tried."""
+_NOT_STARTED = "launch"
+"""Cause of a job that its machine could not start."""
 _STATUS = {
     "queued": WorkStatus.OPEN,
     "leased": WorkStatus.OPEN,
@@ -148,6 +150,7 @@ def read_work(jobs: Iterable[sqlite3.Row]) -> tuple[Work, ...]:
             not_before=0.0 if job["status"] in OPEN else job["not_before"],
             session=job["session"],
             reason=job["reason"] or job["cause"],
+            has_started=job["started_at"] > 0 and job["cause"] != _NOT_STARTED,
         )
         for job in jobs
         if job["kind"] in _WORK
@@ -161,7 +164,7 @@ def select_subjects(connection: sqlite3.Connection, ids: Sequence[str]) -> dict[
 
 _READ_OF_A_JOB = (
     *("key", "subject", "kind", "slot", "entry", "basis", "number", "machine", "account", "offer"),
-    *("status", "cause", "reason", "session", "not_before", "ended_at"),
+    *("status", "cause", "reason", "session", "not_before", "started_at", "ended_at"),
 )
 """Without the specification and the result, which are most of a row and which no decision reads."""
 

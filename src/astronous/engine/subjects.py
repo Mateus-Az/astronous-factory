@@ -7,6 +7,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 
+BUILDER_SLOT = "start_agent:builder"
+"""The work that opens a request: what comes after it only finishes what it began."""
+
 
 class WorkStatus(StrEnum):
     OPEN = "open"
@@ -34,6 +37,8 @@ class Work:
     """When the provider accepts work again, as it said on failing."""
     session: str = ""
     reason: str = ""
+    has_started: bool = False
+    """It really ran. A start that the machine could not make is none."""
 
 
 @dataclass(frozen=True)
@@ -65,9 +70,15 @@ class Subject:
         return f"{self.kind}/{self.id}"
 
     @property
+    def is_new(self) -> bool:
+        """Tell whether it is a request whose builder never started."""
+        has_started = any(work.has_started and work.slot == BUILDER_SLOT for work in self.work)
+        return self.kind == "request" and self.round == 1 and not has_started
+
+    @property
     def order(self) -> "Order":
-        """Sort position: priority, then returned work, then age, then id."""
-        return (self.priority, self.round == 1, self.since, self.key)
+        """Sort position: priority, then work that already started, then age, then id."""
+        return (self.priority, self.is_new, self.since, self.key)
 
     @property
     def open_work(self) -> tuple[Work, ...]:

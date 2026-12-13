@@ -76,6 +76,14 @@ def decide_queue(*items: Subject, facts: dict[str, Fact] | None = None, **state:
     return decide(FLOW, State(items, **state), found, NOW)
 
 
+def returned(number: int, **changes: Any) -> Subject:
+    """Build a request that is back in the queue after its builder ran, or could not be started."""
+    values: dict[str, Any] = {"reason": "stopped", "has_started": True, **changes}
+    key = f"request/r-{number}/start_agent:builder/e1/-/a1"
+    work = Work(key, "start_agent:builder", 1, "-", 1, WorkStatus.FAILED, **values)
+    return queued(number, entry=3, work=(work,))
+
+
 def ended(number: int, ended_at: float, **changes: Any) -> Work:
     key = f"{GATE_KEY}{number}"
     work = Work(
@@ -383,6 +391,14 @@ class CapacityTest(unittest.TestCase):
         self.assertEqual(actions[0].subject, "request/r-3")
         actions = decide_queue(*items[:2], reserved={"account:account-a": 1})
         self.assertEqual(actions[0].subject, "request/r-2")
+
+    def test_started_request_goes_first_only_at_equal_priority(self) -> None:
+        one_place = {"account:account-a": 1}
+        self.assertEqual(decide_queue(queued(1), returned(2), reserved=one_place)[0].subject, "request/r-2")
+        urgent = queued(1, priority=-1)
+        self.assertEqual(decide_queue(urgent, returned(2), reserved=one_place)[0].subject, "request/r-1")
+        failed = returned(2, has_started=False, reason="launch")
+        self.assertEqual(decide_queue(queued(1), failed, reserved=one_place)[0].subject, "request/r-1")
 
 
 class FailureEventTest(unittest.TestCase):

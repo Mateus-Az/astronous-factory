@@ -70,7 +70,7 @@ class Population:
         offer = action.arguments.get("offer")
         place = str(offer["id"]) if isinstance(offer, Mapping) else ""
         subject = self._subjects[action.subject]
-        work = Work(action.key, job.slot, job.entry, job.basis, number, offer=place)
+        work = Work(action.key, job.slot, job.entry, job.basis, number, offer=place, has_started=True)
         self._subjects[subject.key] = replace(subject, work=(*subject.work, work))
 
     def close_work(self, subject_key: str, work_key: str, now: float) -> None:
