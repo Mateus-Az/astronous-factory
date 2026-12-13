@@ -1,0 +1,58 @@
+# Defaults for every project. A user file replaces a section key by key; lists are replaced whole.
+# Patterns are Python regular expressions; paths are globs relative to the repository root.
+
+base_candidates: [origin/HEAD, origin/main, origin/master, main, master, "HEAD~1"]
+
+limits:
+  max_file_bytes: 1000000
+  ignored_globs: []   # files no rule looks at, such as vendored code
+  binary_suffixes: [.png, .jpg, .jpeg, .gif, .webp, .ktx2, .ogg, .wav, .mp3, .bin, .glb, .zip, .gz, .pdf, .woff2]
+
+registries: []
+
+layout:
+  shader_globs:
+    - "**/*.glsl"
+    - "**/*.vert"
+    - "**/*.frag"
+    - "**/*.comp"
+    - "**/*.geom"
+    - "**/*.tesc"
+    - "**/*.tese"
+    - "**/*.mesh"
+    - "**/*.task"
+    - "**/*.rgen"
+    - "**/*.rchit"
+    - "**/*.rmiss"
+    - "**/*.rahit"
+  push_constant_limit: 128
+
+mirrors: []
+
+licenses:
+  manifest: null
+  asset_globs: ["assets/**"]
+  notice_files: [THIRD_PARTY_NOTICES.md, DEPENDENCIES.md]
+  forbidden: '(?i)\b(?:a?gpl|lgpl|mpl)\b'
+  exempt: '(?i)\bor\b|dual|/|\bMIT\b|\bBSD\b|\bApache\b|\bzlib\b|\b(?:no|not|never|zero|forbidden|excluded)\b'
+
+guards:
+  protected: [AGENTS.md, CLAUDE.md, ".claude/**"]
+  test_globs: ["**/tests/**", "**/test/**", "**/test_*", "**/*_test.*", "**/*.test.*", "**/*.spec.*"]
+  focused:
+    - '\.only\s*\('
+    - '(?<![\w.:])f(?:describe|it)\s*\('
+  disabled:
+    - '\bDISABLED_'
+    - '\bGTEST_SKIP\b'
+    - '\.skip\s*\('
+    - '\bx(?:describe|it)\s*\('
+    - '@unittest\.skip'
+    - '@pytest\.mark\.skip'
+    - '#\[ignore\]'
+  assertion: '(?i)\b(?:assert|check|require|expect)\w*\s*\('
+  justification: '\breason:'
+
+tests:
+  sources: []
+  declaration: 'add_test\(\s*NAME\s+([\w.-]+)'
