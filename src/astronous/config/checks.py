@@ -1,0 +1,130 @@
+"""Finds what no single section shows: a job that fits no machine, a flow without its gates, work nobody may do."""
+
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+
+from astronous.config.model import Account, Gate, Machine, Project, Provider, Resources
+from astronous.config.reader import Reader
+from astronous.engine.actions import ActionKind
+from astronous.engine.flow import Flow
+
+WORKER_JOBS = frozenset({"assemble", "isolate"})
+"""Jobs the worker does with Git alone. Every other job a flow runs needs a gate from the project."""
+REFERENCE_JOB = "tests"
+
+
+@dataclass(frozen=True)
+class Parts:
+    """The sections that depend on each other."""
+
+    providers: Mapping[str, Provider]
+    accounts: Mapping[str, Account]
+    machines: Mapping[str, Machine]
+    flows: Mapping[str, Flow]
+    gates: Mapping[str, Gate]
+    projects: Mapping[str, Project]
+
+
+def check_parts(root: Reader, parts: Parts) -> None:
+    """Refuse contradictions and warn about what will leave work waiting."""
+    if root.child("machines").is_sound():
+        _check_capacity(root, parts)
+        _check_reference(root, parts)
+    _check_project_gates(root.child("projects"), parts)
+    _warn_about_accounts(root, parts)
+
+
+def _check_capacity(root: Reader, parts: Parts) -> None:
+    machines = parts.machines.values()
+    gates = root.child("gates")
+    for gate in parts.gates.values():
+        if obstacle := _obstacle(gate.uses, machines):
+            gates.child(gate.name).refuse("uses", obstacle)
+    providers = root.child("providers")
+    for provider in parts.providers.values():
+        names = {
+            name
+            for item in parts.accounts.values()
+            if item.provider == provider.name
+            for name in item.machines
+        }
+        hosts = [machine for machine in machines if machine.name in names]
+        if hosts and (obstacle := _obstacle(provider.uses, hosts)):
+            providers.child(provider.name).refuse("uses", f"{obstacle}, among the machines of its accounts")
+
+
+def _obstacle(uses: Resources, machines: Iterable[Machine]) -> str:
+    """Return why no machine can ever do the job, or an empty text."""
+    available = [_usable(machine) for machine in machines]
+    if any(all(usable.get(name, 0) >= amount for name, amount in uses.items()) for usable in available):
+        return ""
+    for name, amount in sorted(uses.items()):
+        most = max((usable.get(name, 0) for usable in available), default=0)
+        if most < amount:
+            return f"no machine can offer {name}: {amount}; the most is {most}"
+    return "no single machine can offer all of it at once"
+
+
+def _usable(machine: Machine) -> dict[str, int]:
+    return {name: amount - machine.keep_free.get(name, 0) for name, amount in machine.capacity.items()}
+
+
+def _check_reference(root: Reader, parts: Parts) -> None:
+    """The tests that count run on a reference machine, so one must exist and be large enough."""
+    references = [machine for machine in parts.machines.values() if machine.reference]
+    used = {
+        project.gates[REFERENCE_JOB] for project in parts.projects.values() if REFERENCE_JOB in project.gates
+    }
+    if used and not references:
+        root.refuse(
+            "machines", f"none has `reference: true`, and only such a machine runs the {REFERENCE_JOB}"
+        )
+        return
+    gates = root.child("gates")
+    for name in sorted(used):
+        gate = parts.gates.get(name)
+        fits_somewhere = gate is not None and not _obstacle(gate.uses, parts.machines.values())
+        if gate and fits_somewhere and (obstacle := _obstacle(gate.uses, references)):
+            gates.child(name).refuse(
+                "uses", f"{obstacle}, among the reference machines that run the {REFERENCE_JOB}"
+            )
+
+
+def _check_project_gates(projects: Reader, parts: Parts) -> None:
+    for project in parts.projects.values():
+        flow = parts.flows.get(project.flow)
+        if flow is None:
+            continue
+        entry = projects.child(project.name)
+        needed = _gate_jobs(flow)
+        if missing := sorted(needed - set(project.gates)):
+            entry.refuse("gates", f"flow {project.flow} runs {', '.join(missing)}; name a gate for each")
+        for job in sorted(set(project.gates) - needed):
+            entry.child("gates").refuse(
+                job, f"flow {project.flow} never runs this job; it runs {', '.join(sorted(needed))}"
+            )
+
+
+def _gate_jobs(flow: Flow) -> frozenset[str]:
+    stages = (stage for subject in flow.subjects.values() for stage in subject.stages.values())
+    jobs = {rule.job for stage in stages for rule in stage.rules if rule.do is ActionKind.RUN}
+    return frozenset(jobs - WORKER_JOBS)
+
+
+def _warn_about_accounts(root: Reader, parts: Parts) -> None:
+    enabled = [account for account in parts.accounts.values() if account.enabled]
+    projects = [project.name for project in parts.projects.values() if project.enabled]
+    if projects and not enabled:
+        root.warn(
+            "accounts", f"none is enabled, so {', '.join(projects)} will wait; a person sets `enabled: true`"
+        )
+    for provider in parts.providers.values():
+        count = sum(account.provider == provider.name for account in parts.accounts.values())
+        if count < 2:
+            entry = root.child("providers").child(provider.name)
+            entry.warn(
+                "",
+                f"has {count or 'no'} account; its work stops when that quota ends"
+                if count
+                else "has no account",
+            )
