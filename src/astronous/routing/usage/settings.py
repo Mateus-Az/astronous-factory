@@ -78,7 +78,13 @@ def _merge(base: Mapping[str, Any], override: Mapping[str, Any]) -> dict[str, An
     return result
 
 
+_TOP_KEYS = frozenset({"idle_gap_seconds", "kinds_file", "sources", "prices", "quota"})
+
+
 def _build(raw: Mapping[str, Any]) -> Settings:
+    unknown = sorted(set(raw) - _TOP_KEYS)
+    if unknown:
+        raise ConfigError(f"usage configuration has unknown keys {unknown}; allowed: {sorted(_TOP_KEYS)}")
     kinds_file = raw.get("kinds_file")
     return Settings(
         idle_gap_seconds=_number(raw.get("idle_gap_seconds"), "idle_gap_seconds"),

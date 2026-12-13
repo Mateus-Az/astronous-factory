@@ -53,6 +53,10 @@ def main(
     stream = out or sys.stdout
     try:
         args = _parser().parse_args(argv)
+        if args.config and not Path(args.config).is_file():
+            raise ConfigError(
+                f"{args.config} does not exist; check the --config path or omit it for defaults"
+            )
         user_file = Path(args.config) if args.config else paths.config_path("usage", environ)
         now = args.now if args.now is not None else clock()
         context = _Context(load_settings(user_file), UsageStore(paths.home(environ) / "usage"), now, args)

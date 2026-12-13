@@ -45,7 +45,7 @@ records, `quota.windows` (with `when` to name a window by its length), and no `t
 
 ## API and command line
 `build_runs`, `merge_runs`, `forecast`, `use_order`, `summarize`, `estimate`, `load_settings`, `main(argv)`.
-`usage collect|record|summary|forecast|estimate` prints JSON (`p75` is the nearest rank); exit 0, 1 (bad input) or 2 (`forecast
+`python3 -m astronous.routing.usage [--config FILE] [--now EPOCH] collect|record|summary|forecast|estimate` prints JSON (`p75` is the nearest rank); exit 0, 1 (bad input) or 2 (`forecast
 --fail-on-critical` found a critical or exhausted account). State: `$ASTRONOUS_HOME/usage/`.
 
 ## Limits

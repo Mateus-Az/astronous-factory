@@ -584,6 +584,23 @@ class SettingsTest(unittest.TestCase):
         with self.assertRaisesRegex(ConfigError, "unknown keys"):
             load_settings(path)
 
+    def test_an_unknown_top_level_key_is_refused_with_the_allowed_ones(self) -> None:
+        path = tmp_dir(self) / "usage.yaml"
+        path.write_text("prcies: {}\n")
+        with self.assertRaisesRegex(ConfigError, "unknown keys"):
+            load_settings(path)
+
+    def test_missing_explicit_config_file_is_refused(self) -> None:
+        missing = tmp_dir(self) / "nope.yaml"
+        out = io.StringIO()
+        code = usage.main(
+            ["--config", str(missing), "summary"], environ={"ASTRONOUS_HOME": str(tmp_dir(self))}, out=out
+        )
+        self.assertEqual(code, 1)
+        payload = json.loads(out.getvalue())
+        self.assertIn(str(missing), payload["error"])
+        self.assertIn("does not exist", payload["error"])
+
 
 class CommandLineTest(unittest.TestCase):
     def setUp(self) -> None:
