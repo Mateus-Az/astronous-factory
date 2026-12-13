@@ -1,0 +1,19 @@
+# Runs the coordinator, or any `astronous` command, as an unprivileged user. Data lives in the /data volume.
+#   build:  podman build -f packaging/Containerfile -t astronous-factory .
+#   run:    podman run --rm -v astronous-data:/data -p 127.0.0.1:7410:7410 astronous-factory init
+FROM python:3.12-slim AS build
+COPY . /src
+RUN pip wheel --no-deps --wheel-dir /wheels /src
+
+FROM python:3.12-slim
+RUN useradd --create-home --uid 10001 astronous \
+    && apt-get update && apt-get install --no-install-recommends -y git \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=build /wheels /wheels
+RUN pip install --no-cache-dir /wheels/*.whl && rm -rf /wheels
+USER astronous
+ENV ASTRONOUS_HOME=/data
+VOLUME /data
+EXPOSE 7410
+ENTRYPOINT ["astronous"]
+CMD ["start"]
