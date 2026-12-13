@@ -1,0 +1,83 @@
+# Shipped policy. Override any key in $ASTRONOUS_HOME/config/guard.yaml; a list you give replaces the shipped list.
+enabled: true
+log_denials: true
+
+# Rules that only warn and log (the action is allowed). Use it to try a new rule before it blocks anyone.
+observe_rules: []
+
+# Roles that may only read and search.
+read_only_roles: [reviewer]
+
+# Pushing to these branches is denied; so is any force push outside the scope's allowed branch.
+protected_branches: [main, master]
+
+# Glob patterns matched against each folder name of the working directory; git changes there are denied.
+protected_worktrees: []
+
+# Glob patterns for lock files only a helper may touch (denied in `flock <lock>` and in redirects to them).
+forbidden_locks: []
+
+# Commands denied by name. `rule` is `process` (also denied on remote hosts) or `resource` (local only).
+# `arguments` limits the match to calls that contain any of these arguments; empty matches every call.
+blocked_commands: []
+
+# Patterns for credential files, matched against the file name and against the path from its root.
+blocked_credentials:
+  - auth.json
+  - .credentials.json
+  - credentials*.json
+  - .env
+  - .env.*
+  - id_rsa
+  - id_ed25519
+  - id_ecdsa
+  - "*.pem"
+  - "*.key"
+  - "*.p12"
+  - .npmrc
+  - service-account*.json
+  - "*/.aws/credentials"
+  - "*/.ssh/id_*"
+
+# Names that look like credential files but are templates; always allowed.
+allowed_templates: ["*.example", "*.sample", "*.template", "*.pub"]
+
+# Patterns for files an agent may not write, even inside its scope.
+protected_paths:
+  - "*/AGENTS.md"
+  - "*/.mcp.json"
+  - "*/settings*.json"
+  - "*/.github/workflows/*"
+  - "*/.git/hooks/*"
+  - "*/astronous.yaml"
+  - "*/state.json"
+  - "*/job.json"
+
+# The same rule denied this many times for one task within the window marks the next denial as insistent.
+insistence_count: 3
+insistence_window_seconds: 600
+
+# What each rule tells the agent to do instead.
+alternatives:
+  role: "This role only reads: use read and search, and report the finding in the verdict."
+  credential: "Do not open credential files; the account comes from the environment. Use the .example file for settings."
+  process: "Stop only a process you started, by its id; for anything else file a request to the coordinator."
+  resource: "Use the factory helper for shared locks and heavy work; do not run them directly."
+  git: "Push only to your own branch; merging into a protected branch belongs to the coordinator."
+  removal: "Delete only inside your worktree, your delivery folder or your temporary folders; ask for cleanup otherwise."
+  write: "Write only inside your worktree or delivery folder; for a protected file file a request to its owner."
+
+# How tool calls map to guard events. `field` names the key of the tool input that holds the command or path.
+tool_map:
+  shell: {action: command, field: command}
+  read: {action: read, field: path}
+  write: {action: write, field: path}
+  edit: {action: write, field: path}
+  search: {action: search, field: path}
+
+# Keys of the JSON a tool-call hook receives on standard input.
+hook_keys: {tool: tool, input: input, directory: directory}
+
+# Keys used to find tool calls in an agent log (JSON lines), and record types that carry a bare `command`.
+log_keys: {tool: name, input: input}
+log_command_record_types: []
