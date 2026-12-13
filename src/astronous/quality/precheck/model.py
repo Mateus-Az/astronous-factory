@@ -110,8 +110,10 @@ class Verdict:
     def to_dict(self) -> dict[str, Any]:
         return {
             "verdict": self.outcome.value,
+            # Changes that are not committed were judged too, so the commit alone did not pass.
+            "passed": self.outcome is Outcome.APPROVED and self.clean_tree,
+            "commit": self.head,
             "summary": self.summary,
-            "head": self.head,
             "base": self.base,
             "clean_tree": self.clean_tree,
             "changed_files": self.changed_files,

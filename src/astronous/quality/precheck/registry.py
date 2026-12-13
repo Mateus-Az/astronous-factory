@@ -98,11 +98,13 @@ def _check_registry(context: Context, registry: Registry) -> tuple[list[Item], l
     found = [d for path in paths for d in declarations_in(path, context.changes.read(path), registry)]
     repeated = repeated_declarations(found)
     mismatches: list[Item] = []
-    if registry.reference and found:
+    changed = select(context.changes.status, registry.files)
+    deleted = any(context.changes.status[path] == "D" for path in changed)
+    if registry.reference and (found or deleted):
         listed = reference_names(context.changes.read(registry.reference), registry.reference_name)
         mismatches = reference_mismatches({d.name for d in found}, listed, registry.reference)
     subjects = {item.subject for item in (*repeated, *mismatches)}
-    touched = touched_names(subjects, _changed_text(context, registry, paths)) if subjects else set()
+    touched = touched_names(subjects, _changed_text(context, registry, changed)) if subjects else set()
     own_repeats, old_repeats = split_inherited(repeated, touched)
     own_mismatches, old_mismatches = split_inherited(mismatches, touched)
     return own_repeats, own_mismatches, old_repeats + old_mismatches

@@ -109,10 +109,16 @@ def _repeat(
 ) -> list[Item]:
     for earlier in seen:
         same_slot = (earlier.descriptor_set, earlier.binding) == (binding.descriptor_set, binding.binding)
-        if same_slot and branches[earlier.line - 1] == branches[binding.line - 1]:
+        if same_slot and _can_overlap(branches[earlier.line - 1], branches[binding.line - 1]):
             detail = f"set={binding.descriptor_set} binding={binding.binding} is already used on line {earlier.line}"
             return [Item(path, detail, binding.line)]
     return []
+
+
+def _can_overlap(first: tuple[tuple[int, int], ...], second: tuple[tuple[int, int], ...]) -> bool:
+    """Two places can both be compiled when one conditional stack begins with the other, as when one is nested in the other."""
+    shorter = min(len(first), len(second))
+    return first[:shorter] == second[:shorter]
 
 
 def _push_problem(path: str, after_layout: str, line: int, limit: int) -> list[Item]:

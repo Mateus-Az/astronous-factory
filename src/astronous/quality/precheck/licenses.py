@@ -52,11 +52,11 @@ def _load_manifest(context: Context) -> tuple[dict[str, Any] | None, list[Item]]
     root, path = context.changes.root, context.config.licenses.manifest
     if path is None:
         return None, []
+    if is_linked(root, path):
+        return None, [Item(path, "the manifest is a link; commit the file itself")]
     if not (root / path).is_file():
         is_deleted = context.changes.status.get(path) == "D"
         return None, [Item(path, "the manifest was deleted; restore it")] if is_deleted else []
-    if is_linked(root, path):
-        return None, [Item(path, "the manifest is a link; commit the file itself")]
     try:
         manifest = read_yaml(root / path, {})
     except ConfigError as error:

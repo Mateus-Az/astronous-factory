@@ -58,6 +58,11 @@ def printable(text: str) -> str:
 
 def is_linked(root: Path, path: str) -> bool:
     """Tell whether a path is a symbolic link or passes through one, so its content is not the repository's."""
+    walked = root
+    for part in Path(path).parts:
+        walked = walked / part
+        if walked.is_symlink():
+            return True
     return (root / path).resolve() != root.resolve() / path
 
 

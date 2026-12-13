@@ -82,7 +82,8 @@ def parse_patch(lines: Iterable[str], max_bytes: int) -> Patch:
 
 
 def _header_path(raw: str, prefix: str) -> str:
-    path = _unquoted(raw) if raw.startswith('"') else raw.split("\t")[0]
+    raw = raw.split("\t")[0]
+    path = _unquoted(raw) if raw.startswith('"') else raw
     return path.removeprefix(prefix) if path.startswith(prefix) else ""
 
 

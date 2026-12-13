@@ -156,7 +156,10 @@ class LayoutRulesTest(unittest.TestCase):
         self.assertEqual([(i.line, "binding=1" in i.detail) for i in items], [(2, True)])
 
     def test_same_binding_in_different_branches_of_an_if_is_allowed(self) -> None:
-        source = "#ifdef X\nlayout(binding=1) uniform A a;\n#else\nlayout(binding=1) uniform B b;\n#endif\n"
+        source = (
+            "#if A\nlayout(binding=1) uniform A a;\n#elif B\nlayout(binding=1) uniform B b;\n"
+            "#else\nlayout(binding=1) uniform C c;\n#endif\n"
+        )
         self.assertEqual(layout.layout_problems("s.frag", source, 128), [])
 
     def test_commented_binding_does_not_count(self) -> None:
@@ -168,16 +171,28 @@ class LayoutRulesTest(unittest.TestCase):
         items = layout.layout_problems("s.comp", source, 128)
         self.assertEqual(len(items), 1)
         self.assertIn("320 bytes", items[0].detail)
-        self.assertEqual(layout.layout_problems("s.comp", source, 512), [])
+        self.assertEqual(layout.layout_problems("s.comp", source, 320), [])
 
     def test_block_size_follows_std430_alignment(self) -> None:
         self.assertEqual(layout.block_bytes("mat4 m; mat4 n; uvec2 x"), 136)
         self.assertEqual(layout.block_bytes("float a; vec4 b"), 32)
+        self.assertEqual(layout.block_bytes("vec3 points[2]"), 32)
+        self.assertEqual(layout.block_bytes("mat2x3 transform"), 32)
         self.assertIsNone(layout.block_bytes("Custom thing"))
 
     def test_same_binding_number_in_another_set_is_a_different_slot(self) -> None:
         source = "layout(set=0, binding=1) uniform A a;\nlayout(set=1, binding=1) uniform B b;\n"
         self.assertEqual(layout.layout_problems("s.frag", source, 128), [])
+
+    def test_binding_reused_inside_nested_ifdef_is_rejected(self) -> None:
+        source = (
+            "layout(set=0, binding=1) uniform A a;\n"
+            "#ifdef EXTRA\n"
+            "layout(set=0, binding=1) uniform B b;\n"
+            "#endif\n"
+        )
+        items = layout.layout_problems("s.frag", source, 128)
+        self.assertEqual([(item.line, "binding=1" in item.detail) for item in items], [(3, True)])
 
 
 class SelectionRulesTest(unittest.TestCase):
@@ -235,6 +250,15 @@ class LicenseRulesTest(unittest.TestCase):
 
     def test_asset_on_the_forbidden_hash_list_is_refused(self) -> None:
         self.assertIn("forbidden list", self.refusal("assets/a.txt", b"bad") or "")
+        upper = {**self.MANIFEST, "forbidden_hashes": [digest(b"bad").upper()]}
+        self.assertIn("forbidden list", self.refusal("assets/a.txt", b"bad", upper) or "")
+
+    def test_uppercase_checksum_in_manifest_matches(self) -> None:
+        upper = {
+            **self.MANIFEST,
+            "files": {"assets/a.txt": {"sha256": digest(b"a").upper(), "license": "MIT"}},
+        }
+        self.assertIsNone(self.refusal("assets/a.txt", b"a", upper))
 
     def test_asset_with_an_unlisted_license_is_refused_even_if_it_is_not_a_forbidden_one(self) -> None:
         manifest = {
@@ -289,6 +313,9 @@ deleted file mode 100644
         patch = parse_patch(self.PATCH.splitlines(), 10)
         self.assertNotIn("a.txt", patch.added)
         self.assertEqual(patch.removed["gone.txt"], ["bye"])
+        removed_first = "diff --git a/big.txt b/big.txt\n--- a/big.txt\n+++ b/big.txt\n@@ -1 +1 @@\n-old\n+0123456789abcdef\n"
+        big = parse_patch(removed_first.splitlines(), 10)
+        self.assertEqual((big.added, big.removed), ({}, {}))
 
 
 class ConfigTest(unittest.TestCase):
@@ -555,6 +582,12 @@ class ConflictRunTest(RepoTestCase):
         self.write("src/logo.png", "<<<<<<< pretend text\n")
         self.assertEqual(self.states(self.check()), {})
 
+    def test_binary_content_with_nul_bytes_is_not_read_regardless_of_suffix(self) -> None:
+        target = self.root / "src" / "blob.dat"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"<<<<<<< pretend text\n\x00\n")
+        self.assertEqual(self.states(self.check(full=True)), {})
+
 
 class GuardRunTest(RepoTestCase):
     def test_changing_a_protected_file_is_rejected(self) -> None:
@@ -603,6 +636,10 @@ class ErrorRunTest(RepoTestCase):
         self.assertEqual(verdict.outcome, Outcome.ERROR)
         self.assertIn("no-such-ref", verdict.summary)
         self.assertIn("pass --base", verdict.summary)
+
+    def test_base_falls_back_to_the_next_existing_candidate(self) -> None:
+        verdict = run(Request(str(self.root)), self.config, lambda: 0.0)
+        self.assertEqual((verdict.outcome, verdict.base), (Outcome.APPROVED, "main"))
 
 
 class StampRunTest(RepoTestCase):
@@ -665,6 +702,12 @@ class CommandLineTest(RepoTestCase):
         self.assertEqual(self.run_main(str(self.root), "--verify", str(stored))[0], 0)
         self.write("notes.md", "edited\n")
         self.assertEqual(self.run_main(str(self.root), "--verify", str(stored))[0], 3)
+
+    def test_verify_exits_two_when_stored_verdict_is_missing_or_malformed(self) -> None:
+        self.assertEqual(self.run_main(str(self.root), "--verify", str(self.scratch / "missing.json"))[0], 2)
+        bad = self.scratch / "bad.json"
+        bad.write_text("[1, 2]\n")
+        self.assertEqual(self.run_main(str(self.root), "--verify", str(bad))[0], 2)
 
 
 if __name__ == "__main__":

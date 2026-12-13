@@ -113,6 +113,15 @@ class OddPathTest(shared.RepoTestCase):
         self.write(NOT_UTF8, "repaired\n")
         self.assertFalse(is_current(verdict.to_dict(), self.root, self.config))
 
+    def test_quoted_path_with_space_is_not_missed_in_diff_rules(self) -> None:
+        path = 'tests/test "quoted".py'
+        self.write(path, "assert True\n")
+        self.commit("add quoted path")
+        self.git("branch", "-f", "base", "HEAD")
+        self.write(path, "assert True\ntest.only('a')\n")
+        self.commit("focus test")
+        self.assertEqual(self.states(self.check()), {"focused_test": "rejected"})
+
 
 class LineTest(shared.RepoTestCase):
     def test_line_numbers_count_line_feeds_only(self) -> None:
@@ -182,6 +191,16 @@ class LinkTest(shared.RepoTestCase):
         self.link("shortcut", self.outside / "two")
         self.assertFalse(is_current(stored, self.root, self.config))
 
+    def test_symlink_loop_asset_and_broken_symlink_manifest_are_refused(self) -> None:
+        self.write("assets.yaml", json.dumps({"allowed_licenses": ["MIT"], "files": {}}))
+        self.link("assets/loop.bin", Path("loop.bin"))
+        self.assertIn("assets/loop.bin: asset refused: it is a link", self.check().summary)
+        (self.root / "assets/loop.bin").unlink()
+        (self.root / "assets.yaml").unlink()
+        self.link("assets.yaml", self.outside / "missing.yaml")
+        self.write("assets/unlisted.bin", "data")
+        self.assertIn("assets.yaml: the manifest is a link", self.check().summary)
+
 
 class FolderTest(shared.RepoTestCase):
     def test_folder_inside_the_worktree_gives_the_verdict_of_the_whole(self) -> None:
@@ -221,6 +240,18 @@ class RegistryNameTest(shared.RepoTestCase):
         self.git("branch", "-f", "base", "HEAD")
         self.write("c.jobs", "job web-shop.build-all\n")
         self.assertEqual(self.states(self.check()), {"inherited_declaration": "warning"})
+
+    def test_deleting_a_registry_file_rejects_stale_reference_entries(self) -> None:
+        self.write("config/extra_catalog_b.inc", "SETTING(gamma, 3)\n")
+        self.write("config/reference.txt", shared.REFERENCE + "gamma\t3\n")
+        self.commit("add gamma")
+        self.git("branch", "-f", "base", "HEAD")
+        (self.root / "config/extra_catalog_b.inc").unlink()
+        self.commit("delete gamma file")
+        self.assertEqual(self.states(self.check()), {"reference_mismatch": "rejected"})
+        (self.root / "config/main_catalog_a.inc").unlink()
+        self.commit("delete last catalog file")
+        self.assertEqual(self.states(self.check()), {"reference_mismatch": "rejected"})
 
 
 class ManifestTest(shared.RepoTestCase):
