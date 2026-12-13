@@ -21,7 +21,8 @@ class QueueTask:
 
     id: str
     areas: tuple[str, ...] = ()
-    state: str = "queued"
+    state: str = "queue"
+    """Its stage in `engine.state`."""
     items: tuple[str, ...] = ()
     risk: str = "medium"
     surfaces: tuple[str, ...] = ()

@@ -31,7 +31,7 @@ class AreaSpellingTest(unittest.TestCase):
                 self.assert_refused([spelling], "areas must be")
 
     def test_a_running_task_is_found_whatever_the_spelling(self) -> None:
-        queue = [QueueTask(id="busy", areas=("tools//qa",), state="running")]
+        queue = [QueueTask(id="busy", areas=("tools//qa",), state="build")]
         for spelling in ("tools/qa", "./tools/qa/", "tools/./qa/deep"):
             with self.subTest(spelling=spelling):
                 task = base.run([base.make_slice("a", areas=[spelling])], queue).tasks[0]

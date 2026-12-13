@@ -9,9 +9,9 @@ broad_areas: [src, lib, app, tests, tools, docs]
 surfaces: [ui, api, data, build, tooling, docs]
 risk_levels: [low, medium, high]
 
-# Queue states. A parent in a locked state cannot be split; slices wait for active tasks they collide with.
-active_states: [running]
-locked_states: [running, delivered, merged]
+# Stages of engine.state. A parent in a locked stage cannot be split; slices wait for tasks they collide with in an active one.
+active_states: [build]
+locked_states: [build, gate, review, rework, batch, tests, evidence, approval, main]
 
 vague_terms:
   - '\bbetter\b'

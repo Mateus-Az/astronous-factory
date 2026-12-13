@@ -29,9 +29,9 @@ Defaults are in `defaults.yaml`. Override any key in `$ASTRONOUS_HOME/config/dec
 ```yaml
 max_minutes: 30
 broad_areas: [src, app]
-locked_states: [running, in-review, merged]
+locked_states: [build, gate, review, main]   # stages of engine.state
 vague_terms: ['\bbetter\b', '\bfaster\b']
-queue_file: ~/.astronous/queue.yaml   # {tasks: [{id, areas, state, items, risk, surfaces}]}
+queue_file: ~/.astronous/queue.yaml   # {tasks: [{id, areas, stage, items, risk, surfaces}]}
 ```
 
 ## Use

@@ -35,7 +35,7 @@ def _queue_task(entry: Any, path: Path) -> QueueTask:
     return QueueTask(
         id=str(entry["id"]),
         areas=_strings(entry, "areas", path),
-        state=str(entry.get("state", "queued")),
+        state=str(entry.get("stage", "queue")),
         items=_strings(entry, "items", path),
         risk=str(entry.get("risk", "medium")),
         surfaces=_strings(entry, "surfaces", path),
