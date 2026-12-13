@@ -14,8 +14,9 @@ from astronous.common import paths
 from astronous.common.clock import Clock, system_clock
 from astronous.common.errors import AstronousError
 from astronous.knowledge.lessons import service
+from astronous.knowledge.lessons.ledger import Update
 from astronous.knowledge.lessons.model import LessonError
-from astronous.knowledge.lessons.search import Query
+from astronous.knowledge.lessons.search import Query, reaches_a_job
 from astronous.knowledge.lessons.settings import Settings, load_settings
 from astronous.knowledge.lessons.store import Store
 
@@ -123,14 +124,29 @@ def _read_raw(args: argparse.Namespace, stdin: TextIO) -> dict[str, Any]:
     return data
 
 
+_NO_MATCH = (
+    "no job will receive it: give it a file, or a topic or environment naming a profile, role or machine"
+)
+
+
+def _announce(update: Update) -> Result:
+    """Say what changed, and warn when the lesson cannot reach any job."""
+    payload: dict[str, Any] = {"outcome": update.outcome, "id": update.lesson_id}
+    text = f"{update.outcome} {update.lesson_id}"
+    lesson = next(item for item in update.lessons if item.id == update.lesson_id)
+    if not reaches_a_job(lesson):
+        payload["warning"] = _NO_MATCH
+        text = f"{text}\nwarning: {_NO_MATCH}"
+    return payload, text
+
+
 def _register(args: argparse.Namespace, ctx: Context) -> Result:
-    update = service.register(ctx.store, _read_raw(args, ctx.stdin), ctx.settings, ctx.now)
-    return {"outcome": update.outcome, "id": update.lesson_id}, f"{update.outcome} {update.lesson_id}"
+    return _announce(service.register(ctx.store, _read_raw(args, ctx.stdin), ctx.settings, ctx.now))
 
 
 def _replace(args: argparse.Namespace, ctx: Context) -> Result:
-    update = service.replace(ctx.store, args.old_id, _read_raw(args, ctx.stdin), ctx.settings, ctx.now)
-    return {"outcome": update.outcome, "id": update.lesson_id}, f"{update.outcome} {update.lesson_id}"
+    raw = _read_raw(args, ctx.stdin)
+    return _announce(service.replace(ctx.store, args.old_id, raw, ctx.settings, ctx.now))
 
 
 def _search(args: argparse.Namespace, ctx: Context) -> Result:

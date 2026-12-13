@@ -33,7 +33,8 @@ topics and environment, as a block that fits a size limit.
 2. **Confirmed by a person.** `astronous lessons list --state proposal` shows them; `astronous lessons mark <id> active` puts one in force.
    Nobody reads a proposal before that. Rewrite a poor one with `replace`.
 3. **Handed out.** Each builder whose areas, named files or changed files match gets the best `search.limit` of them in its
-   [context pack](context_pack.md). A conversation that goes on gets only those it has not seen.
+   [context pack](context_pack.md). A lesson with no file reaches it when one of its topics is the profile or the role of the
+   job, or one of its environments is the machine the job runs on. A conversation that goes on gets only those it has not seen.
 4. **Retired.** Each builder that received lessons is recorded, with how its work ended. `astronous lessons audit` lists as `ineffective` the
    ones after which the same failure came back, with the share of successes of each; `mark <id> archived` retires it.
 
@@ -58,14 +59,17 @@ A failure record is one JSON line: `{"source_id", "at", "minutes", "text", "targ
 
 `service.register`, `replace`, `mark`, `find`, `extract`, `record_outcome`, `audit_store`, over a `Store(directory)`; time is passed in.
 `python -m astronous.knowledge.lessons register|replace|search|extract|mark|outcome|audit|list [--store DIR] [--json]`.
-`search --job J` remembers what job J received; `outcome J --failed --repeated ID` says what came back.
+`register` and `replace` warn when a lesson has no file and no topic or environment that could name a profile, role or machine,
+because no job would receive it. `search --job J` remembers what job J received; `outcome J --failed --repeated ID` says what came back.
 
 ## Limits
 
 - In the running factory a failure counts as the same one only with the same first telling line (numbers and folders aside) or the same rule.
   A reviewer who says it in other words does not; the share of successes then tells more than `ineffective`.
 - What ended in the last seconds before the coordinator crashed proposes nothing.
-- Matching is by words and path prefixes or globs, not meaning; a lesson with no topics or files in common is not found.
+- Matching is by words and path prefixes or globs, not meaning; a lesson whose files, topics and environments have nothing in
+  common with the job is not found. A topic reaches a job only when it names its profile or role exactly, and an environment only
+  when it names its machine exactly.
 - The store is one YAML file read whole (with libyaml when installed): 2,000 lessons with 10,000 occurrences load in about
   0.6 s; keep it to thousands of lessons, not millions.
 - Reading your own artifacts into failure records is an adapter outside this module.

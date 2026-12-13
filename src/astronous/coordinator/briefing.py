@@ -46,11 +46,30 @@ def read_briefing(
         found["notes"] = [describe_note(note) for note in notes]
     if action.arguments.get("item"):
         return found | {"delivery": _last_delivery(rows), **_last_review(mine)}
-    lessons = find_lessons(connection, places_of(subject)) if subject and subject.plan else []
+    lessons = (
+        find_lessons(connection, places_of(subject), _topics(action, subject), _machine(action))
+        if subject and subject.plan
+        else []
+    )
     if lessons:
         known = {item["id"] for item in _last_input(mine).get("lessons") or ()} if goes_on else set()
         found["lessons"] = [{**lesson, "given": lesson["id"] in known} for lesson in lessons]
     return found
+
+
+def _topics(action: Action, subject: SubjectRow) -> tuple[str, ...]:
+    """What a lesson about process can name: the profile of the request and the job that runs."""
+    job = str(action.arguments.get("job", ""))
+    role = str(action.arguments.get("item") or job)
+    profile = subject.profile.partition("/")[2]
+    return tuple(dict.fromkeys(item for item in (profile, job, role) if item))
+
+
+def _machine(action: Action) -> str | None:
+    """The machine the engine placed the job on, so a lesson about it can reach the job."""
+    offer = action.arguments.get("offer")
+    machine = offer.get("machine") if isinstance(offer, Mapping) else None
+    return str(machine) if machine else None
 
 
 def _last_input(rows: Sequence[sqlite3.Row]) -> dict[str, Any]:

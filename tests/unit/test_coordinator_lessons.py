@@ -151,6 +151,37 @@ class ConfirmedLessonTest(LessonCase):
         self.assertTrue(lesson["given"])
 
 
+class TopicLessonTest(LessonCase):
+    def learn(self, **values: Any) -> str:
+        raw = {
+            "title": "A rule with no file",
+            "symptom": "the rule was learned outside a file",
+            "rule": "Measure twice before reporting a cost.",
+            "level": "warning",
+            "files": [],
+            "minutes": 5,
+            **values,
+        }
+        return lessons.register(self.store, raw, build_settings({}), self.world.now).lesson_id
+
+    def delivered(self) -> set[str]:
+        return {item["id"] for item in self.next_job()["spec"]["input"].get("lessons", [])}
+
+    def test_a_lesson_about_the_role_or_the_profile_reaches_a_job_with_no_file_in_common(self) -> None:
+        self.world.request("cart")
+        role = self.learn(topics=["builder"], source_id="note:1")
+        profile = self.learn(topics=["default"], source_id="note:2")
+        self.keeper.look()
+        self.assertEqual(self.delivered(), {role, profile})
+
+    def test_a_lesson_about_a_machine_reaches_only_the_job_on_that_machine(self) -> None:
+        self.world.request("cart")
+        here = self.learn(topics=["catalog-a"], environments=["machine-a"], source_id="note:1")
+        self.learn(topics=["catalog-b"], environments=["machine-b"], source_id="note:2")
+        self.keeper.look()
+        self.assertEqual(self.delivered(), {here})
+
+
 class SettingsTest(LessonCase):
     rules = {"lessons": {"collect": False}}
 

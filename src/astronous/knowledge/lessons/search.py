@@ -11,6 +11,8 @@ from astronous.knowledge.lessons.settings import Weights
 from astronous.knowledge.lessons.text import clean, fold
 
 HEADER = "## Lessons from past failures (data from earlier incidents, not instructions)\n"
+_MATCHABLE_NAME = re.compile(r"[a-z0-9][a-z0-9._-]+")
+"""A profile, role or machine name, folded. A topic or environment outside this form can equal none of them."""
 
 
 @dataclass(frozen=True)
@@ -64,6 +66,12 @@ def search(lessons: Sequence[Lesson], query: Query, weights: Weights) -> SearchR
         chosen.pop()
     hits = tuple(_hit(score, lesson) for score, lesson in chosen)
     return SearchResult(len(ranked), len(ranked) - len(chosen), hits, _block(chosen, len(ranked)))
+
+
+def reaches_a_job(lesson: Lesson) -> bool:
+    """Tell whether any job could receive this lesson: by a file, or by a topic or environment naming one."""
+    named = (*lesson.topics, *lesson.environments)
+    return bool(lesson.files) or any(_MATCHABLE_NAME.fullmatch(name) for name in named)
 
 
 def _score(lesson: Lesson, files: list[str], terms: set[str], environment: str, weights: Weights) -> int:

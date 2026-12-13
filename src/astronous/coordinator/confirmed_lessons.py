@@ -22,14 +22,19 @@ def store_confirmed(change: Change, lessons: Iterable[Lesson], options: SearchSe
     change.connection.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (_KEY, value))
 
 
-def find_lessons(connection: sqlite3.Connection, files: Sequence[str]) -> list[dict[str, Any]]:
-    """Return the confirmed lessons about these files or areas, best first, as many as the settings allow."""
+def find_lessons(
+    connection: sqlite3.Connection,
+    files: Sequence[str],
+    topics: Sequence[str] = (),
+    environment: str | None = None,
+) -> list[dict[str, Any]]:
+    """Return the confirmed lessons about these files, topics or machine, best first, as many as settings allow."""
     row = connection.execute("SELECT value FROM meta WHERE key = ?", (_KEY,)).fetchone()
     stored = json.loads(row["value"]) if row else {"lessons": []}
-    if not stored["lessons"] or not files:
+    if not stored["lessons"] or not (files or topics or environment):
         return []
     options = stored["search"]
-    query = Query(tuple(files), (), None, options["limit"], options["max_chars"])
+    query = Query(tuple(files), tuple(topics), environment, options["limit"], options["max_chars"])
     lessons = [Lesson.from_dict(item) for item in stored["lessons"]]
     hits = search(lessons, query, Weights(**options["weights"])).hits
     return [{"id": hit.id, "level": hit.level, "rule": hit.rule, "files": list(hit.files)} for hit in hits]
