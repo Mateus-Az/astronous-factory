@@ -51,6 +51,7 @@ def read_briefing(
         return found | {
             "delivery": _last_delivery(rows),
             **_last_review(mine),
+            **_open_contests(rows, split_key(action)[0]),
             **_evidence_of(connection, subject),
         }
     lessons = (
@@ -125,6 +126,19 @@ def _last_review(rows: Sequence[sqlite3.Row]) -> dict[str, Any]:
         [{"fact": "your verdict", "value": verdict, "reason": judged["reason"]}] if judged["reason"] else []
     )
     return {"reviewed": commit, "findings": findings}
+
+
+def _open_contests(rows: Sequence[sqlite3.Row], slot: str) -> dict[str, Any]:
+    """Return what builders contested since this role last judged, newest proof of each finding."""
+    finished = (row for row in rows if row["status"] == "finished")
+    since = itertools.takewhile(lambda row: row["slot"] != slot, finished)
+    found: dict[str, str] = {}
+    for row in filter(_is_builder, since):
+        output = json.loads(row["result"] or "{}").get("output") or {}
+        for item in output.get("contested") or ():
+            found.setdefault(item["finding"], item["proof"])
+    contested = [{"finding": finding, "proof": proof} for finding, proof in found.items()]
+    return {"contested": contested} if contested else {}
 
 
 def _evidence_of(connection: sqlite3.Connection, subject: SubjectRow | None) -> dict[str, Any]:

@@ -23,6 +23,10 @@ refuses a verdict with no anchor, a contradiction, or an old commit. It never ca
 - `validate` takes the last JSON object with a `verdict` key and returns every error at once. A finding needs an anchor
   (`reproduction`, `criterion` or `rule`). `CHANGES` needs a `high` finding of reach `default` or `false_delivery`;
   `APPROVE` allows none. A defect already in the base goes in `observations`.
+- A `builder` stops only for what is outside its reach: each question of `BLOCKED` carries `blocker`, one of `access`, `license`,
+  `spending`, `deletion`, `environment` or `owned_file`. Without it the answer is invalid; anything else it decides and records.
+- A `builder` may list `contested` findings, each with its `proof`. The reviewer gets them with the previous round and answers each
+  one in `contested_answers` (`number`, `accepted`, `reason`); `APPROVE` with a refused one is invalid, so the builder alone closes none.
 - With `tip_sha` the verdict must carry the same `reviewed_sha`. With `required_scenes`, `image` cannot `APPROVE`
   until an image path names each scene.
 - `check` fails a role text that is too long, lacks the data notice, cites a marker the assembler does not fill, names

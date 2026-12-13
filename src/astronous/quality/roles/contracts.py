@@ -13,6 +13,7 @@ from astronous.quality.roles.fields import Errors, choice, clean, line_number, q
 from astronous.quality.roles.vocabulary import (
     ANCHOR_KINDS,
     AXES,
+    BLOCKERS,
     EXIT_CODES,
     INVALID_EXIT_CODE,
     MIN_SHA_LENGTH,
@@ -32,6 +33,8 @@ class Expectations:
     image_count: int | None = None
     tip_sha: str = ""
     required_scenes: tuple[str, ...] = ()
+    contested_count: int = 0
+    """Findings the builder contested; a reviewer answers each by its number."""
 
 
 @dataclass(frozen=True)
@@ -93,11 +96,24 @@ def _builder(
     result["test_proofs"] = records(data, "test_proofs", ("target", "test", "result"), errors)
     result["risks"] = [clean(risk) for risk in sequence(data, "risks", errors) if clean(risk)]
     result["questions"] = questions(data, "questions", errors)
+    result["contested"] = records(data, "contested", ("finding", "proof"), errors)
     if result["verdict"] == "READY" and not result["criteria_met"]:
         errors.append("READY needs criteria_met")
     if result["verdict"] == "BLOCKED" and not result["questions"]:
         errors.append("BLOCKED needs questions")
+    if result["verdict"] == "BLOCKED":
+        _blockers(result["questions"], errors)
     return result
+
+
+def _blockers(asked: list[dict[str, Any]], errors: Errors) -> None:
+    for number, question in enumerate(asked, 1):
+        question["blocker"] = clean(question.get("blocker"))
+        if question["blocker"] not in BLOCKERS:
+            errors.append(
+                f"questions[{number}]: blocker must be {'|'.join(BLOCKERS)}; name the one that stops you, or if "
+                "none fits, decide it yourself, record the decision in summary and answer READY"
+            )
 
 
 # --- plan --------------------------------------------------------------------------------------
@@ -166,9 +182,26 @@ def _review(
         errors.append(
             "CHANGES needs a high finding of default reach or false_delivery true; the rest rides with APPROVE"
         )
+    if expect.contested_count:
+        _contested_answers(result, data, expect.contested_count, errors)
     if role.images:
         _images(result, data, expect, errors)
     return result
+
+
+def _contested_answers(result: dict[str, Any], data: dict[str, Any], count: int, errors: Errors) -> None:
+    answers = records(data, "contested_answers", ("reason",), errors)
+    result["contested_answers"] = answers
+    numbers = [str(answer.get("number")) for answer in answers]
+    if sorted(numbers) != sorted(str(number) for number in range(1, count + 1)):
+        errors.append(f"contested_answers must answer each contested finding, 1 to {count}, once by number")
+    if any(not isinstance(answer.get("accepted"), bool) for answer in answers):
+        errors.append("contested_answers[].accepted must be true or false")
+    if result["verdict"] == "APPROVE" and any(answer.get("accepted") is False for answer in answers):
+        errors.append(
+            "APPROVE with a refused contest: the finding stays open, so answer CHANGES with it in findings; "
+            "if it does not hold the work, accept it and add an observation"
+        )
 
 
 def _findings(

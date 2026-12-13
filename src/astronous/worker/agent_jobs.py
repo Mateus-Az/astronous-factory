@@ -309,7 +309,9 @@ def _judge(context: JobContext, seen: Observation, values: dict[str, Any]) -> Ou
     if not path.is_file() or path.stat().st_size > _MAX_OUTPUT_BYTES:
         return _invalid(seen, "the agent ended without a usable answer in $ASTRONOUS_OUTPUT", values)
     raw = path.read_text(encoding="utf-8", errors="replace")
-    checked = validate_output(context.tools.roles, context.job.role, raw, Expectations(tip_sha=expected))
+    contested = len(context.job.input.get("contested") or ())
+    expectations = Expectations(tip_sha=expected, contested_count=contested)
+    checked = validate_output(context.tools.roles, context.job.role, raw, expectations)
     if checked.normalized is None:
         return _invalid(seen, "; ".join(checked.errors), values)
     if _contract(context) == "plan":

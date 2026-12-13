@@ -123,7 +123,10 @@ def _criteria(given: Mapping[str, Any]) -> tuple[str, ...]:
 def _previous_round(given: Mapping[str, Any]) -> PreviousRound | None:
     findings = tuple(_finding(item) for item in given.get("findings") or ())
     reviewed = _text(given, "reviewed")
-    return PreviousRound(reviewed, findings) if findings or reviewed else None
+    contested = tuple(f"{item['finding']} | proof: {item['proof']}" for item in given.get("contested") or ())
+    if not (findings or reviewed or contested):
+        return None
+    return PreviousRound(reviewed, findings, contested=contested)
 
 
 def _finding(item: Any) -> str:

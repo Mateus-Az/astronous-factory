@@ -25,6 +25,8 @@ class PreviousRound:
     open_findings: tuple[str, ...] = ()
     refuted_with_proof: tuple[str, ...] = ()
     round_limit: int | None = None
+    contested: tuple[str, ...] = ()
+    """Findings the builder disputes, each with its proof; open until a reviewer accepts."""
 
 
 @dataclass(frozen=True)
@@ -145,4 +147,5 @@ def _previous_round(item: Any) -> PreviousRound:
         open_findings=_strings(item, "open_findings"),
         refuted_with_proof=_strings(item, "refuted_with_proof"),
         round_limit=limit,
+        contested=_strings(item, "contested"),
     )
