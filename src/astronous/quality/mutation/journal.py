@@ -59,7 +59,8 @@ def recover(state_dir: Path, worktree: Path) -> int:
         raise StateError(f"{journal_path(state_dir, worktree)} is damaged; remove it") from error
     if not intact or worktree not in target.parents or link.is_symlink():
         raise StateError(f"{journal_path(state_dir, worktree)} does not match this worktree; remove it")
-    if target.is_file():
-        target.write_bytes(original)
+    if target.exists() and not target.is_file():
+        raise StateError(f"{target} is not a regular file; move it aside before recovery")
+    target.write_bytes(original)  # also when the file is gone: the journal may hold the last copy
     clear(state_dir, worktree)
     return 1

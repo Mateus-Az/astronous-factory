@@ -44,6 +44,12 @@ languages:
 (`to_dict()`, `to_markdown()`). The report goes to `output_json` or `<state_dir>/<commit digest>.json`.
 Run it as `python -m astronous.quality.mutation --worktree <path>`.
 
+## Recovery
+
+The original bytes are written to the journal before the source is touched, so a failed journal leaves the source as it was.
+A run that died takes the journal back: a source that went missing is written again from it, with default permissions.
+A path that is no longer a regular file stops the recovery and leaves the journal in place.
+
 ## Limits
 
 - Textual rules, not a parser: a rare change compiles and means nothing. Each rule changes only its first match.

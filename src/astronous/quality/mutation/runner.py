@@ -212,8 +212,10 @@ def _try_mutation(
     target = config.worktree / mutation.path
     original = target.read_bytes()
     argv = expand_command(config.command, mutation.path)
+    journal.record(
+        config.state_dir, config.worktree, mutation.path, original
+    )  # before any write to the source
     try:
-        journal.record(config.state_dir, config.worktree, mutation.path, original)
         target.write_bytes(replace_line(original, mutation))
         outcome = run_command(argv, config.worktree, env, timeout_s)
     finally:
