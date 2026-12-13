@@ -62,4 +62,6 @@ def _scene_line(scene: SceneResult) -> str:
     line = f"- {scene.id} [{_one_line(scene.profile)}/{scene.mode}] {scene.state} validation_errors={scene.validation_errors}"
     if scene.comparison:
         line += f" vs_reference={scene.comparison.triage}"
+    if scene.stability:
+        line += f" stability={scene.stability.share}%"
     return line

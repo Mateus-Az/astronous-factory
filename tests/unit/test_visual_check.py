@@ -308,6 +308,28 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(catalog.scenes[0].frame, 240)
         self.assertIn("errors", catalog.validation_pattern.groupindex)
 
+    def test_scene_patterns_override_the_catalog_defaults(self) -> None:
+        catalog = parse_catalog(
+            {"frames": "{id}.png", "scenes": [{"id": "a", "log": "{id}.txt"}, {"id": "b"}]}
+        )
+        self.assertEqual(
+            [(scene.frames, scene.log) for scene in catalog.scenes],
+            [("{id}.png", "{id}.txt"), ("{id}.png", "{id}/log.txt")],
+        )
+
+    def test_stability_needs_a_run_and_only_known_keys_and_placeholders(self) -> None:
+        bad = [
+            {"scenes": [{"id": "a", "stability": {"count": 1}}]},
+            {"scenes": [{"id": "a", "stability": {"count": 2, "extra": 1}}]},
+            {"scenes": [{"id": "a", "stability": ["count"]}]},
+            {"frames": "{id}.png", "scenes": [{"id": "a", "stability": {"count": 2}}]},
+            {"log": "../{id}.log", "scenes": [{"id": "a"}]},
+            {"frames": "{scene}.png", "scenes": [{"id": "a"}]},
+        ]
+        for raw in bad:
+            with self.subTest(raw), self.assertRaises(ConfigError):
+                parse_catalog(raw)
+
     def test_missing_catalog_file_is_a_configuration_error(self) -> None:
         with self.assertRaises(ConfigError):
             load_catalog(Path("/nonexistent/visual-check.yaml"))
@@ -561,6 +583,48 @@ class EvaluateTest(unittest.TestCase):
         result = evaluate.evaluate(catalog, "1", {"b": item})
         self.assertEqual(result.verdict, "ENVIRONMENT")
 
+    def test_a_still_sequence_passes_stability_and_per_frame_noise_fails(self) -> None:
+        catalog = parse_catalog({"scenes": [{"id": "a", "stability": {"count": 4, "baseline": 1.0}}]})
+
+        def moving(x, y, number):
+            return ((x * 7 + number * 31) % 256, (y * 11 + number * 17) % 256, (x + y + number * 23) % 256)
+
+        still = tuple(evaluate.SequenceFrame(number, healthy(), None) for number in (241, 242, 243))
+        noisy = tuple(
+            evaluate.SequenceFrame(
+                number, frame_from(lambda x, y, n=number: moving(x, y, n)), None
+            )
+            for number in (241, 242, 243)
+        )
+        for label, frames, verdict in (("still", still, "PASS"), ("per-frame noise", noisy, "FAIL")):
+            with self.subTest(label):
+                item = SceneFacts(log=GOOD_LOG, image_path="x", frame=healthy(), sequence=frames)
+                result = evaluate.evaluate(catalog, "1", {"a": item})
+                self.assertEqual(result.verdict, verdict)
+                self.assertEqual(result.scenes[0].stability.pairs, 3)
+                if verdict == "FAIL":
+                    self.assertIn("unstable_sequence", result.scenes[0].problems[0])
+
+    def test_a_missing_run_frame_asks_to_capture_again_and_an_unreadable_one_fails(self) -> None:
+        catalog = parse_catalog({"scenes": [{"id": "a", "stability": {"count": 3}}]})
+        missing = SceneFacts(
+            log=GOOD_LOG,
+            image_path="x",
+            frame=healthy(),
+            sequence=(
+                evaluate.SequenceFrame(241, None, None),
+                evaluate.SequenceFrame(242, healthy(), None),
+            ),
+        )
+        unreadable = SceneFacts(
+            log=GOOD_LOG,
+            image_path="x",
+            frame=healthy(),
+            sequence=(evaluate.SequenceFrame(241, None, "PNG is truncated"),),
+        )
+        self.assertEqual(evaluate.evaluate(catalog, "1", {"a": missing}).verdict, "ENVIRONMENT")
+        self.assertEqual(evaluate.evaluate(catalog, "1", {"a": unreadable}).verdict, "FAIL")
+
     def test_same_facts_in_any_order_give_the_same_result(self) -> None:
         data = clean_facts(
             overview=SceneFacts(log="validation summary: errors=3", image_path="x", frame=healthy())
@@ -638,6 +702,20 @@ class FilesAndCommandTest(unittest.TestCase):
         self.assertIn("errors=0", found.log)
         empty = facts.read_facts(load_catalog(self.catalog_path), self.root / "nothing")["main-view"]
         self.assertEqual((empty.log, empty.image_path, empty.frame), (None, None, None))
+
+    def test_a_flat_layout_is_read_through_configuration_alone(self) -> None:
+        self.catalog_path.write_text(
+            'frames: "{id}.png"\nlog: "{id}.log"\nscenes:\n  - {id: main-view}\n'
+        )
+        shots = self.root / "shots"
+        shots.mkdir()
+        (shots / "main-view.log").write_text(GOOD_LOG)
+        (shots / "main-view.png").write_bytes(encode_png(32, 18, striped_rows(32, 18, 3)))
+        code, text = self.run_cli(
+            "check", "--batch", "9", "--catalog", str(self.catalog_path), "--captures", str(shots)
+        )
+        self.assertEqual(code, 0)
+        self.assertIn("PASS", text)
 
     def test_log_with_undecodable_bytes_is_still_read(self) -> None:
         captures = self.capture("now")

@@ -9,6 +9,7 @@ from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from string import Formatter
 from typing import Any
 
 from astronous.common import files
@@ -16,17 +17,25 @@ from astronous.common.errors import ConfigError
 from astronous.quality.visual_check.measures import Box, Sanity
 
 DEFAULT_CATALOG = Path(__file__).with_name("default_catalog.yaml")
+DEFAULT_FRAMES = "{id}/frames/frame-{frame}.{ext}"
+DEFAULT_LOG = "{id}/log.txt"
 MODES = ("block", "report")
 KINDS = ("region", "must_differ", "must_match")
+_FRAME_FIELDS = frozenset({"id", "frame", "ext"})
+_LOG_FIELDS = frozenset({"id", "frame"})
 
 _DEFAULT_MIN_PERCENT = {"region": 5.0, "must_differ": 0.2, "must_match": 0.0}
 _PRESENCE_KEYS = {
     "name", "kind", "box", "target", "min_percent", "lsb_threshold", "min_luma", "min_saturation",
     "min_contrast", "max_mean_difference", "mode",
 }  # fmt: skip
-_SCENE_KEYS = {"id", "profile", "scenario", "frame", "mode", "settings", "all_on", "presences"}
+_STABILITY_KEYS = {"count", "threshold", "baseline"}
+_SCENE_KEYS = {
+    "id", "profile", "scenario", "frame", "mode", "settings", "all_on", "frames", "log", "stability", "presences",
+}  # fmt: skip
 _CATALOG_KEYS = {
-    "captures", "noise", "frame", "validation_pattern", "exit_pattern", "all_on_file", "settings_prefix", "sanity", "scenes",
+    "captures", "noise", "frame", "frames", "log", "validation_pattern", "exit_pattern", "all_on_file",
+    "settings_prefix", "sanity", "scenes",
 }  # fmt: skip
 
 
@@ -52,6 +61,19 @@ class Presence:
 
 
 @dataclass(frozen=True)
+class Stability:
+    """A run of consecutive frames that must not change between neighbours above its stored baseline.
+
+    `count` frames start at the judged frame; `baseline` is the highest share of changed points, in percent, that
+    an accepted run showed for this scene.
+    """
+
+    count: int
+    threshold: int
+    baseline: float
+
+
+@dataclass(frozen=True)
 class Scene:
     id: str
     profile: str
@@ -60,6 +82,9 @@ class Scene:
     mode: str
     settings: Mapping[str, str]
     all_on: bool
+    frames: str
+    log: str
+    stability: Stability | None
     presences: tuple[Presence, ...]
 
 
@@ -97,8 +122,10 @@ def parse_catalog(raw: Mapping[str, Any]) -> Catalog:
     _only_known(raw, _CATALOG_KEYS, "catalog")
     merged = {**files.read_yaml(DEFAULT_CATALOG), **raw}
     frame = _integer(merged, "frame", 240, "catalog")
+    frames = _path_pattern(merged, "frames", DEFAULT_FRAMES, _FRAME_FIELDS, "catalog")
+    log = _path_pattern(merged, "log", DEFAULT_LOG, _LOG_FIELDS, "catalog")
     scenes = tuple(
-        _scene(item, frame, index) for index, item in enumerate(_list(merged, "scenes", "catalog"))
+        _scene(item, frame, frames, log, index) for index, item in enumerate(_list(merged, "scenes", "catalog"))
     )
     _check_scenes(scenes)
     return Catalog(
@@ -123,6 +150,11 @@ def _check_scenes(scenes: tuple[Scene, ...]) -> None:
                 f"scene id '{scene_id}' appears twice; ids name capture folders and must be unique"
             )
     for scene in scenes:
+        if scene.stability is not None and "frame" not in pattern_fields(scene.frames):
+            raise ConfigError(
+                f"scene '{scene.id}' has a stability check but its frames pattern has no '{{frame}}' placeholder, "
+                "so a run of frames cannot be found"
+            )
         for presence in scene.presences:
             if presence.target is not None and presence.target not in counts:
                 raise ConfigError(
@@ -130,7 +162,7 @@ def _check_scenes(scenes: tuple[Scene, ...]) -> None:
                 )
 
 
-def _scene(raw: Any, default_frame: int, index: int) -> Scene:
+def _scene(raw: Any, default_frame: int, default_frames: str, default_log: str, index: int) -> Scene:
     where = f"scenes[{index}]"
     if not isinstance(raw, dict):
         raise ConfigError(f"{where} must be a mapping with at least 'id'")
@@ -146,7 +178,26 @@ def _scene(raw: Any, default_frame: int, index: int) -> Scene:
         mode=_mode(raw.get("mode"), "block", where),
         settings={str(key): str(value) for key, value in _mapping(raw, "settings", where).items()},
         all_on=bool(raw.get("all_on", False)),
+        frames=_path_pattern(raw, "frames", default_frames, _FRAME_FIELDS, where),
+        log=_path_pattern(raw, "log", default_log, _LOG_FIELDS, where),
+        stability=_stability(raw.get("stability"), where),
         presences=tuple(_presence(item, where) for item in _list(raw, "presences", where)),
+    )
+
+
+def _stability(raw: Any, where: str) -> Stability | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, Mapping):
+        raise ConfigError(f"{where} needs a mapping for 'stability', got {raw!r}")
+    _only_known(raw, _STABILITY_KEYS, f"stability of {where}")
+    count = _integer(raw, "count", 3, f"stability of {where}")
+    if count < 2:
+        raise ConfigError(f"stability of {where} needs 'count' of 2 or more: a neighbour comparison needs two frames")
+    return Stability(
+        count=count,
+        threshold=_integer(raw, "threshold", 8, f"stability of {where}"),
+        baseline=_number(raw, "baseline", 0.0, f"stability of {where}"),
     )
 
 
@@ -253,6 +304,32 @@ def _folder_inside(raw: Mapping[str, Any], key: str) -> str:
     if not path.parts or path.is_absolute() or ".." in path.parts:
         raise ConfigError(f"catalog needs a folder inside the project for '{key}', got {raw.get(key)!r}")
     return str(path)
+
+
+def pattern_fields(pattern: str) -> frozenset[str]:
+    """The `{name}` placeholders a path pattern uses; the catalog validates a pattern before it is formatted."""
+    return frozenset(name for _, name, _, _ in Formatter().parse(pattern) if name is not None)
+
+
+def _path_pattern(
+    raw: Mapping[str, Any], key: str, default: str, allowed: frozenset[str], where: str
+) -> str:
+    value = raw.get(key, default)
+    if not isinstance(value, str) or not value:
+        raise ConfigError(f"{where} needs a non-empty text for '{key}', got {value!r}")
+    path = PurePosixPath(value)
+    if path.is_absolute() or ".." in path.parts:
+        raise ConfigError(f"{where} key '{key}' must be a pattern inside the captures folder, got {value!r}")
+    try:
+        unknown = pattern_fields(value) - allowed
+    except ValueError as error:
+        raise ConfigError(f"{where} key '{key}' is not a valid path pattern ({error})") from error
+    if unknown:
+        raise ConfigError(
+            f"{where} key '{key}' uses unknown placeholder(s) {', '.join(sorted(unknown))}; "
+            f"allowed: {', '.join(sorted(allowed))}"
+        )
+    return value
 
 
 def _only_known(raw: Mapping[str, Any], allowed: set[str], where: str) -> None:
