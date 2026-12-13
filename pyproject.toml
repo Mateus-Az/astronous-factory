@@ -14,7 +14,7 @@ authors = [{name = "Astronous Factory contributors"}]
 dependencies = ["PyYAML>=6.0"]
 
 [project.optional-dependencies]
-dev = ["ruff==0.14.0", "mypy==1.18.2", "types-PyYAML>=6.0"]
+dev = ["ruff==0.14.0", "mypy==2.4.1", "types-PyYAML>=6.0"]
 
 [project.urls]
 Homepage = "https://github.com/Mateus-Az/astronous-factory"
