@@ -652,6 +652,11 @@ class SettingsAndCliTest(PackCase):
         self.run_main("build", "task-a")
         self.assertLessEqual(size(self.pack_text()), 1500)
 
+    def test_package_has_main_entry_point_for_python_m(self) -> None:
+        import importlib.util
+
+        self.assertIsNotNone(importlib.util.find_spec("astronous.planning.context_pack.__main__"))
+
 
 if __name__ == "__main__":
     unittest.main()

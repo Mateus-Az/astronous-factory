@@ -24,7 +24,7 @@ file a link really points to, and a notes file or report that links outside its 
 ## Configuration
 Defaults are in `defaults.yaml`; override keys in `$ASTRONOUS_HOME/config/context_pack.yaml`. Path templates take `{home}` and `{id}`.
 A task is a mapping in `tasks_file` (`id`, `title`, `text`, `areas`, `criteria`, `risk`, `surfaces`, `state`, `predecessors`,
-`attempts`) or comes from `--input FILE`, which may also hold `workspace`, `base_sha`, `target_files`, `neighbors`, `lessons`,
+`attempts`) or sits under the `task:` key of `--input FILE`, which may also hold `workspace`, `base_sha`, `target_files`, `neighbors`, `lessons`,
 `messages`, `logs`. The path of `--input` is stored absolute, and a missing or non-mapping file is a configuration error.
 
 ```yaml
