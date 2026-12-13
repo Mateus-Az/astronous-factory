@@ -364,7 +364,7 @@ class QuotaSeriesTest(unittest.TestCase):
     def test_pace_uses_only_the_current_cycle_after_a_renewal(self) -> None:
         old = reading(NOW - 5 * HOUR, 95, resets_in_hours=-1.0)
         series = [old, reading(NOW - 2 * HOUR, 10), reading(NOW, 16)]
-        speed, source = quota.pace(series, NOW, self.rules)
+        speed, source = quota.pace(series, self.rules)
         self.assertEqual((speed, source), (3.0, "series"))
 
     def test_a_reading_of_an_earlier_cycle_is_ignored_even_without_a_big_fall(self) -> None:
@@ -373,16 +373,16 @@ class QuotaSeriesTest(unittest.TestCase):
             reading(NOW - 3 * HOUR, 10),
             reading(NOW, 16),
         ]
-        self.assertEqual(quota.pace(series, NOW, self.rules), (2.0, "series"))
+        self.assertEqual(quota.pace(series, self.rules), (2.0, "series"))
 
     def test_a_short_series_falls_back_to_the_average_since_the_window_opened(self) -> None:
         series = [reading(NOW - 600, 30, resets_in_hours=84), reading(NOW, 30, resets_in_hours=84)]
-        speed, source = quota.pace(series, NOW, self.rules)
+        speed, source = quota.pace(series, self.rules)
         self.assertEqual(source, "period_average")
         self.assertAlmostEqual(speed or 0, 30 / 84)
 
     def test_no_series_and_no_period_means_no_pace(self) -> None:
-        self.assertEqual(quota.pace([reading(NOW, 30, window="odd")], NOW, self.rules), (None, None))
+        self.assertEqual(quota.pace([reading(NOW, 30, window="odd")], self.rules), (None, None))
 
     def test_a_rise_is_shared_by_fresh_tokens_among_the_runs_active_in_between(self) -> None:
         light, heavy = make_run(None, start=NOW + 10, fresh=100), make_run(None, start=NOW + 20, fresh=300)
@@ -837,6 +837,122 @@ class ConcurrentWritersTest(unittest.TestCase):
             rival.join(5)
         kept = store.UsageStore(root / "home" / "usage").load_readings()
         self.assertEqual(["a", "b"], sorted(item.account for item in kept))
+
+
+class ReviewDefectsTest(unittest.TestCase):
+    def test_two_accounts_with_same_relative_log_keep_separate_runs_and_quota(self) -> None:
+        prices = PriceTable({"model-a": {"input": 1, "output": 1}})
+        calls = [
+            Call("agent-a", "acct-a", "web-shop", "model-a", None, NOW, Tokens(input=100), "agent-a/s.jsonl"),
+            Call(
+                "agent-a",
+                "acct-b",
+                "web-shop",
+                "model-a",
+                None,
+                NOW + 1,
+                Tokens(input=200),
+                "agent-a/s.jsonl",
+            ),
+        ]
+        built = runs.build_runs(calls, prices, {}, 600)
+        self.assertEqual(sorted(item.account for item in built), ["acct-a", "acct-b"])
+        merged = runs.merge_runs([built[0]], [built[1]])
+        self.assertEqual(sorted(item.account for item in merged), ["acct-a", "acct-b"])
+        readings = [
+            Reading(NOW - 10, "agent-a", "acct-a", "long", 10.0, NOW + 100 * HOUR, "test"),
+            Reading(NOW + 10, "agent-a", "acct-a", "long", 20.0, NOW + 100 * HOUR, "test"),
+        ]
+        attributed = {
+            item.account: item.quota_delta_pct for item in quota.attribute(merged, readings, "long")
+        }
+        self.assertAlmostEqual(attributed["acct-a"] or 0.0, 10.0)
+        self.assertIsNone(attributed["acct-b"])
+
+    def test_same_response_id_in_two_accounts_keeps_both_calls(self) -> None:
+        root = tmp_dir(self)
+        write_lines(root / "acct-a/s.jsonl", [reply("m1", NOW, 10)])
+        write_lines(root / "acct-b/s.jsonl", [reply("m1", NOW + 1, 20)])
+        calls, _ = collect(self, reply_source(root))
+        self.assertEqual(
+            sorted((item.account, item.tokens.output) for item in calls), [("acct-a", 10), ("acct-b", 20)]
+        )
+
+    def test_attribution_keeps_each_cycle_even_across_low_usage_renewals(self) -> None:
+        cycle_1_run = make_run(None, start=NOW - 20 * HOUR, fresh=100)
+        cycle_2_run = make_run(None, start=NOW - 5 * HOUR, fresh=100)
+        readings = [
+            Reading(NOW - 21 * HOUR, "p", "a", "long", 2.0, NOW - 10 * HOUR, "test"),
+            Reading(NOW - 19 * HOUR, "p", "a", "long", 8.0, NOW - 10 * HOUR, "test"),
+            Reading(NOW - 6 * HOUR, "p", "a", "long", 1.0, NOW + 150 * HOUR, "test"),
+            Reading(NOW - 4 * HOUR, "p", "a", "long", 6.0, NOW + 150 * HOUR, "test"),
+        ]
+        by_start = {
+            item.start: item.quota_delta_pct
+            for item in quota.attribute([cycle_1_run, cycle_2_run], readings, "long")
+        }
+        self.assertAlmostEqual(by_start[cycle_1_run.start] or 0.0, 6.0)
+        self.assertAlmostEqual(by_start[cycle_2_run.start] or 0.0, 5.0)
+
+    def test_symlink_leaving_source_root_is_ignored(self) -> None:
+        outer = tmp_dir(self)
+        root = outer / "logs"
+        secret = outer / "outside.jsonl"
+        write_lines(secret, [reply("secret", NOW, 99)])
+        (root / "acct").mkdir(parents=True)
+        (root / "acct/escape.jsonl").symlink_to(secret)
+        calls, _ = collect(self, reply_source(root))
+        self.assertEqual(calls, [])
+
+    def test_use_order_skips_account_exhausted_in_short_window(self) -> None:
+        rules = QuotaRules(window_hours={"short": 5, "long": 168}, main_window="long")
+        readings = [
+            reading(NOW, 100.0, 2.0, window="short", account="A"),
+            reading(NOW, 20.0, 10.0, window="long", account="A"),
+            reading(NOW, 10.0, 2.0, window="short", account="B"),
+            reading(NOW, 20.0, 50.0, window="long", account="B"),
+        ]
+        order = use_order(forecast(readings, [], rules, NOW), rules)
+        self.assertEqual([item["account"] for item in order], ["B"])
+
+    def test_forecast_status_is_not_ok_when_rounding_hides_imminent_ceiling(self) -> None:
+        rules = QuotaRules(ceilings={"p": 85}, window_hours={"long": 168})
+        series = [
+            reading(NOW - HOUR, 60.0, resets_in_hours=170 / 3600),
+            reading(NOW, 84.0, resets_in_hours=170 / 3600),
+        ]
+        result = forecast(series, [], rules, NOW)[0]
+        self.assertEqual(result.status, "critical")
+
+    def test_period_average_pace_uses_reading_time_not_current_clock(self) -> None:
+        rules = QuotaRules(window_hours={"short": 5})
+        window_start = NOW - 4 * HOUR
+        resets = window_start + 5 * HOUR
+        sample = Reading(NOW, "p", "a", "short", 40.0, resets, "test")
+        # Clock stepped back to 1 hour after window open: pace must still reflect 40% over 4 hours.
+        speed, source = quota.pace([sample], rules)
+        self.assertEqual(source, "period_average")
+        self.assertAlmostEqual(speed or 0.0, 10.0)
+
+    def test_attribute_scales_without_quadratic_scan(self) -> None:
+        run_list = [make_run(None, start=NOW + i * 100, fresh=100) for i in range(10_000)]
+        readings = [reading(NOW + i * 250, 1.0 + i * 0.01) for i in range(4000)]
+        started = time.process_time()
+        attributed = quota.attribute(run_list, readings, "long")
+        elapsed = time.process_time() - started
+        self.assertLess(elapsed, 0.45)
+        self.assertGreater(sum(1 for item in attributed if item.quota_delta_pct), 9000)
+
+    def test_build_runs_is_order_independent_and_merge_keeps_quota_share(self) -> None:
+        prices = PriceTable({"model-a": {"input": 1, "output": 1}})
+        pair = [call(NOW, task="beta", input=10), call(NOW, task="alpha", input=10)]
+        self.assertEqual(
+            runs.build_runs(pair, prices, {}, 600),
+            runs.build_runs(list(reversed(pair)), prices, {}, 600),
+        )
+        stored = [make_run(7.5, start=NOW, fresh=100)]
+        recollected = [make_run(None, start=NOW, fresh=100)]
+        self.assertEqual(runs.merge_runs(stored, recollected)[0].quota_delta_pct, 7.5)
 
 
 if __name__ == "__main__":

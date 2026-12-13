@@ -116,11 +116,14 @@ def lookup(document: Mapping[str, Any], path: str) -> Any:
 def read_source(spec: SourceSpec, since: float) -> tuple[list[Call], list[Reading]]:
     """Read every file of a source that changed since `since`, and return the calls and readings after it."""
     root = Path(spec.root).expanduser()
-    by_id: dict[str, Call] = {}
+    real_root = root.resolve()
+    by_id: dict[tuple[str, str], Call] = {}
     anonymous: list[Call] = []
     readings: list[Reading] = []
     needles = _needles(spec)
     for path in sorted(root.glob(spec.glob)):
+        if not path.resolve().is_relative_to(real_root):
+            continue
         modified = _modified(path)
         if modified is None or modified < since:
             continue
@@ -131,7 +134,7 @@ def read_source(spec: SourceSpec, since: float) -> tuple[list[Call], list[Readin
             if call_id is None:
                 anonymous.append(call)
             else:
-                by_id[call_id] = call
+                by_id[call.account, call_id] = call
         readings += scanner.readings
     calls = [call for call in (*by_id.values(), *anonymous) if call.at >= since]
     return calls, [reading for reading in readings if reading.read_at >= since]

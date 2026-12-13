@@ -5,8 +5,10 @@ Pure: no file is read here. Merging with earlier runs keeps repeated collections
 
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import replace
 from decimal import ROUND_HALF_UP, Decimal
 from itertools import pairwise
+from typing import Any
 
 from astronous.routing.usage.model import Call, Run, Tokens
 from astronous.routing.usage.pricing import PriceTable
@@ -22,10 +24,16 @@ def build_runs(
 
     A silence longer than `idle_gap_seconds` between two calls is not counted as working time.
     """
-    groups: dict[tuple[str, str, str, str | None], list[Call]] = defaultdict(list)
-    for call in sorted(calls, key=lambda item: item.at):
-        groups[(call.task, call.origin, call.model, call.effort)].append(call)
+    groups: dict[tuple[str, str, str, str, str, str | None], list[Call]] = defaultdict(list)
+    for call in sorted(calls, key=_call_order):
+        groups[(call.provider, call.account, call.task, call.origin, call.model, call.effort)].append(call)
     return [_summarize(group, prices, kinds, idle_gap_seconds) for group in groups.values()]
+
+
+def _call_order(call: Call) -> tuple[Any, ...]:
+    """Time first; ties are broken by every identifying field, so the input order never shows in the result."""
+    identity = (call.provider, call.account, call.task, call.origin, call.model, call.effort or "")
+    return (call.at, *identity, call.tokens.total)
 
 
 def merge_runs(stored: Iterable[Run], collected: Iterable[Run]) -> list[Run]:
@@ -34,10 +42,13 @@ def merge_runs(stored: Iterable[Run], collected: Iterable[Run]) -> list[Run]:
     for run in collected:
         known = merged.get(run.key)
         if known is None or run.tokens.total >= known.tokens.total:
-            merged[run.key] = run
-    return sorted(
-        merged.values(), key=lambda run: (run.start, run.task, run.origin, run.model, run.effort or "")
-    )
+            share = (
+                run.quota_delta_pct
+                if run.quota_delta_pct is not None or known is None
+                else known.quota_delta_pct
+            )
+            merged[run.key] = replace(run, quota_delta_pct=share)
+    return sorted(merged.values(), key=lambda run: (run.start, *run.key[:-1], run.effort or ""))
 
 
 def _summarize(

@@ -6,6 +6,7 @@ Pure: readings come in as values. Reading them from logs is `sources`; storing t
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import replace
+from heapq import heappop, heappush
 from itertools import groupby, pairwise
 
 from astronous.routing.usage.model import Reading, Run
@@ -61,10 +62,10 @@ def monotonic(series: Iterable[Reading]) -> list[Reading]:
     return kept
 
 
-def pace(series: list[Reading], now: float, rules: QuotaRules) -> tuple[float | None, str | None]:
+def pace(series: list[Reading], rules: QuotaRules) -> tuple[float | None, str | None]:
     """Return (percent per hour, where it came from) for the newest reading of `series`.
 
-    The recent series of the current cycle wins; without one, the average since the window opened.
+    The recent series of the current cycle wins; without one, the average from the window opening to the reading.
     """
     latest = series[-1]
     horizon = latest.read_at - rules.series_hours * 3600
@@ -75,7 +76,7 @@ def pace(series: list[Reading], now: float, rules: QuotaRules) -> tuple[float | 
             return (recent[-1].used_pct - recent[0].used_pct) / (seconds / 3600), "series"
     length = rules.window_hours.get(latest.window)
     if length and latest.resets_at and latest.used_pct > 0:
-        elapsed = now - (latest.resets_at - length * 3600)
+        elapsed = latest.read_at - (latest.resets_at - length * 3600)
         if elapsed > _MIN_PERIOD_SECONDS:
             return latest.used_pct / (elapsed / 3600), "period_average"
     return None, None
@@ -85,7 +86,7 @@ def attribute(runs: Iterable[Run], readings: Iterable[Reading], window: str) -> 
     """Set each run's quota share (approximate).
 
     The rise between two consecutive readings of an account is split among the runs of that account
-    that were active in between, in proportion to their fresh tokens.
+    that were active in between, in proportion to their fresh tokens. Each quota cycle is read on its own.
     """
     runs = list(runs)
     by_account: dict[tuple[str, str], list[Run]] = defaultdict(list)
@@ -95,20 +96,47 @@ def attribute(runs: Iterable[Run], readings: Iterable[Reading], window: str) -> 
     for reading in readings:
         if reading.window == window:
             series[(reading.provider, reading.account)].append(reading)
-    gains: dict[tuple[str, str, str, str | None], float] = defaultdict(float)
+    gains: dict[tuple[str, str, str, str, str, str | None], float] = defaultdict(float)
     for account, account_readings in series.items():
-        for before, after in pairwise(monotonic(account_readings)):
-            _share_rise(gains, by_account.get(account, []), before, after)
+        pairs = [pair for cycle in _cycles(account_readings) for pair in pairwise(monotonic(cycle))]
+        _share_rises(gains, by_account.get(account, []), pairs)
     return [replace(run, quota_delta_pct=gains.get(run.key, run.quota_delta_pct)) for run in runs]
 
 
-def _share_rise(
-    gains: dict[tuple[str, str, str, str | None], float], runs: list[Run], before: Reading, after: Reading
+def _cycles(readings: Iterable[Reading]) -> list[list[Reading]]:
+    """Split readings, oldest first, where the announced renewal moment changes."""
+    cycles: list[list[Reading]] = []
+    for reading in sorted(readings, key=lambda item: (item.read_at, item.used_pct)):
+        if cycles and same_cycle(cycles[-1][-1], reading):
+            cycles[-1].append(reading)
+        else:
+            cycles.append([reading])
+    return cycles
+
+
+def _share_rises(
+    gains: dict[tuple[str, str, str, str, str, str | None], float],
+    runs: list[Run],
+    pairs: Iterable[tuple[Reading, Reading]],
 ) -> None:
-    rise = after.used_pct - before.used_pct
-    if rise <= 0 or not same_cycle(before, after):
-        return
-    active = [run for run in runs if run.start < after.read_at and run.end >= before.read_at]
+    """Share each rise among the runs active in it. Pairs come oldest first, so a run that ended never returns."""
+    waiting = sorted(runs, key=lambda run: run.start)
+    active: list[tuple[float, int, Run]] = []
+    taken = 0
+    for before, after in pairs:
+        while taken < len(waiting) and waiting[taken].start < after.read_at:
+            heappush(active, (waiting[taken].end, taken, waiting[taken]))
+            taken += 1
+        while active and active[0][0] < before.read_at:
+            heappop(active)
+        rise = after.used_pct - before.used_pct
+        if rise > 0 and same_cycle(before, after):
+            _split(gains, [run for _, _, run in active], rise)
+
+
+def _split(
+    gains: dict[tuple[str, str, str, str, str, str | None], float], active: list[Run], rise: float
+) -> None:
     weights = {run.key: run.tokens.fresh + 1 for run in active}
     total = sum(weights.values())
     for run in active:

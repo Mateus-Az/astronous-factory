@@ -81,8 +81,8 @@ class Run:
     """Approximate share of the quota this run used; None when never measured."""
 
     @property
-    def key(self) -> tuple[str, str, str, str | None]:
-        return (self.task, self.origin, self.model, self.effort)
+    def key(self) -> tuple[str, str, str, str, str, str | None]:
+        return (self.provider, self.account, self.task, self.origin, self.model, self.effort)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

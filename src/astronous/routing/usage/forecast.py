@@ -79,9 +79,14 @@ def use_order(forecasts: Sequence[AccountForecast], rules: QuotaRules) -> list[d
 
     Roomy accounts come first, the one that renews soonest at the head, because its leftover is lost
     at renewal. Accounts with little room follow, then accounts that are unknown. Accounts that are
-    critical or exhausted are left out.
+    critical or exhausted in any window, not only the main one, are left out.
     """
-    eligible = [item for item in forecasts if item.window == rules.main_window and item.status in ORDERABLE]
+    blocked = {(item.provider, item.account) for item in forecasts if item.status not in ORDERABLE}
+    eligible = [
+        item
+        for item in forecasts
+        if item.window == rules.main_window and (item.provider, item.account) not in blocked
+    ]
     ranked = sorted(eligible, key=lambda item: (_order_key(item, rules), item.provider, item.account))
     return [{"provider": item.provider, "account": item.account} for item in ranked]
 
@@ -123,8 +128,10 @@ def _with_prediction(
 ) -> AccountForecast:
     latest = series[-1]
     headroom = max(0.0, base.ceiling_pct - latest.used_pct)
-    hours_to_renewal = round((latest.resets_at - now) / 3600, 1) if latest.resets_at else None
-    speed, source = pace(series, now, rules)
+    raw_renewal = (latest.resets_at - now) / 3600 if latest.resets_at else None
+    hours_to_renewal = None if raw_renewal is None else round(raw_renewal, 1)
+    speed, source = pace(series, rules)
+    raw_ceiling = headroom / speed if speed else None
     p50, p75 = median(shares), upper_quartile(shares)
     prediction = replace(
         base,
@@ -132,13 +139,13 @@ def _with_prediction(
         pace_pct_per_hour=speed and round(speed, 3),
         pace_source=source,
         allowed_pace_pct_per_hour=_allowed_pace(headroom, hours_to_renewal),
-        hours_to_ceiling=round(headroom / speed, 2) if speed else None,
+        hours_to_ceiling=round(raw_ceiling, 2) if raw_ceiling is not None else None,
         run_pct_p50=p50,
         run_pct_p75=p75,
         runs_left_p50=int(headroom // p50) if p50 else None,
         runs_left_p75=int(headroom // p75) if p75 else None,
     )
-    return replace(prediction, status=_status(prediction, rules))
+    return replace(prediction, status=_status(prediction, rules, (raw_ceiling, raw_renewal)))
 
 
 def _allowed_pace(headroom: float, hours_to_renewal: float | None) -> float | None:
@@ -147,15 +154,17 @@ def _allowed_pace(headroom: float, hours_to_renewal: float | None) -> float | No
     return round(headroom / hours_to_renewal, 3)
 
 
-def _status(item: AccountForecast, rules: QuotaRules) -> str:
+def _status(item: AccountForecast, rules: QuotaRules, hours: tuple[float | None, float | None]) -> str:
+    """`hours` holds the unrounded hours to the ceiling and to the renewal: rounding must not hide a close call."""
+    to_ceiling, to_renewal = hours
     if item.used_pct is not None and item.used_pct >= item.ceiling_pct:
         return "exhausted"
-    if item.hours_to_ceiling is None:
+    if to_ceiling is None:
         return "unknown"
-    if item.hours_to_renewal is not None and item.hours_to_ceiling >= item.hours_to_renewal:
+    if to_renewal is not None and to_ceiling >= to_renewal:
         return "ok"
     few_runs = item.runs_left_p50 is not None and item.runs_left_p50 < rules.critical_runs
-    return "critical" if item.hours_to_ceiling < rules.critical_hours or few_runs else "watch"
+    return "critical" if to_ceiling < rules.critical_hours or few_runs else "watch"
 
 
 def _order_key(item: AccountForecast, rules: QuotaRules) -> tuple[int, float, float]:
