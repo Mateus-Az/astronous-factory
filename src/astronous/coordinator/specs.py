@@ -120,6 +120,7 @@ def _input(assignment: Assignment) -> dict[str, Any]:
         "text": plan.get("text", ""),
         "done_when": plan.get("done_when", ""),
         "areas": list(subject.state["areas"]),
+        "risk": subject.state.get("risk", ""),
         "round": subject.round,
         "findings": list(subject.record.get("feedback", ())),
     }

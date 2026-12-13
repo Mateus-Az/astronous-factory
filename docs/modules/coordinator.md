@@ -41,7 +41,7 @@ it, and Git, builds and captures are jobs.
 | Secret | Routes |
 |---|---|
 | worker | `POST machines/{id}/join`, `claim`, `sync`; `PUT evidence/{sha256}` |
-| operator | `requests` (create, list, show, `explain`, `cancel`); `questions` (list, `answer`); `accounts/{id}/pause`, `resume`; `machines/{id}/drain`, `resume`; `config/reload`; `flows/{hash}/activate`; `status`; `events`; `GET evidence/{sha256}` (the file as it was stored) |
+| operator | `requests` (create, list, show, `explain`, `replay`, `cancel`); `questions` (list, `answer`); `accounts/{id}/pause`, `resume`; `machines/{id}/drain`, `resume`; `config/reload`; `flows/{hash}/activate`; `status`; `events`; `GET evidence/{sha256}` (the file as it was stored) |
 
 Neither secret opens a route of the other. `GET /health` needs none. A call with `Origin`, or with a `Host` that is not configured, is
 refused. A refusal is `{"error": {"code", "message", "fix"}}`. A worker may report only facts it can see, such as `git.merged`; an
@@ -62,7 +62,7 @@ person activates it, also across a restart.
 
 - The role of a reviewer does not reach `model_policy`: all reviewers of a project share one choice of model.
 - `model_policy` gets no measured history yet, so its default matrix and rules decide. Accounts have no ceiling or reserve for urgent work.
-- Not produced yet: `collision.open`, `flow.problem`, a deadline for messages. The observe mode of the engine is not wired.
+- Not produced yet: `collision.open`, a deadline for messages. The observe mode of the engine is not wired.
 - Leftovers are remembered for one machine at a time; machines and accounts follow the flow of the first project that watches them.
 - Journal and decisions are removed after 14 days, evidence 30 days after its work ended. Both are constants.
 - Agents under the same system user can read the secret files. Run them as another user to make approvals proof.

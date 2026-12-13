@@ -21,8 +21,13 @@ def read_active_flows(change: Change, configuration: Configuration) -> dict[str,
         if active == configured.hash:
             flows[project.name] = configured
         else:
-            flows[project.name] = parse_flow(_read_meta(change.connection, f"flow_source/{active}"))
+            flows[project.name] = read_flow(change.connection, active)
     return flows
+
+
+def read_flow(connection: sqlite3.Connection, flow_hash: str) -> Flow:
+    """Return a flow that was active once, also after its file changed."""
+    return parse_flow(_read_meta(connection, f"flow_source/{flow_hash}"))
 
 
 def activate_flow(change: Change, configuration: Configuration, flow_hash: str) -> list[str]:

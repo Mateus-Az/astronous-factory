@@ -2,16 +2,15 @@
 
 import hashlib
 import io
+import json
 import unittest
+import zlib
 from typing import Any
 
 from astronous.coordinator.api import Role
 from astronous.coordinator.ledger import read_record
-from astronous.coordinator.planning import Decision, repeat
-from astronous.engine.records import decode_facts, decode_state, encode
 from tests.unit.test_coordinator_world import (
     BASE,
-    FLOW,
     GRACE,
     LEASE,
     Worker,
@@ -113,18 +112,26 @@ class WholePathTest(WorldTest):
         rules = [item["rule"] for item in self.world.ask("GET", "requests/cart/explain")["items"]]
         for rule in ("R6", "R7", "R16", "R15", "R17", "R20"):
             self.assertIn(rule, rules)
-        repeated = 0
-        for row in self.world.rows("SELECT id FROM journal"):
-            with self.world.runtime.store.database.read() as connection:
-                record = read_record(connection, row["id"])
-            for item in record["decisions"]:
-                state = decode_state(encode({"subjects": [item["subject"]], "reserved": item["reserved"]}))
-                decision = Decision(
-                    state.subjects[0], item["flow"], state.reserved, decode_facts(encode(item["facts"])), ()
-                )
-                self.assertEqual(encode(repeat(decision, FLOW, record["now"])), encode(item["actions"]))
-                repeated += 1
-        self.assertGreater(repeated, 10)
+        replayed = self.world.ask("GET", "requests/cart/replay")["items"]
+        self.assertEqual(len(replayed), len({(item["id"], item["subject"]) for item in replayed}))
+        self.assertGreater(len(replayed), 10)
+        self.assertTrue(all(item["same"] for item in replayed), replayed)
+
+    def test_replay_tells_a_decision_that_its_facts_do_not_give(self) -> None:
+        self.reach_approval()
+        (row,) = self.world.rows("SELECT min(journal_id) AS id FROM decisions WHERE subject = 'request/cart'")
+        with self.world.runtime.store.database.read() as connection:
+            record = read_record(connection, row["id"])
+        (decision,) = (item for item in record["decisions"] if item["subject"]["id"] == "cart")
+        decision["actions"][0]["reason"] = "invented"
+        blob = zlib.compress(json.dumps(record).encode())
+        self.world.runtime.store.change(
+            lambda change: change.connection.execute(
+                "UPDATE journal SET record = ? WHERE id = ?", (blob, row["id"])
+            )
+        )
+        replayed = self.world.ask("GET", "requests/cart/replay")["items"]
+        self.assertEqual([item["id"] for item in replayed if not item["same"]], [row["id"]])
 
     def test_answer_is_bound_to_the_commit_shown(self) -> None:
         batch = self.reach_approval()

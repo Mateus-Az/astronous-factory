@@ -141,6 +141,22 @@ class ReloadTest(ConfiguredWorldTest):
         self.world.ask("POST", f"flows/{new}/activate", {"by": "owner"})
         self.assertEqual(self.world.runtime.active.flows["web-shop"].limits.reworks, 1)
 
+    def test_a_changed_flow_that_nobody_activated_is_told_once(self) -> None:
+        self.world.run()
+        self.assertEqual(self.flow_alerts(), [])
+        self.document["flows"]["quick"] = {"extends": "standard", "limits": {"reworks": 1}}
+        self.document["projects"]["web-shop"]["flow"] = "quick"
+        for _ in range(2):
+            self.assertEqual(self.reload().status, 200)
+            self.world.run()
+        (alert,) = self.flow_alerts()
+        self.assertEqual((alert["rule"], alert["subject"]), ("W8", "flow/web-shop"))
+        self.assertIn("astronous activate quick", alert["reason"])
+
+    def flow_alerts(self) -> list[dict[str, Any]]:
+        items: list[dict[str, Any]] = self.world.ask("GET", "events", wait_s="0")["items"]
+        return [item for item in items if item["rule"] == "W8"]
+
     def test_flow_without_the_stage_of_open_work_is_not_activated(self) -> None:
         self.world.request("one")
         self.world.run()

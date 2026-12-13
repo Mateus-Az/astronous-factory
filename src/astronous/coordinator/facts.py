@@ -73,6 +73,7 @@ class FactReader:
             "message.overdue": self._message_overdue,
             "machine.idle": self._idle_machine,
             "quota.exhausted": self._exhausted_quota,
+            "flow.problem": self._flow_problem,
         }
 
     def _known(self, value: object, basis: str = "", reason: str = "") -> Fact:
@@ -138,6 +139,15 @@ class FactReader:
     def _ready_batch(self, subject: str) -> Fact:
         project = subject.partition("/")[2]
         return ready_batch(self.connection, project, self.flows[project], self.train, self.now)
+
+    def _flow_problem(self, subject: str) -> Fact:
+        """Say that the flow in the file is not the one that decides; each new flow is one episode."""
+        project = subject.partition("/")[2]
+        name = self.configuration.projects[project].flow
+        configured = self.configuration.flows[name]
+        if configured.hash == self.flows[project].hash:
+            return self._known("", configured.hash)
+        return self._known(f"{name} changed; `astronous activate {name}` lets it decide", configured.hash)
 
     def _message_overdue(self, subject: str) -> Fact:
         query = (

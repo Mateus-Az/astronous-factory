@@ -13,6 +13,7 @@ from astronous.coordinator.capacity import all_limits
 from astronous.coordinator.errors import RefusalError, invalid, not_found
 from astronous.coordinator.jobs import UNTIL_A_PERSON
 from astronous.coordinator.people import Answer, answer
+from astronous.coordinator.replay import replay
 from astronous.coordinator.runtime import Runtime
 from astronous.coordinator.snapshot import read_fleet
 from astronous.coordinator.store import Change
@@ -31,6 +32,7 @@ class OperatorRoutes:
             ("GET", "/v1/requests", self.list_requests),
             ("GET", "/v1/requests/{request}", self.show_request),
             ("GET", "/v1/requests/{request}/explain", self.explain),
+            ("GET", "/v1/requests/{request}/replay", self.replay),
             ("POST", "/v1/requests/{request}/cancel", self.cancel_request),
             ("GET", "/v1/questions", self.list_questions),
             ("POST", "/v1/questions/{question}/answer", self.answer),
@@ -73,6 +75,9 @@ class OperatorRoutes:
 
     def explain(self, call: Call, request: str) -> Reply:
         return Reply(200, self._read(queries.explain, request))
+
+    def replay(self, call: Call, request: str) -> Reply:
+        return Reply(200, self._read(replay, request))
 
     def cancel_request(self, call: Call, request: str) -> Reply:
         version, reason = call.body.get("version"), read_text(call.body, "reason")

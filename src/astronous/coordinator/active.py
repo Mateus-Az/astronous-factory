@@ -15,6 +15,9 @@ from astronous.quality.merge_train.settings import Settings as TrainSettings
 from astronous.quality.merge_train.settings import parse_settings as parse_train
 from astronous.routing.model_policy import Policy
 
+_OF_A_PROJECT = ("repository", "flow")
+"""What is watched once per project, under its name."""
+
 
 @dataclass(frozen=True)
 class Active:
@@ -34,7 +37,7 @@ class Active:
     def project_of(self, watched: str) -> str:
         """Return the project whose flow watches something that is not a request or a batch; empty when none does."""
         kind, _, name = watched.partition("/")
-        if kind == "repository":
+        if kind in _OF_A_PROJECT:
             return name
         # LIMIT: machines and accounts follow the flow of the first project that watches them.
         return next((project for project, flow in sorted(self.flows.items()) if kind in flow.subjects), "")
@@ -50,7 +53,12 @@ class Active:
             if WATCHING in subject_flow.stages
             for name in names.get(kind, ())
         }
-        found |= {f"repository/{name}" for name, flow in self.flows.items() if "repository" in flow.subjects}
+        found |= {
+            f"{kind}/{name}"
+            for name, flow in self.flows.items()
+            for kind in _OF_A_PROJECT
+            if kind in flow.subjects
+        }
         return sorted(found)
 
 

@@ -93,11 +93,6 @@ def decide_in_order(
     return decisions
 
 
-def repeat(decision: Decision, flow: Flow, now: float) -> tuple[Action, ...]:
-    """Decide again from a record; the answer must be the one that was recorded."""
-    return tuple(decide(flow, State((decision.subject,), decision.reserved), decision.facts, now))
-
-
 def in_turn(dues: Iterable[Due], in_use: Mapping[str, int], weights: Mapping[str, int]) -> list[Due]:
     """Sort by who gets the next place."""
     found = {due.subject.key: due for due in dues}
