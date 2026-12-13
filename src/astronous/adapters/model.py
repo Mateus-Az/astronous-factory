@@ -116,7 +116,9 @@ class Assignment:
 
 def allows(allowed_commands: Sequence[str] | None, command: str) -> bool:
     """Tell whether an allow-list of command prefixes lets a command line run; None limits nothing."""
-    return allowed_commands is None or any(f"{command} ".startswith(f"{entry} ") for entry in allowed_commands)
+    return allowed_commands is None or any(
+        f"{command} ".startswith(f"{entry} ") for entry in allowed_commands
+    )
 
 
 def parse_definition(name: str, settings: Mapping[str, Any]) -> AdapterDefinition:
@@ -194,7 +196,9 @@ def _command(value: Any) -> tuple[str, ...]:
 
 def _prefixes(value: Any) -> tuple[str, ...]:
     if not isinstance(value, list) or not all(isinstance(item, str) and item.strip() for item in value):
-        raise ConfigError("must be a list of command prefixes, such as [git, npm run]; [] when it may run none")
+        raise ConfigError(
+            "must be a list of command prefixes, such as [git, npm run]; [] when it may run none"
+        )
     return tuple(item.strip() for item in value)
 
 

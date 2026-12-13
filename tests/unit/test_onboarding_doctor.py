@@ -62,7 +62,9 @@ class DoctorTest(unittest.TestCase):
         allowed = re.findall("`(.+?)`", blocked.fix)
         self.assertEqual(len(allowed), 2)
         entries = json.dumps(["git", *allowed])
-        fixed = self.checks(world.FakeHost(), f"adapters:\n  a: {{start: [x], allowed_commands: {entries}}}\n")
+        fixed = self.checks(
+            world.FakeHost(), f"adapters:\n  a: {{start: [x], allowed_commands: {entries}}}\n"
+        )
         self.assertEqual(fixed["commands:a"].status, "ok")
 
     def test_without_a_configuration_known_agent_programs_are_looked_for(self) -> None:
