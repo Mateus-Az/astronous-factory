@@ -230,7 +230,12 @@ def _check_escalation(flow: Flow, subject: SubjectFlow) -> None:
     Arriving there is what stops a circle, and leaving it starts the count of moves again.
     """
     stage = subject.stages[subject.escalation]
-    for rule in stage.rules:
+    restarts = (
+        rule
+        for rule in subject.always
+        if stage.name not in rule.excluded and rule.to and not subject.stages[rule.to].ended
+    )
+    for rule in (*stage.rules, *restarts):
         answered = any(
             flow.facts[condition.fact].collector == "answers" and condition.operator is not Operator.ABSENT
             for condition in rule.when

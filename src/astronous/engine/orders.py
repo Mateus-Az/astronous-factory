@@ -104,13 +104,17 @@ def next_try(situation: Situation, job: Job) -> int | Blocked | Exhausted:
     is_move = job.slot.startswith(f"{ActionKind.MOVE}:")
     allowed = limits.attempts if is_move else situation.stage.attempts or limits.attempts
     cause = tries[0].reason or f"{tries[0].status} without a result"
-    # A closed provider already says when to come back, and `places` avoids it until then.
+    # A closed provider already says when to come back, and `places` avoids its offer until then.
     spent = sum(not _was_turned_away(work) for work in tries)
     if spent >= allowed:
         return Exhausted(f"{job.slot} was tried {spent} time(s): {cause}", is_move)
     if _was_turned_away(tries[0]):
+        # Work without an offer, such as a merge, has nowhere else to go until then.
+        if not tries[0].offer and tries[0].not_before > situation.now:
+            return Blocked(f"{job.slot} accepts no work yet: {cause}", tries[0].not_before)
         return tries[0].number + 1
-    delay = min(limits.retry_first * 2 ** (spent - 1), limits.retry_max)
+    # Doubling without an end would not fit in a number; far before that, `retry_max` rules.
+    delay = min(limits.retry_first * 2 ** min(spent - 1, 64), limits.retry_max)
     # An end further ahead than the delay means that the clock was set back; waiting for it could take days.
     if abs(situation.now - tries[0].ended_at) < delay:
         return Blocked(f"{job.slot} waits before the next try: {cause}", tries[0].ended_at + delay)

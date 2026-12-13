@@ -15,7 +15,7 @@ from astronous.engine.situation import Capacity, Situation, applicable_rules, su
 from astronous.engine.steps import apply_rule, close_lost, move, stop
 from astronous.engine.subjects import State
 
-DECISION_VERSION = "1"
+DECISION_VERSION = "2"
 """Raise it when the same input may give another answer, so that a replay can tell why it differs."""
 
 _EXHAUSTED = Rule("exhausted")
@@ -32,7 +32,7 @@ def decide(flow: Flow, state: State, facts: Mapping[str, Fact], now: float) -> l
         facts: What was collected for `required_facts` and `required_limits`. A missing key counts as unknown.
         now: Seconds since the epoch.
     """
-    capacity = Capacity(flow.facts[LIMIT], dict(state.reserved), facts, now)
+    capacity = Capacity(flow.facts[LIMIT], state.reserved, facts, now)
     actions: list[Action] = []
     for subject in sorted(state.subjects, key=lambda subject: subject.order):
         situation = Situation(flow, subject, facts, now, capacity)

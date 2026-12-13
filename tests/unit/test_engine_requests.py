@@ -3,14 +3,18 @@
 import subprocess
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 from astronous.engine.actions import Action, ActionKind, OutcomeStatus
 from astronous.engine.requests import Plan, RequestMover, to_subject
+from astronous.engine.state.evidence import Evidence
 from astronous.engine.state.store import RequestStore
 from astronous.engine.state.tracker import NewRequest, Tracker
 from astronous.engine.state.transitions import Order
 from tests.unit.engine_world import NOW, SETTINGS, World
+
+COMMIT = "a" * 40
 
 
 def move_action(entry: int, to: str, commit: str) -> Action:
@@ -42,6 +46,21 @@ class MoverTest(unittest.TestCase):
         self.world.commit_on("r-1", "b" * 40)
         self.assertEqual(self.mover.perform(move_action(1, "build", "a" * 40)).status, OutcomeStatus.STALE)
         self.assertEqual(self.world.requests["r-1"].stage, "queue")
+
+    def test_move_decided_before_a_concurrent_one_is_stale(self) -> None:
+        self.world.commit_on("r-1", COMMIT)
+        self.world.requests["r-1"] = replace(self.world.requests["r-1"], stage="gate")
+        facts = {"gate.result": {"value": "passed", "evidence": "request:r-1", "reason": ""}}
+        action = replace(move_action(1, "batch", COMMIT), arguments={"commit": COMMIT, "facts": facts})
+
+        def read(name: str) -> Evidence:
+            evidence = self.world.read_evidence(name)
+            self.world.move("r-1", Order("review", "review needed", (evidence,)))
+            return evidence
+
+        outcome = replace(self.mover, read_evidence=read).perform(action)
+        self.assertEqual(outcome.status, OutcomeStatus.STALE)
+        self.assertEqual(self.world.requests["r-1"].stage, "review")
 
     def test_move_the_state_refuses_fails_with_its_reason(self) -> None:
         outcome = self.mover.perform(move_action(1, "review", ""))
@@ -104,6 +123,11 @@ class GitTest(unittest.TestCase):
         self.commit("another change")
         self.assertEqual(self.mover.perform(move_action(6, "gate", seen)).status, OutcomeStatus.DONE)
         self.assertEqual(self.load("r-1").stage, "gate")
+
+    def test_cancellation_does_not_wait_for_a_commit_nobody_recorded(self) -> None:
+        seen = self.head()
+        self.commit("still working")
+        self.assertEqual(self.mover.perform(move_action(1, "cancelled", seen)).status, OutcomeStatus.DONE)
 
     def head(self) -> str:
         return self.load("r-1").branch.commit

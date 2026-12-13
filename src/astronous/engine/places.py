@@ -37,8 +37,11 @@ def find_place(situation: Situation, rule: Rule, tries: Sequence[Work]) -> Block
 
 def _is_complete(offer: JsonValue) -> TypeGuard[Mapping[str, Any]]:
     """Tell whether an offer says what it uses; taking one that does not would pass every limit."""
-    uses = offer.get("uses") if isinstance(offer, Mapping) and "id" in offer else None
-    if not isinstance(uses, Mapping):
+    if not isinstance(offer, Mapping) or not isinstance(offer.get("id"), str) or not offer["id"]:
+        return False
+    uses = offer.get("uses")
+    # `obstacle` answers with an empty name when nothing is in the way, so no resource may have one.
+    if not isinstance(uses, Mapping) or "" in uses:
         return False
     return all(type(count) is int and count >= 0 for count in uses.values())
 

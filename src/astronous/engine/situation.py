@@ -1,7 +1,7 @@
 """One subject, its facts and the free capacity, as the rules of one decision see them. Orders nothing."""
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from astronous.engine.actions import PLACED
 from astronous.engine.facts import (
@@ -18,6 +18,7 @@ from astronous.engine.facts import (
     shared_key,
 )
 from astronous.engine.flow import Flow, Rule, Stage, SubjectFlow
+from astronous.engine.records import encode
 from astronous.engine.subjects import Subject
 
 AREA = "area:"
@@ -29,21 +30,24 @@ class Capacity:
     """Free capacity during one decision. Reserving here keeps two subjects from taking the same place."""
 
     definition: FactDefinition
-    reserved: dict[str, int]
+    reserved: Mapping[str, int]
     facts: Mapping[str, Fact]
     now: float
+    planned: dict[str, int] = field(default_factory=dict)
+    """Taken by this decision. Kept apart, so that `reserved`, which covers every agent, is never copied."""
 
     def obstacle(self, uses: Mapping[str, int]) -> tuple[str, str]:
         """Return the first resource without room and the reason, or two empty texts."""
         for resource, count in sorted(uses.items()):
             limit, reason = self._limit(resource)
-            if self.reserved.get(resource, 0) + count > limit:
+            used = self.reserved.get(resource, 0) + self.planned.get(resource, 0)
+            if used + count > limit:
                 return resource, reason or f"{resource} is full ({limit:g})"
         return "", ""
 
     def reserve(self, uses: Mapping[str, int]) -> None:
         for resource, count in uses.items():
-            self.reserved[resource] = self.reserved.get(resource, 0) + count
+            self.planned[resource] = self.planned.get(resource, 0) + count
 
     def _limit(self, resource: str) -> tuple[float, str]:
         # LIMIT: areas match by exact name; "ui" does not block "ui/menu". The plan must use one level of naming.
@@ -81,11 +85,15 @@ class Situation:
         return self._settled[name]
 
     def items(self, name: str) -> tuple[str, ...]:
-        """Return a list fact as names, sorted; empty unless it is known."""
+        """Return a list fact as names, sorted and once each; empty unless it is known."""
         fact = self.read(name)
         if fact.status is not FactStatus.KNOWN or not isinstance(fact.value, list):
             return ()
-        return tuple(sorted(str(item) for item in fact.value))
+        return tuple(sorted({str(item) for item in fact.value}))
+
+    def sort_items(self, name: str) -> None:
+        """Read a list fact as `items` from now on, so that its first order changes neither reason nor evidence."""
+        self._settled[name] = replace(self.read(name), value=list(self.items(name)))
 
     def offers(self, job: str) -> Fact:
         collected = self.facts.get(shared_key(OFFERS, job, self.subject.profile))
@@ -129,8 +137,12 @@ class Situation:
 
     def _describe(self, condition: Condition) -> str:
         fact = self.read(condition.fact)
-        text = f"{condition.fact} is {fact.value if fact.status is FactStatus.KNOWN else fact.status}"
-        return f"{text} ({fact.reason})" if fact.reason else text
+        # Encoded, because a mapping inside a list comes back from the journal with its keys in another order.
+        value = encode(fact.value) if isinstance(fact.value, list) else fact.value
+        text = f"{condition.fact} is {value if fact.status is FactStatus.KNOWN else fact.status}"
+        # The first line says why; what may follow is the output of a check, which is for the next builder.
+        reason = fact.reason.partition("\n")[0]
+        return f"{text} ({reason})" if reason else text
 
     def _bases(self, definition: FactDefinition) -> frozenset[str] | None:
         subject = self.subject

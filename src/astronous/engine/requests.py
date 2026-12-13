@@ -13,7 +13,7 @@ from astronous.engine.actions import Action, Outcome, OutcomeStatus
 from astronous.engine.state.evidence import Evidence
 from astronous.engine.state.model import Request
 from astronous.engine.state.settings import Settings
-from astronous.engine.state.transitions import Order
+from astronous.engine.state.transitions import Order, StaleOrderError
 from astronous.engine.subjects import Subject
 
 KIND = "request"
@@ -85,6 +85,8 @@ class RequestMover:
             return self._outcome(action, request, OutcomeStatus.STALE)
         try:
             self._move(action, request)
+        except StaleOrderError as error:
+            return Outcome(action.key, OutcomeStatus.STALE, self.clock(), str(error))
         except StateError as error:
             return Outcome(action.key, OutcomeStatus.FAILED, self.clock(), str(error))
         return self.find(action) or Outcome(
@@ -100,7 +102,8 @@ class RequestMover:
             return
         names = _evidence_names(action) if action.to in stage.verdict_for else []
         evidence = tuple(self.read_evidence(name) for name in names)
-        self.tracker.move(request.id, Order(action.to, action.reason, evidence))
+        order = Order(action.to, action.reason, evidence, action.entry, request.branch.commit)
+        self.tracker.move(request.id, order)
 
     def _outcome(self, action: Action, request: Request, status: OutcomeStatus) -> Outcome:
         reason = f"{request.id} is in {request.stage} at commit {request.branch.commit or 'none'}"

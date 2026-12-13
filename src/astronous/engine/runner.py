@@ -38,7 +38,7 @@ class Runner:
         self._clock = clock
         self._schedule = Schedule()
         self._unsettled_since: dict[str, float] = {}
-        self._schedule.add(ports.subjects.open_keys())
+        self._schedule.add(sorted(ports.subjects.open_keys()))
 
     def cycle(self) -> tuple[Action, ...]:
         """Look once at the subjects that are due and return what was decided about them."""
@@ -75,7 +75,7 @@ class Runner:
         if outcome.status is OutcomeStatus.UNKNOWN:
             self._unsettled_since[outcome.key] = self._clock()
         self._schedule.freed(closed.freed)
-        self._schedule.add([closed.subject, *outcome.touched])
+        self._schedule.add([closed.subject, *sorted(outcome.touched)])
         return True
 
     def changed(self, fact_keys: Iterable[str]) -> None:
@@ -84,7 +84,7 @@ class Runner:
 
     def wake(self, subjects: Iterable[str]) -> None:
         """Receive new subjects, or ones that somebody moved outside the engine."""
-        self._schedule.add(subjects)
+        self._schedule.add(sorted(subjects))
 
     def renew(self, machine: str, lease_until: float) -> int:
         """Receive the heartbeat of a machine, which covers all its work."""
@@ -101,7 +101,10 @@ class Runner:
 
     def _perform_late(self, action: Action) -> Outcome:
         """Perform an order that waited, unless what it was about changed or somebody asked to stop it."""
-        if action.kind in (ActionKind.MOVE, ActionKind.CLOSE_WORK):
+        if action.kind in (ActionKind.MERGE, ActionKind.CLOSE_WORK, ActionKind.CLEAN_UP):
+            # An approval, a base, a lease or an owner may have changed meanwhile, so the rule is read again.
+            return Outcome(action.key, OutcomeStatus.STALE, self._clock(), "interrupted; decided again")
+        if action.kind is ActionKind.MOVE:
             return self._perform(action)
         try:
             subjects = self._journal.attach(self._ports.subjects.load([action.subject])).subjects

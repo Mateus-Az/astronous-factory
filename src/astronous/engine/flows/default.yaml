@@ -98,6 +98,12 @@ request:
       on_exhausted: escalated
       rules:
         - {id: R13, when: [[gate.result, ==, failed]], to: rework}
+        - id: R30 # the same commit was judged before: its verdict still counts
+          when: [[gate.result, ==, passed], [review.missing, ==, []], [review.result, ==, changes]]
+          to: rework
+        - id: R31
+          when: [[gate.result, ==, passed], [review.missing, ==, []], [review.result, ==, unsure]]
+          to: escalated
         - {id: R14, when: [[gate.result, ==, passed], [review.missing, ==, []]], to: batch}
         - {id: R15, when: [[gate.result, ==, passed]], to: review}
         - {id: R16, when: [[gate.result, absent]], do: run, job: gate}
@@ -106,6 +112,7 @@ request:
       attempts: 2
       on_exhausted: escalated
       rules:
+        - {id: R32, when: [[gate.result, ==, failed]], to: rework}
         - {id: R17, when: [[review.missing, "!=", []]], do: start_agent, job: reviewer, each: review.missing}
         - {id: R18, when: [[review.result, ==, changes]], to: rework}
         - {id: R19, when: [[review.result, ==, unsure]], to: escalated}

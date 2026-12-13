@@ -148,9 +148,8 @@ class SqliteJournal:
 
     def renew(self, machine: str, lease_until: float) -> int:
         """Extend every lease of a machine with a single write; return how many there were."""
-        query = (
-            f"UPDATE engine_orders SET lease_until = ? WHERE machine = ? AND {_OPEN} AND status = 'started'"
-        )
+        query = f"""UPDATE engine_orders SET lease_until = max(lease_until, ?)
+            WHERE machine = ? AND {_OPEN} AND status = 'started'"""
         with transaction(self._connection):
             return self._connection.execute(query, (lease_until, machine)).rowcount
 

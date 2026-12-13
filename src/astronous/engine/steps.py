@@ -24,7 +24,7 @@ def key_of_stop(action: Action) -> str:
 
 def apply_rule(situation: Situation, rule: Rule) -> Step | None:
     """Return what a true rule orders; None when it has nothing to act on and the next rule must be tried."""
-    if rule.do is None:
+    if rule.do is None or (rule.to and _reworks_spent(situation, rule.to)):
         return move(situation, rule)
     if rule.do is ActionKind.STOP_WORK:
         found = [work for work in situation.subject.open_work if work.slot.split(":")[1] == rule.job]
@@ -33,15 +33,37 @@ def apply_rule(situation: Situation, rule: Rule) -> Step | None:
         return _order_once(situation, rule, rule.do)
     if not rule.each:
         return _order_job(situation, rule, f"{rule.do}:{rule.job}")
-    slots = [f"{rule.do}:{rule.job}:{item}" for item in situation.items(rule.each)]
-    return _join([_order_job(situation, rule, slot) for slot in slots]) if slots else None
+    return _order_items(situation, rule)
+
+
+def _order_items(situation: Situation, rule: Rule) -> Step | None:
+    """Do the job once per item; None when there is no item."""
+    fact = situation.read(rule.each)
+    if fact.status is FactStatus.UNKNOWN:
+        return Blocked(f"{rule.each} is unknown: {fact.reason}")
+    items = situation.items(rule.each)
+    if not items:
+        return None
+    situation.sort_items(rule.each)
+    planned = dict(situation.capacity.planned)
+    step = _join([_order_job(situation, rule, f"{rule.do}:{rule.job}:{item}") for item in items])
+    if isinstance(step, Exhausted):
+        # The orders of the others are dropped with it, so the places they took are free again.
+        situation.capacity.planned = planned
+    return step
+
+
+def _reworks_spent(situation: Situation, target: str) -> bool:
+    return (
+        target == situation.subject_flow.rework and situation.subject.reworks >= situation.flow.limits.reworks
+    )
 
 
 def move(situation: Situation, rule: Rule, reason: str = "") -> Step:
     """Leave the stage. Open work ends first, so it cannot write a result for a stage already left."""
     subject, subject_flow = situation.subject, situation.subject_flow
     target, reason = rule.to, reason or situation.explain(rule)
-    if target == subject_flow.rework and subject.reworks >= situation.flow.limits.reworks:
+    if _reworks_spent(situation, target):
         target = subject_flow.escalation
         reason = f"returned {subject.reworks} time(s) without passing: {reason}"
     if subject.open_work:
