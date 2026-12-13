@@ -33,6 +33,15 @@ append_only:
     entry: '^route\s+(\w+)'     # the group names the entry
 ```
 
+## In the running factory
+
+`rules: {collision: {}}` in `astronous.yaml` turns it on, with the same keys; the file above is for the command only. The machine that watches a repository compares the last
+delivered commit of every open request with the others and with the base, before a batch joins them, and only when one of them moved.
+Running agents of both requests get one message that names the other request and the files. `notice_severity` decides what counts:
+`high` by default, `low` for any file that both change. The base is the one of the project, so `base_refs` is not used.
+
+Requests that declare a common area never start together, with or without this; the coordinator does that by name alone.
+
 ## API
 
 ```python
@@ -45,6 +54,7 @@ Command: `python -m astronous.quality.collision scan --branches branches.yaml [-
 
 ## Limits
 
+- In the factory a collision stops nothing: the batch leaves out what does not merge. Work that nobody delivered yet is not compared.
 - Needs Git 2.38 or later. It reads text, not types: no aliases and no effects between functions. An opposite change is a strong hint, not a proof.
 - A file over `max_file_bytes`, or with a line over `max_line_length`, is compared by position only.
 - The base is the local reference: fetch first. After a settings change, run a full scan.
