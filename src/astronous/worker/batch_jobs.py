@@ -13,7 +13,7 @@ from astronous.quality.merge_train.stacking import Stacker
 from astronous.quality.merge_train.store import Store
 from astronous.worker.command_jobs import Check, failed_check, run_check
 from astronous.worker.context import JobContext
-from astronous.worker.git import git
+from astronous.worker.git import attempt, git
 from astronous.worker.model import Outcome, answered
 from astronous.worker.workspace import retried
 
@@ -91,8 +91,10 @@ def _stack(context: JobContext) -> Batch:
     context.repository.require([base, *(member.commit for member in job.members)])
     context.check_out(base, tree)
     git(tree, "update-ref", "refs/merge-train/target", base)
-    git(tree, "config", "user.name", "astronous")
-    git(tree, "config", "user.email", "worker@localhost")
+    # Merges carry the name of the owner of this machine; a machine without one still has to be able to commit.
+    for key, value in (("user.name", "astronous"), ("user.email", "worker@localhost")):
+        if attempt(tree, "config", key).returncode:
+            git(tree, "config", key, value)
     state = context.path / "stack-state"
     settings = parse_settings({**job.rules, "repository": str(tree)}, state)
     branches = tuple(Branch(member.id, member.commit, member.depends_on) for member in job.members)

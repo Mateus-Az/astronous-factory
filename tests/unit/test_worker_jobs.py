@@ -508,6 +508,17 @@ class BatchJobTest(JobCase):
             git(self.remote, "ls-tree", "--name-only", outcome.commit).split(), ["a.txt", "one", "two"]
         )
 
+    def test_merges_carry_the_name_git_has_on_this_machine(self) -> None:
+        for text, expected in (
+            ("[user]\n\tname = Owner\n\temail = owner@example.com\n", "Owner owner@example.com"),
+            ("", "astronous worker@localhost"),
+        ):
+            variables = {"HOME": str(self.root), "XDG_CONFIG_HOME": str(self.root)}
+            (self.root / ".gitconfig").write_text(text, encoding="utf-8")
+            with self.subTest(expected), mock.patch.dict("os.environ", variables):
+                outcome = self.batch("assemble", self.members(**{f"one{len(text)}": {"one": "1"}}))
+                self.assertEqual(git(self.remote, "log", "-1", "--format=%cn %ce", outcome.commit), expected)
+
     def test_a_conflict_names_the_member_and_pushes_nothing(self) -> None:
         outcome = self.batch("assemble", self.members(one={"a.txt": "1\n"}, two={"a.txt": "2\n"}))
         self.assertEqual((outcome.finished, outcome.cause), (True, Cause.EXIT))
