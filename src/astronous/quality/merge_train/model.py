@@ -196,7 +196,16 @@ class Batch:
         """Stopped without a culprit: the same work is not tried again until something changes."""
         return self.state in HELD_STATES
 
+    def verdict(self) -> dict[str, Any]:
+        """Say which commits the tests of this batch proved, in the evidence format of `engine.state`."""
+        is_tested = bool(self.tested_commit) and self.tested_commit == self.head
+        return {
+            "commits": {branch.id: branch.commit for branch in self.branches},
+            "passed": is_tested and self.state in (BatchState.READY, BatchState.LANDED),
+        }
+
     def to_dict(self) -> dict[str, Any]:
+        """Return the stored form, which `from_dict` reads."""
         return asdict(self)
 
     @classmethod

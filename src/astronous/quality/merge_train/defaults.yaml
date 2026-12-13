@@ -23,8 +23,9 @@ max_unstable_rounds: 3  # times a failure may vanish during isolation before the
 max_runs: 20            # runner calls one batch may spend before it is held for a person
 
 # Files where both sides of a conflict are kept when each side only added lines. `*` also matches `/`.
-union_files: ["*CHANGELOG.md"]
+union_files: ["*CHANGELOG.md", "*THIRD_PARTY_NOTICES.md", "*requirements*.txt"]
 # Declarations that may not appear twice after a merge, even when Git merged cleanly.
 # `pattern` is an extended regular expression for `git grep -E`; the matched text is the identity.
-unique_declarations: []
+unique_declarations:
+  - {files: ["*requirements*.txt"], pattern: '^[A-Za-z0-9][A-Za-z0-9._-]*'}  # two versions of one package
 #  - {files: ["*.registry"], pattern: '^[[:space:]]*register\([a-z_]+'}
