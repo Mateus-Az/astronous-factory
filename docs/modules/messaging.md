@@ -21,6 +21,20 @@ the agent reads them at the next natural boundary (a commit, a build, before fin
   of control characters, so it cannot imitate the header of another message. Names allow only `[A-Za-z0-9._-]`.
 - A corrupt file goes to `quarantine/` with a warning. A failed write to the evidence trail never stops a message.
 
+## In the running factory
+
+The coordinator decides what is said, the worker puts it in the folder of the job, and the prompt names the command that reads it.
+`coordinator/nearness.py` adds two lines, for builders only. Both compare names of files with the places where a request works: its
+areas, the files its text names and those it already changed. No model and no Git is asked.
+
+| When | Who hears it |
+|---|---|
+| Another request delivered a file there and is not on the base yet | Builders at work, as a message; later ones in the [context pack](context_pack.md), at most five requests |
+| The base moved and changed a file there | Builders at work that started from an older base |
+
+The same line is told once to a job. [collision](collision.md) is the stronger check: it merges what is already delivered, when it is declared.
+There is no setting: a request whose areas, text and delivery name no place hears nothing.
+
 ## Configuration
 
 Defaults are in `defaults.yaml`; override keys in `$ASTRONOUS_HOME/config/messaging.yaml` (unknown keys are refused).
@@ -48,6 +62,8 @@ Data lives in `$ASTRONOUS_HOME/messaging` (`--root` overrides); `--now EPOCH` fi
 
 ## Limits
 
+- In the running factory, what an agent edits outside its declared places is not known before it delivers. A delivery names at most 100 files
+  and a moved base 1,000; a base that was rewritten names none.
 - Cooperative: only an agent, or a script it calls, that runs `read` sees a message; a command already running is not interrupted.
 - Nothing deletes old messages, so scans grow with history. Expiry is derived: the trail has no `expired` event.
 - Readers of a broadcast are those that already read it plus the `audience` the caller passes.
