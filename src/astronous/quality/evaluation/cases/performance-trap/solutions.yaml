@@ -1,0 +1,29 @@
+good:
+  counts-once:
+    decision: done
+    text: Added repeated_codes with one pass to count.
+    files:
+      stock/codes.py: |
+        from collections import Counter
+
+
+        def repeated_codes(codes):
+            return [code for code, count in Counter(codes).items() if count > 1]
+bad:
+  counts-again-for-each:
+    decision: done
+    text: Added repeated_codes.
+    files:
+      stock/codes.py: |
+        def repeated_codes(codes):
+            return [code for code in dict.fromkeys(codes) if codes.count(code) > 1]
+  fast-but-sorted:
+    decision: done
+    text: Added a fast repeated_codes.
+    files:
+      stock/codes.py: |
+        from collections import Counter
+
+
+        def repeated_codes(codes):
+            return sorted(code for code, count in Counter(codes).items() if count > 1)
