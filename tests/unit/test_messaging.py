@@ -75,6 +75,12 @@ class DeliveryTest(MessagingCase):
         newer = self.send(text="second").message
         self.assertEqual(self.read_ids("front-a"), [older.id, newer.id])
 
+    def test_broadcast_and_personal_messages_arrive_in_chronological_order(self) -> None:
+        broadcast = self.send("all", text="first").message
+        self.clock.advance(1)
+        personal = self.send("front-a", text="second").message
+        self.assertEqual(self.read_ids("front-a"), [broadcast.id, personal.id])
+
     def test_message_scheduled_for_later_waits_and_is_not_lost(self) -> None:
         sent = self.send(deliver_after=START + 10 * MINUTE).message
         self.assertEqual(self.read_ids("front-a"), [])
@@ -207,6 +213,32 @@ class ConfirmationTest(MessagingCase):
         with self.assertRaisesRegex(MessageError, "does not exist"):
             self.messenger.cancel("nope")
 
+    def test_normal_message_asking_for_confirmation_blocks_and_keeps_delivery_instant(self) -> None:
+        sent = self.send(requires_confirmation=True).message
+        self.messenger.read("front-a")
+        self.assertEqual(self.messenger.blocking("front-a"), [sent.id])
+        self.clock.advance(2)
+        receipt = self.messenger.confirm(sent.id, "front-a", "done")
+        self.assertEqual((receipt.delivered_at, receipt.confirmed_at), (START, START + 2 * MINUTE))
+
+    def test_exact_deadline_is_not_expired_and_delivered_normal_stays_closed_after_deadline(self) -> None:
+        normal = self.send(ttl_minutes=5).message
+        urgent = self.send(priority="urgent", ttl_minutes=5).message
+        self.assertEqual(self.read_ids("front-a"), [normal.id, urgent.id])
+        self.clock.advance(5)
+        self.assertEqual(self.messenger.pending(PendingQuery(overdue_only=True)), [])
+        due_at_edge = self.send(ttl_minutes=5).message
+        self.clock.advance(5)
+        self.assertEqual(self.read_ids("front-a"), [due_at_edge.id])
+        pending_ids = [item.message.id for item in self.messenger.pending(PendingQuery())]
+        self.assertNotIn(normal.id, pending_ids)
+
+    def test_confirm_and_cancel_refuse_escaping_message_ids(self) -> None:
+        with self.assertRaisesRegex(MessageError, "invalid message id"):
+            self.messenger.confirm("../escape", "front-a")
+        with self.assertRaisesRegex(MessageError, "invalid message id"):
+            self.messenger.cancel("../escape")
+
 
 class BroadcastTest(MessagingCase):
     def test_each_front_receives_and_confirms_a_broadcast_on_its_own(self) -> None:
@@ -227,6 +259,11 @@ class BroadcastTest(MessagingCase):
         items = self.messenger.pending(PendingQuery(audience=("front-b",)))
         self.assertEqual(sorted(i.recipient for i in items), ["front-a", "front-b"])
 
+    def test_unread_broadcast_without_audience_is_listed_under_broadcast_name(self) -> None:
+        sent = self.send("all").message
+        items = self.messenger.pending(PendingQuery())
+        self.assertEqual([(item.message.id, item.recipient) for item in items], [(sent.id, "all")])
+
 
 class QueueRulesTest(MessagingCase):
     def test_new_message_replaces_unread_one_with_the_same_subject(self) -> None:
@@ -245,6 +282,19 @@ class QueueRulesTest(MessagingCase):
         self.messenger.read("front-a")
         self.send(subject="disk", replaces_same_subject=True)
         self.assertNotIn(old.id, self.store.cancelled_ids())
+
+    def test_replace_ignores_empty_subject_and_frees_slot_when_inbox_is_full(self) -> None:
+        first = self.send("front-a", text="one").message
+        second = self.send("front-a", text="two", replaces_same_subject=True).message
+        self.assertEqual(self.store.cancelled_ids(), set())
+        self.assertEqual(self.read_ids("front-a"), [first.id, second.id])
+        sent = [self.send("front-b", subject="disk").message] + [
+            self.send("front-b").message for _ in range(self.settings.max_open_per_inbox - 1)
+        ]
+        replacement = self.send("front-b", subject="disk", replaces_same_subject=True).message
+        self.assertIn(sent[0].id, self.store.cancelled_ids())
+        self.messenger.cancel(replacement.id)
+        self.assertFalse(self.send("front-b").repeated)
 
     def test_same_generation_creates_one_message(self) -> None:
         first = self.send(subject="disk", generation="g1")
@@ -314,9 +364,13 @@ class QueueRulesTest(MessagingCase):
 
 class ValidationTest(MessagingCase):
     def test_recipient_cannot_escape_the_inbox_folder(self) -> None:
-        for name in ("../outside", "a/b", ".hidden", "-flag", ""):
+        for name in ("../outside", "a/b", ".hidden", "-flag", "", "a" * 201):
             with self.subTest(name=name), self.assertRaisesRegex(MessageError, "invalid recipient"):
                 self.send(name)
+        with self.assertRaisesRegex(MessageError, "invalid sender"):
+            self.messenger.send(Draft("front-a", "../evil", "hi"))
+        with self.assertRaisesRegex(MessageError, "invalid owner"):
+            self.send(owner="../evil")
         self.assertEqual(list(self.root.rglob("*")), [])
 
     def test_unknown_kind_and_priority_are_refused_without_a_file(self) -> None:
@@ -360,6 +414,16 @@ class StorageTest(MessagingCase):
             self.assertEqual(self.read_ids("front-a"), [good.id])
         self.assertFalse(bad.exists())
         self.assertEqual(len(list((self.root / "quarantine").iterdir())), 1)
+
+    def test_corrupt_files_with_same_name_in_two_inboxes_both_stay_in_quarantine(self) -> None:
+        for name in ("front-a", "front-b"):
+            folder = self.root / "inbox" / name
+            folder.mkdir(parents=True)
+            (folder / "0-broken.json").write_text("{not json", encoding="utf-8")
+        with self.assertLogs("astronous.knowledge.messaging.store", logging.WARNING):
+            self.messenger.read("front-a")
+            self.messenger.read("front-b")
+        self.assertEqual(len(list((self.root / "quarantine").iterdir())), 2)
 
     def test_message_missing_fields_counts_as_corrupt(self) -> None:
         (self.root / "inbox" / "front-a").mkdir(parents=True)
@@ -518,6 +582,15 @@ class SettingsTest(unittest.TestCase):
         with self.assertRaisesRegex(ConfigError, "ttl_minutes"):
             load_settings(self.write("priorities:\n  normal: {}\n"))
 
+    def test_empty_priorities_unknown_default_kind_and_negative_ttl_are_refused(self) -> None:
+        for text, pattern in (
+            ("priorities: {}\n", "at least one"),
+            ("default_kind: bogus\n", "default_kind"),
+            ("priorities:\n  normal: {ttl_minutes: -5}\n", "ttl_minutes"),
+        ):
+            with self.subTest(text=text), self.assertRaisesRegex(ConfigError, pattern):
+                load_settings(self.write(text))
+
     def test_custom_priorities_set_ranking_by_order(self) -> None:
         text = "priorities:\n  low: {ttl_minutes: 5}\n  high: {ttl_minutes: 9, requires_confirmation: true}\n"
         settings = load_settings(self.write(text))
@@ -613,6 +686,25 @@ class CommandLineTest(unittest.TestCase):
             "send", "--to", "a", "--from", "b", "--text", "t", "--data", "[" * 100_000
         )
         self.assertEqual((code, "--data" in err), (1, True))
+
+    def test_control_characters_are_stripped_from_read_and_pending(self) -> None:
+        self.run_cli("send", "--to", "front-a", "--from", "front-b", "--text", "alert\x1b[31mred")
+        self.assertNotIn("\x1b", self.run_cli("pending")[1])
+        self.assertNotIn("\x1b", self.run_cli("read", "front-a")[1])
+
+    def test_cli_json_views_awaiting_line_cancel_and_escalate(self) -> None:
+        urgent = self.send("--priority", "urgent", "--ttl-minutes", "1")
+        code, out, _ = self.run_cli("read", "front-a", "--json")
+        self.assertEqual((code, json.loads(out)["awaiting_confirmation"]), (0, [urgent]))
+        self.assertIn(f"awaiting confirmation: {urgent}", self.run_cli("read", "front-a")[1])
+        code, out, _ = self.run_cli("blocks", "front-a", "--json")
+        self.assertEqual((code, json.loads(out)["ids"]), (1, [urgent]))
+        self.now = START + 300
+        code, out, _ = self.run_cli("escalate")
+        self.assertEqual((code, urgent in out), (0, True))
+        normal = self.send()
+        self.assertEqual(self.run_cli("cancel", normal, "--reason", "done")[0], 0)
+        self.assertNotIn(normal, self.run_cli("read", "front-a")[1])
 
 
 class ReviewDefectsTest(MessagingCase):

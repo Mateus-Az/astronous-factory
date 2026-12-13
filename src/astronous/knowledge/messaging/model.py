@@ -8,7 +8,8 @@ from typing import Any
 
 from astronous.common.errors import AstronousError
 
-NAME_PATTERN = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,63}")
+NAME_PATTERN = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,199}")
+"""Long enough for the id of any request, and short enough for a file name with its suffix."""
 
 
 class MessageError(AstronousError):
@@ -19,7 +20,7 @@ def validate_name(value: str, role: str) -> str:
     """Accept only names that are safe as a file name, so a recipient can never escape its folder."""
     if not NAME_PATTERN.fullmatch(value):
         raise MessageError(
-            f"invalid {role} {value!r}: use up to 64 letters, digits, dot, dash or underscore, "
+            f"invalid {role} {value!r}: use up to 200 letters, digits, dot, dash or underscore, "
             "not starting with a dot or a dash"
         )
     return value
