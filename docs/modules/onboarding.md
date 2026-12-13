@@ -49,7 +49,7 @@ Then `astronous validate` and `astronous start`.
 |---|---|---|
 | `add PATH` | Reads the folder, prints the proposal, asks what is missing | `astronous.yaml`, only with `--yes` or a typed yes |
 | `check PATH` | Lists the commands of the proposal; with `--allow-run` runs them in a temporary copy | nothing in the project |
-| `doctor` | Python, Git, agent programs, logins, disk, clock, port, folders; one fix per problem | nothing |
+| `doctor` | Python, Git, agent programs, logins, disk, clock, port, folders, [`allowed_commands`](adapters.md) of each adapter; one fix per problem | nothing |
 
 Flags that answer a question, so scripts never wait: `--name`, `--repository`, `--base`, and `--configure`, `--build`, `--lint`,
 `--test` (a command as you would type it; it is split into arguments and no shell reads it). `--config FILE` and `--stacks DIR` change

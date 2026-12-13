@@ -1,5 +1,7 @@
 """Doctor: one fix per problem, no credential read, and the same answer for the same machine."""
 
+import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -50,6 +52,18 @@ class DoctorTest(unittest.TestCase):
         checks = self.checks(world.FakeHost(), text)
         self.assertEqual(checks["agent:claude"].status, "ok")
         self.assertEqual(checks["agent:vanished"].status, "fail")
+
+    def test_an_adapter_whose_allow_list_blocks_the_read_commands_is_told_what_to_allow(self) -> None:
+        text = "adapters:\n  a: {start: [claude], allowed_commands: [git, cat]}\n  b: {start: [claude]}\n"
+        checks = self.checks(world.FakeHost(), text)
+        blocked = checks["commands:a"]
+        self.assertEqual(blocked.status, "warn")
+        self.assertNotIn("commands:b", checks)
+        allowed = re.findall("`(.+?)`", blocked.fix)
+        self.assertEqual(len(allowed), 2)
+        entries = json.dumps(["git", *allowed])
+        fixed = self.checks(world.FakeHost(), f"adapters:\n  a: {{start: [x], allowed_commands: {entries}}}\n")
+        self.assertEqual(fixed["commands:a"].status, "ok")
 
     def test_without_a_configuration_known_agent_programs_are_looked_for(self) -> None:
         self.assertEqual(self.checks(world.FakeHost())["agent-programs"].status, "ok")

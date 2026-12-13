@@ -141,7 +141,8 @@ propose_rule(owner.rulebook, "Free the disk first.", {"role": "builder"}, "lesso
 
 Below it, `select(book, request)` and `render(selection, book, max_bytes, command)` are pure, and `check_change` gets what it runs as an
 argument. `propose_rule` writes a draft, once for each source, so a draft you refused does not come back.
-Agents use `read SKILL [FILE]` and `run SKILL SCRIPT [ARGUMENTS]`; the text they receive has the full command.
+Agents use `read SKILL [FILE]` and `run SKILL SCRIPT [ARGUMENTS]`; the text they receive has the full command. For an agent that may not run
+it, `owner.text_with_files(request, project_folder, into)` writes the skills it names below `into` and the text gives those paths.
 
 ## Limits
 
