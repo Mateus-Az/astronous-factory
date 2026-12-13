@@ -1,9 +1,12 @@
 """Text helpers: folding for search, and sanitizing for text that comes from logs and deliveries."""
 
+import hashlib
 import re
 import unicodedata
 from collections.abc import Collection
 
+_SLUG_CHARS = 40
+_DIGEST_CHARS = 8
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
@@ -24,9 +27,27 @@ def words(text: str) -> frozenset[str]:
     return frozenset(re.findall(r"\w{3,}", fold(text)))
 
 
+def stable_slug(text: str) -> str:
+    """Return an identifier that tells two different texts apart, and the same text always gives the same one.
+
+    Plain Latin text becomes words joined by dashes. Text in other scripts, or longer than a short identifier,
+    gets a digest of the whole text, so two different targets never share one lesson.
+    """
+    folded = fold(text)
+    base = "-".join(re.findall(r"[a-z0-9]+", folded))
+    if (
+        base
+        and len(base) <= _SLUG_CHARS
+        and not any(char.isalnum() and not char.isascii() for char in folded)
+    ):
+        return base
+    digest = hashlib.sha256(text.encode()).hexdigest()[:_DIGEST_CHARS]
+    return f"{base[: _SLUG_CHARS - _DIGEST_CHARS - 1].strip('-')}-{digest}".lstrip("-")
+
+
 def slugify(text: str, taken: Collection[str]) -> str:
     """Return a short identifier made from `text` that is not in `taken`."""
-    base = "-".join(re.findall(r"[a-z0-9]+", fold(text)))[:40].strip("-") or "lesson"
+    base = "-".join(re.findall(r"[a-z0-9]+", fold(text)))[:_SLUG_CHARS].strip("-") or "lesson"
     candidate, number = base, 1
     while candidate in taken:
         number += 1

@@ -90,8 +90,8 @@ def mark(
     return Update(_swap(lessons, changed), "updated", lesson_id, (entry,))
 
 
-def _key(level: str, files: Sequence[str], topics: Sequence[str], rule: str) -> tuple[Any, ...]:
-    return (level, tuple(sorted(files)), tuple(sorted(topics)), tuple(sorted(words(rule))))
+def _scope(level: str, files: Sequence[str], topics: Sequence[str]) -> tuple[Any, ...]:
+    return (level, tuple(sorted(files)), tuple(sorted(topics)))
 
 
 def _find_repeated(lessons: Sequence[Lesson], submission: Submission) -> Lesson | None:
@@ -100,11 +100,13 @@ def _find_repeated(lessons: Sequence[Lesson], submission: Submission) -> Lesson 
         if same_id and same_id.state == "replaced":
             raise LessonError(f"lesson id {submission.id} was replaced; register the rule under a new id")
         return same_id
-    key = _key(submission.level, submission.files, submission.topics, submission.rule)
+    scope = _scope(submission.level, submission.files, submission.topics)
+    rule_words = words(submission.rule)
     for lesson in lessons:
         if (
             lesson.state in LIVE_STATES
-            and _key(lesson.level, lesson.files, lesson.topics, lesson.rule) == key
+            and _scope(lesson.level, lesson.files, lesson.topics) == scope
+            and words(lesson.rule) == rule_words
         ):
             return lesson
     return None

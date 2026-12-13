@@ -59,7 +59,7 @@ def search(lessons: Sequence[Lesson], query: Query, weights: Weights) -> SearchR
         if score:
             ranked.append((score, lesson))
     ranked.sort(key=lambda pair: (-pair[0], -pair[1].occurrences, -pair[1].updated_at, pair[1].id))
-    chosen = ranked[: query.limit]
+    chosen = ranked[: max(query.limit, 0)]
     while chosen and len(_block(chosen, len(ranked))) > query.max_chars:
         chosen.pop()
     hits = tuple(_hit(score, lesson) for score, lesson in chosen)

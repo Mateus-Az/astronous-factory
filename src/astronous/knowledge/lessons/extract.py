@@ -4,6 +4,7 @@ Reading the factory's own artifacts into failure records is an adapter's job; th
 """
 
 import json
+import math
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -11,7 +12,7 @@ from typing import Any
 
 from astronous.knowledge.lessons.model import LessonError
 from astronous.knowledge.lessons.settings import Cause
-from astronous.knowledge.lessons.text import clean, slugify
+from astronous.knowledge.lessons.text import clean, stable_slug
 
 _PATH = re.compile(r"[\w.+-]+(?:/[\w.+-]+)+\.\w+")
 _MAX_FILES = 6
@@ -46,7 +47,7 @@ def parse_records(lines: Iterable[str]) -> tuple[list[FailureRecord], int]:
 def _parse_line(line: str) -> FailureRecord | None:
     try:
         data = json.loads(line)
-        return FailureRecord(
+        record = FailureRecord(
             source_id=str(data["source_id"]),
             at=float(data.get("at") or 0),
             minutes=float(data.get("minutes") or 0),
@@ -54,8 +55,9 @@ def _parse_line(line: str) -> FailureRecord | None:
             target=str(data["target"]) if data.get("target") else None,
             cause=str(data["cause"]) if data.get("cause") else None,
         )
-    except (ValueError, KeyError, TypeError, AttributeError):
+    except (ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError):
         return None
+    return record if math.isfinite(record.at) and math.isfinite(record.minutes) else None
 
 
 def to_raw_submission(record: FailureRecord, causes: Sequence[Cause]) -> dict[str, Any] | None:
@@ -63,7 +65,7 @@ def to_raw_submission(record: FailureRecord, causes: Sequence[Cause]) -> dict[st
     cause = _find_cause(record, causes)
     if cause is None:
         return None
-    suffix = f"-{slugify(record.target, ())}" if cause.per_target and record.target else ""
+    suffix = f"-{stable_slug(record.target)}" if cause.per_target and record.target else ""
     return {
         "id": f"auto-{cause.name}{suffix}",
         "title": f"{cause.name}: {record.target or 'see evidence'}",

@@ -11,10 +11,10 @@ from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
 from pathlib import Path
 
-from astronous.common.errors import ConfigError
+from astronous.common.errors import ConfigError, StateError
 from astronous.knowledge.lessons import extract as extraction
 from astronous.knowledge.lessons import ledger, service
-from astronous.knowledge.lessons.audit import AuditReport
+from astronous.knowledge.lessons.audit import AuditReport, audit
 from astronous.knowledge.lessons.cli import main
 from astronous.knowledge.lessons.intake import parse_submission
 from astronous.knowledge.lessons.model import Lesson, LessonError
@@ -535,6 +535,104 @@ class ExtractionTest(StoreCase):
         self.assertIsNone(extraction.to_raw_submission(unknown, SETTINGS.causes))
 
 
+class HostileInputTest(StoreCase):
+    def test_minutes_and_moment_that_are_not_finite_numbers_are_refused(self) -> None:
+        for field in ("minutes", "occurred_at"):
+            for value in (float("nan"), float("inf")):
+                with self.subTest(field=field, value=value), self.assertRaises(LessonError):
+                    parse_submission(raw(**{field: value}), SETTINGS.max_rule_chars)
+
+    def test_extraction_survives_a_source_that_is_not_text(self) -> None:
+        source = self.root / "records.jsonl"
+        good = json.dumps({"source_id": "r1", "text": "redefinition of x"}).encode()
+        source.write_bytes(b"\xff\xfe broken\n" + good + b"\n")
+        report = service.extract(self.store, [source], SETTINGS, NOW)
+        self.assertEqual((report.created, report.skipped_lines), (1, 1))
+
+    def test_a_record_with_a_unicode_line_separator_is_one_record(self) -> None:
+        source = self.root / "records.jsonl"
+        text = "redefinition of x\u2028and of y"
+        source.write_text(
+            json.dumps({"source_id": "r1", "text": text}, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
+        report = service.extract(self.store, [source], SETTINGS, NOW)
+        self.assertEqual((report.created, report.skipped_lines), (1, 0))
+
+    def test_records_that_cannot_be_numbers_or_are_nested_too_deep_are_skipped(self) -> None:
+        lines = [
+            json.dumps({"source_id": "r1", "text": "duplicate", "minutes": 10**400}),
+            json.dumps({"source_id": "r2", "text": "duplicate", "minutes": "nan"}),
+            json.dumps({"source_id": "r3", "text": "duplicate", "at": "inf"}),
+            "[" * 200_000,
+        ]
+        records, skipped = extraction.parse_records(lines)
+        self.assertEqual((records, skipped), ([], 4))
+
+    def test_targets_in_other_scripts_do_not_share_one_lesson(self) -> None:
+        source = self.root / "records.jsonl"
+        lines = [
+            {"source_id": f"r{number}", "text": "tests failed in suite", "target": target}
+            for number, target in enumerate(
+                ("\u043c\u043e\u0434\u0443\u043b\u044c", "\u30c6\u30b9\u30c8", "suite")
+            )
+        ]
+        source.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+        report = service.extract(self.store, [source], SETTINGS, NOW)
+        self.assertEqual(report.created, 3)
+
+    def test_long_targets_with_the_same_start_do_not_share_one_lesson(self) -> None:
+        source = self.root / "records.jsonl"
+        lines = [
+            {"source_id": f"r{number}", "text": "tests failed in suite", "target": "suite-" + "x" * 60 + tail}
+            for number, tail in enumerate(("-one", "-two"))
+        ]
+        source.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+        self.assertEqual(service.extract(self.store, [source], SETTINGS, NOW).created, 2)
+
+    def test_events_with_a_unicode_line_separator_stay_readable(self) -> None:
+        service.record_outcome(self.store, "job\u2028one", True, [], NOW)
+        self.assertEqual([event["job_id"] for event in self.store.events()], ["job\u2028one"])
+        service.audit_store(self.store, SETTINGS, NOW)
+
+    def test_a_store_that_is_not_a_list_of_lessons_is_a_state_error(self) -> None:
+        self.store.directory.mkdir(parents=True)
+        for body in ("- one\n- two\n", "lessons: 3\n", "lessons: [1]\n", "lessons: [{id: x}]\n"):
+            with self.subTest(body=body):
+                (self.store.directory / "lessons.yaml").write_text(body)
+                with self.assertRaises(StateError):
+                    self.store.lessons()
+
+    def test_a_negative_limit_returns_nothing_instead_of_all_but_one(self) -> None:
+        self.add()
+        self.add(topics=["other"], rule="Another rule entirely.", source_id="b:2")
+        self.assertEqual(self.ids(topics=("catalog", "other"), limit=-1), [])
+
+
+class AuditOrderTest(StoreCase):
+    def lessons(self) -> list[Lesson]:
+        for number in range(4):
+            self.add(
+                id=f"old-{number}",
+                topics=[f"t{number}"],
+                rule=f"Rule {number} about t{number}.",
+                source_id=f"s:{number}",
+            )
+        broken = [replace(item, state="replaced", replaced_by="nowhere") for item in self.store.lessons()[:2]]
+        return [*broken, *self.store.lessons()[2:]]
+
+    def test_report_is_the_same_whatever_the_order_of_the_lessons(self) -> None:
+        lessons = self.lessons()
+        expected = audit(lessons, [], SETTINGS.audit, NOW + 90 * DAY)
+        for seed in range(5):
+            shuffled = random.Random(seed).sample(lessons, len(lessons))
+            self.assertEqual(audit(shuffled, [], SETTINGS.audit, NOW + 90 * DAY), expected)
+
+    def test_a_repeated_id_is_reported_once(self) -> None:
+        first = self.lessons()[2]
+        report = audit([first, first], [], SETTINGS.audit, NOW)
+        self.assertEqual(report.integrity, (f"{first.id}: repeated id",))
+
+
 class SettingsTest(StoreCase):
     def test_user_file_overrides_one_key_and_keeps_the_rest(self) -> None:
         path = self.root / "lessons.yaml"
@@ -599,6 +697,28 @@ class CommandLineTest(StoreCase):
             )
         _, output = self.run_main("audit")
         self.assertTrue(output.startswith("triage:"))
+
+    def test_unreadable_input_exits_1_with_a_message(self) -> None:
+        self.assertEqual(self.run_main("register", stdin="a: [unclosed")[0], 1)
+        self.assertEqual(self.run_main("register", "--file", str(self.root / "missing.json"))[0], 1)
+        binary = self.root / "binary.json"
+        binary.write_bytes(b"\xff\xfe")
+        self.assertEqual(self.run_main("register", "--file", str(binary))[0], 1)
+
+    def test_audit_never_looks_outside_the_repository(self) -> None:
+        repo = self.root / "repo"
+        repo.mkdir()
+        (self.root / "outside.txt").write_text("x")
+        (repo / "inside.txt").write_text("x")
+        outside = self.add(files=["../outside.txt"], topics=[], rule="Rule about outside.", source_id="o:1")
+        absolute = self.add(
+            files=[str(self.root / "outside.txt")], topics=[], rule="Rule absolute.", source_id="o:2"
+        )
+        inside = self.add(files=["inside.txt"], topics=[], rule="Rule about inside.", source_id="o:3")
+        _, output = self.run_main("audit", "--json", "--repo", str(repo))
+        obsolete = json.loads(output)["obsolete"]
+        self.assertEqual(sorted(obsolete), sorted([outside, absolute]))
+        self.assertNotIn(inside, obsolete)
 
 
 if __name__ == "__main__":

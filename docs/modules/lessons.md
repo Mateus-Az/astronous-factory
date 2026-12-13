@@ -18,6 +18,10 @@ topics and environment, as a block that fits a size limit.
   `obsolete` (single occurrence past the age limit, or a file that no longer exists), `stalled` (proposals nobody triaged),
   `ineffective` (handed to jobs and the same failure came back), `integrity`, and `triage` when proposals pile up.
 - **Extract** turns JSON-lines failure records into proposals grouped by cause. A source that vanished or shrank is an error.
+  Lines end at `\n` only, bytes that are not UTF-8 are replaced, and a record with a non-finite number is skipped. A `per_target`
+  cause names its lesson after the target; a target in another script, or a long one, gets a digest so two targets never merge.
+- **Audit output** is sorted, so the order of the stored lessons never changes the report. `--repo` only counts files inside the
+  repository: `..`, an absolute path or a link out of it is a missing file.
 
 ## Configuration
 
@@ -41,6 +45,7 @@ A failure record is one JSON line: `{"source_id", "at", "minutes", "text", "targ
 ## Limits
 
 - Matching is by words and path prefixes or globs, not meaning; a lesson with no topics or files in common is not found.
-- The store is one YAML file read whole: fine for thousands of lessons, not for millions.
+- The store is one YAML file read whole (with libyaml when installed): 2,000 lessons with 10,000 occurrences load in about
+  0.6 s; keep it to thousands of lessons, not millions.
 - Reading your own artifacts into failure records is an adapter outside this module.
 - A lesson is never deleted; `archived` and `ignored` hide it.

@@ -122,6 +122,8 @@ def _extract_one(
 
 def _read_lines(path: Path) -> list[str] | None:
     try:
-        return path.read_text(encoding="utf-8").splitlines()
+        text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return None
+    lines = text.split("\n")
+    return lines[:-1] if lines[-1] == "" else lines

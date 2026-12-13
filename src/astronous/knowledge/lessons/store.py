@@ -10,9 +10,13 @@ from typing import Any
 import yaml
 
 from astronous.common.errors import StateError
-from astronous.common.files import append_line, exclusive_lock, read_json, read_yaml, write_json, write_text
+from astronous.common.files import append_line, exclusive_lock, read_json, write_json, write_text
 from astronous.knowledge.lessons.ledger import Update
 from astronous.knowledge.lessons.model import Lesson
+
+_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_DUMPER = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
+"""The libyaml versions when installed: the same safe syntax, about twenty times faster on a large store."""
 
 
 @dataclass
@@ -40,13 +44,30 @@ class Store:
         self._marks = directory / "marks.json"
 
     def lessons(self) -> tuple[Lesson, ...]:
-        data = read_yaml(self._lessons, {}) or {}
-        return tuple(Lesson.from_dict(item) for item in data.get("lessons", []))
+        data = self._read_document()
+        entries = data.get("lessons", []) if isinstance(data, dict) else None
+        if not isinstance(entries, list) or not all(isinstance(item, dict) for item in entries):
+            raise StateError(
+                f"{self._lessons} must hold a `lessons` list of mappings; fix or remove the file"
+            )
+        return tuple(Lesson.from_dict(item) for item in entries)
+
+    def _read_document(self) -> Any:
+        try:
+            text = self._lessons.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return {}
+        try:
+            return yaml.load(text, Loader=_LOADER) or {}
+        except yaml.YAMLError as error:
+            raise StateError(
+                f"{self._lessons} is not valid YAML ({error}); restore it from a backup"
+            ) from error
 
     def events(self) -> tuple[dict[str, Any], ...]:
         """Return the injection and outcome events, oldest first."""
         try:
-            lines = self._events.read_text(encoding="utf-8").splitlines()
+            lines = self._events.read_text(encoding="utf-8").split("\n")
         except FileNotFoundError:
             return ()
         return tuple(self._parse_event(line) for line in lines if line.strip())
@@ -72,7 +93,7 @@ class Store:
 
     def _save_lessons(self, lessons: Sequence[Lesson]) -> None:
         body = {"version": 1, "lessons": [asdict(lesson) for lesson in lessons]}
-        write_text(self._lessons, yaml.safe_dump(body, allow_unicode=True, sort_keys=False))
+        write_text(self._lessons, yaml.dump(body, Dumper=_DUMPER, allow_unicode=True, sort_keys=False))
 
     def _parse_event(self, line: str) -> dict[str, Any]:
         try:

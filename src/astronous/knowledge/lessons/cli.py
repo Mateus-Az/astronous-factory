@@ -113,8 +113,11 @@ def _add_arguments(commands: dict[str, argparse.ArgumentParser]) -> None:
 
 
 def _read_raw(args: argparse.Namespace, stdin: TextIO) -> dict[str, Any]:
-    text = args.file.read_text(encoding="utf-8") if args.file else stdin.read()
-    data = yaml.safe_load(text)
+    try:
+        text = args.file.read_text(encoding="utf-8") if args.file else stdin.read()
+        data = yaml.safe_load(text)
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as error:
+        raise LessonError(f"the lesson cannot be read as JSON or YAML: {error}") from error
     if not isinstance(data, dict):
         raise LessonError("the input must be one JSON or YAML mapping with the lesson fields")
     return data
@@ -160,12 +163,22 @@ def _outcome(args: argparse.Namespace, ctx: Context) -> Result:
 
 
 def _audit(args: argparse.Namespace, ctx: Context) -> Result:
-    exists = (lambda path: (args.repo / path).exists()) if args.repo else None
+    exists = (lambda path: _exists_inside(args.repo, path)) if args.repo else None
     report = service.audit_store(ctx.store, ctx.settings, ctx.now, exists)
     data = asdict(report)
     lines = ["triage: too many open proposals, review them first"] if data.pop("triage") else []
     lines += [f"{name}: {_show(value)}" for name, value in data.items()]
     return asdict(report), "\n".join(lines)
+
+
+def _exists_inside(repo: Path, relative: str) -> bool:
+    """True when the file is in the repository; a path that leaves it, by `..`, a link or an absolute name, is missing."""
+    try:
+        root = repo.resolve()
+        target = (root / relative).resolve()
+        return target.is_relative_to(root) and target.exists()
+    except (OSError, RuntimeError):
+        return False
 
 
 def _show(value: Any) -> str:

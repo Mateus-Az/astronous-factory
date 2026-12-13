@@ -1,6 +1,7 @@
 """Looks at the whole set and says what needs a person: promote, triage, rewrite, retire. Pure; changes nothing."""
 
 import re
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -48,7 +49,7 @@ def audit(
     return AuditReport(
         promote=_ids(_promotable(active)),
         pending=_ids(_pending(lessons)),
-        obsolete=tuple(lesson.id for lesson in _obsolete(active, settings, now, path_exists)),
+        obsolete=_ids(_obsolete(active, settings, now, path_exists)),
         stalled=_ids(_stalled(proposals, settings, now)),
         ineffective=tuple(sorted(i for i, e in effects.items() if e.repeated >= settings.ineffective_after)),
         integrity=_integrity(lessons),
@@ -146,15 +147,13 @@ def _stalled(proposals: Sequence[Lesson], settings: AuditSettings, now: float) -
 
 
 def _integrity(lessons: Sequence[Lesson]) -> tuple[str, ...]:
-    ids = [lesson.id for lesson in lessons]
-    problems = []
+    counts = Counter(lesson.id for lesson in lessons)
+    problems = {f"{lesson_id}: repeated id" for lesson_id, count in counts.items() if count > 1}
     for lesson in lessons:
-        if ids.count(lesson.id) > 1:
-            problems.append(f"{lesson.id}: repeated id")
         if lesson.level not in LEVELS or lesson.state not in STATES:
-            problems.append(f"{lesson.id}: unknown level or state")
-        if lesson.state == "replaced" and lesson.replaced_by not in ids:
-            problems.append(f"{lesson.id}: replaced by an id that does not exist")
+            problems.add(f"{lesson.id}: unknown level or state")
+        if lesson.state == "replaced" and lesson.replaced_by not in counts:
+            problems.add(f"{lesson.id}: replaced by an id that does not exist")
         if lesson.state != "replaced" and lesson.replaced_by:
-            problems.append(f"{lesson.id}: names a replacement but is not replaced")
-    return tuple(problems)
+            problems.add(f"{lesson.id}: names a replacement but is not replaced")
+    return tuple(sorted(problems))

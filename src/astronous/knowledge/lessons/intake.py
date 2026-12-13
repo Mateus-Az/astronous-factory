@@ -1,5 +1,6 @@
 """Turns raw input into a valid submission, or refuses it. Decides nothing about what to do with it."""
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -92,4 +93,5 @@ def _problem(item: Submission, max_rule_chars: int) -> str | None:
 
 
 def _is_number(value: object) -> bool:
-    return isinstance(value, int | float) and not isinstance(value, bool)
+    """A real, finite number: NaN or infinity would poison every total they are added to."""
+    return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
