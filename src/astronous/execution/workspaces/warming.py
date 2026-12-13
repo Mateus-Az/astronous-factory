@@ -86,7 +86,8 @@ class Warmer:
     def _retire_other_copies(self, project: Project, key: str) -> None:
         with self._store.lock():
             for copy in self._store.copies():
-                if copy.state is State.READY and copy.project == project.name and copy.key != key:
+                is_outdated = copy.key != key or copy.tree == Copy.tree
+                if copy.state is State.READY and copy.project == project.name and is_outdated:
                     self._store.discard(self._store.folder(copy.id))
 
     def _refresh(self, stale: Copy, commit: str) -> None:
@@ -99,7 +100,7 @@ class Warmer:
             copy = replace(now, state=State.BUILDING)
             self._store.save(copy)
         try:
-            checkout.move(self._store.folder(copy.id) / "tree", commit)
+            checkout.move(self._store.tree(copy), commit)
             self._finish(replace(copy, commit=commit), claim)
         except BaseException:
             self._inventory.drop(copy)
@@ -123,8 +124,8 @@ class Warmer:
                     Copy("", project.name, State.BUILDING, str(project.repository), key, commit)
                 )
             try:
-                written = self._filler.copy_template(template, self._store.folder(copy.id))
-                checkout.move(self._store.folder(copy.id) / "tree", commit)
+                written = self._filler.copy_template(template, self._store.tree(copy))
+                checkout.move(self._store.tree(copy), commit)
                 self._finish(replace(copy, bytes=written), claim)
             except BaseException:
                 self._inventory.drop(copy)

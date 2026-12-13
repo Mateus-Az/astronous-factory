@@ -20,11 +20,12 @@ class Inventory:
         return next(found, None)
 
     def ready(self, project: Project, key: str) -> list[Copy]:
-        """Return the ready copies of a template, the one waiting longest first."""
+        """Return the ready copies of a template, the one waiting longest first, without those of no unique name."""
         found = [
             copy
             for copy in self._store.copies()
             if (copy.state, copy.project, copy.key) == (State.READY, project.name, key)
+            and copy.tree != Copy.tree
         ]
         return sorted(found, key=lambda copy: (copy.used_at, copy.id))
 

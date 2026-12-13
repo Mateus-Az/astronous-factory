@@ -94,7 +94,7 @@ class Pool:
         """Return the tree a holder has, for example to resume a session in it."""
         with self.store.lock():
             held = self._inventory.held_by(holder)
-        return self.store.folder(held.id) / "tree" if held and held.state is State.LEASED else None
+        return self.store.tree(held) if held and held.state is State.LEASED else None
 
     def renew(self, holders: Collection[str]) -> frozenset[str]:
         """Extend the leases of many holders at once. Returns those that still have theirs."""
@@ -196,14 +196,14 @@ class Pool:
         return copy, claim, template
 
     def _fill(self, copy: Copy, request: Request, template: Template | None) -> Copy:
-        folder = self.store.folder(copy.id)
+        tree = self.store.tree(copy)
         if copy.start == Start.ALONE:
-            problem = self._filler.prepare_alone(request.project, request.commit, folder)
+            problem = self._filler.prepare_alone(request.project, request.commit, tree)
             return replace(copy, commit=request.commit, problem=problem)
         if copy.start == Start.COPIED and template:
-            copy = replace(copy, bytes=self._filler.copy_template(template, folder))
+            copy = replace(copy, bytes=self._filler.copy_template(template, tree))
         if copy.commit != request.commit:
-            checkout.move(folder / "tree", request.commit)
+            checkout.move(tree, request.commit)
         return replace(copy, commit=request.commit)
 
     def _deliver(self, copy: Copy, claim: Claim, seconds: float, template: Template | None) -> None:
@@ -222,7 +222,7 @@ class Pool:
         shared = SharedCaches(self.store.root / "caches", project).for_agent()
         return Workspace(
             id=copy.id,
-            path=folder / "tree",
+            path=self.store.tree(copy),
             start=Start(copy.start),
             seconds=seconds,
             environment={**project.environment, **private_environment(project, folder), **shared},
@@ -239,7 +239,7 @@ class Pool:
     def _settle(self, copy: Copy, claim: Claim) -> Returned:
         try:
             folder = self.store.folder(copy.id)
-            reason = checkout.unpublished_work(folder, Path(copy.repository))
+            reason = checkout.unpublished_work(self.store.tree(copy), Path(copy.repository))
             with self.store.lock():
                 if reason:
                     self.store.save(replace(copy, state=State.KEPT, reason=reason))

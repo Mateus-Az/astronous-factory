@@ -26,8 +26,8 @@ def resolve(repository: Path, name: str) -> str:
     return git(repository, "rev-parse", "--verify", "--end-of-options", f"{name}^{{commit}}").strip()
 
 
-def create(repository: Path, commit: str, folder: Path) -> None:
-    """Create `folder/tree` with the files of `commit` on no branch, and keep its settings beside it.
+def create(repository: Path, commit: str, tree: Path) -> None:
+    """Create `tree` with the files of `commit` on no branch, and keep its settings beside it.
 
     Raises:
         GitError: The repository is shallow, or does not have the commit.
@@ -39,7 +39,7 @@ def create(repository: Path, commit: str, folder: Path) -> None:
     shallow, object_format, objects = facts.splitlines()
     if shallow == "true":
         raise GitError(f"{repository} is a shallow clone; run `git fetch --unshallow` there first")
-    tree = folder / "tree"
+    folder = tree.parent
     git(folder, "init", "--quiet", "--template=", f"--object-format={object_format}", "--", str(tree))
     borrowed = (repository / objects).resolve()
     write_text(tree / ".git" / "objects" / "info" / "alternates", f"{borrowed}\n")
@@ -71,19 +71,18 @@ def settle(tree: Path) -> str:
     return ", ".join(changed[:5])
 
 
-def unpublished_work(folder: Path, repository: Path) -> str:
-    """Say what in `folder/tree` would be lost with it; empty when everything is in `repository`.
+def unpublished_work(tree: Path, repository: Path) -> str:
+    """Say what in `tree` would be lost with it; empty when everything is in `repository`.
 
     The agent could write to the tree's Git settings, which can name programs to run, so they are restored first.
     """
-    tree = folder / "tree"
     if not tree.exists() and not tree.is_symlink():
         return ""
     inner = tree / ".git"
     if tree.is_symlink() or inner.is_symlink() or not inner.is_dir() or (inner / "commondir").exists():
         return "its Git folder was replaced, so its work cannot be checked"
     try:
-        write_text(inner / "config", (folder / "git-config").read_text(encoding="utf-8"))
+        write_text(inner / "config", (tree.parent / "git-config").read_text(encoding="utf-8"))
         if git_tree(tree, "status", "--porcelain", "--ignore-submodules=dirty"):
             return "it has files that were never committed"
         tips = git_tree(tree, "rev-parse", "HEAD").split()

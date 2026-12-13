@@ -24,7 +24,7 @@ from astronous.execution.workspaces.model import (
     Template,
     WorkspaceError,
 )
-from astronous.execution.workspaces.store import Store
+from astronous.execution.workspaces.store import TEMPLATE_TREE, Store
 
 _MENTIONS = "mentions.json"
 
@@ -50,10 +50,11 @@ class Filler:
         folder, claim = self._store.new_building()
         try:
             began = self._ports.timer()
-            checkout.create(project.repository, commit, folder)
-            self._prepare_with_shared_caches(project, folder)
+            tree = folder / TEMPLATE_TREE
+            checkout.create(project.repository, commit, tree)
+            self._prepare_with_shared_caches(project, tree)
             seconds = self._ports.timer() - began
-            tree, now = folder / "tree", self._ports.clock()
+            now = self._ports.clock()
             mentions, fixed = find_mentions(tree, str(folder))
             write_json(folder / _MENTIONS, {"place": str(folder), "names": mentions})
             size, shares = size_of(tree), can_share(folder)
@@ -70,45 +71,46 @@ class Filler:
             with self._store.lock():
                 self._store.discard(folder)
 
-    def copy_template(self, template: Template, folder: Path) -> int:
-        """Copy a template into the folder of a copy. Returns the bytes written."""
+    def copy_template(self, template: Template, tree: Path) -> int:
+        """Copy a template to the working folder of a copy. Returns the bytes written."""
         source = self._store.template_folder(template.key)
         mentions = read_json(source / _MENTIONS)
         if not isinstance(mentions, dict):
             raise WorkspaceError(f"{source / _MENTIONS} is missing; remove the folder and it is built again")
-        written = copy_tree(source / "tree", folder / "tree", shares=template.shares)
-        write_text(folder / "git-config", (source / "git-config").read_text(encoding="utf-8"))
-        correct_mentions(folder / "tree", mentions["names"], mentions["place"], str(folder))
+        written = copy_tree(self._store.template_tree(template.key), tree, shares=template.shares)
+        write_text(tree.parent / "git-config", (source / "git-config").read_text(encoding="utf-8"))
+        place = mentions["place"]
+        for old, new in ((f"{place}/{TEMPLATE_TREE}", tree), (place, tree.parent)):
+            correct_mentions(tree, mentions["names"], old, str(new))
         return written
 
-    def prepare_alone(self, project: Project, commit: str, folder: Path) -> str:
+    def prepare_alone(self, project: Project, commit: str, tree: Path) -> str:
         """Prepare a commit nobody vouched for inside its own copy, away from every shared cache.
 
         Returns:
             Why it is not prepared, or nothing. The copy is usable either way: its agent may be the one to fix it.
         """
-        checkout.create(project.repository, commit, folder)
-        environment = {**command_environment(project), **private_environment(project, folder)}
+        checkout.create(project.repository, commit, tree)
+        environment = {**command_environment(project), **private_environment(project, tree.parent)}
         try:
-            self._prepare(project, folder, _Trust(environment, trusted=False))
+            self._prepare(project, tree, _Trust(environment, trusted=False))
         except PrepareError as error:
-            git_tree(folder / "tree", "reset", "--quiet", "--hard")
+            git_tree(tree, "reset", "--quiet", "--hard")
             return str(error)
         return ""
 
-    def _prepare_with_shared_caches(self, project: Project, folder: Path) -> None:
+    def _prepare_with_shared_caches(self, project: Project, tree: Path) -> None:
         if not project.prepare:
             return
         caches = SharedCaches(self._store.root / "caches", project)
         environment = {**command_environment(project), **caches.open()}
         try:
-            self._prepare(project, folder, _Trust(environment, trusted=True))
+            self._prepare(project, tree, _Trust(environment, trusted=True))
         finally:
             if caches.close() > self._limits.cache:
                 self._store.discard(caches.root)
 
-    def _prepare(self, project: Project, folder: Path, trust: _Trust) -> None:
-        tree = folder / "tree"
+    def _prepare(self, project: Project, tree: Path, trust: _Trust) -> None:
         for arguments in project.prepare:
             ended = self._ports.run(
                 Command(arguments, tree, trust.environment, project.timeout_s, trust.trusted)

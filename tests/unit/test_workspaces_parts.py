@@ -262,7 +262,7 @@ class CommandLine(PoolCase):
 
     def shape(self, text: str) -> list[str]:
         """Replace what differs on every run: identifiers, places and measurements."""
-        text = re.sub(r"\S*/workspaces/copies/\w+", "COPY", text)
+        text = re.sub(r"\S*/workspaces/copies/\w+/web-shop-\w+", "COPY", text)
         text = re.sub(r"copies share it|each copy takes as much again", "SHARING", text)
         text = re.sub(r"template [0-9a-f]{12}", "template KEY", text)
         return re.sub(r"[\d.]+ (?:(s)|[KMG]?B)\b", r"NUMBER \1", text).strip().splitlines()

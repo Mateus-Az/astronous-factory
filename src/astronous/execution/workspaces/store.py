@@ -7,7 +7,7 @@ outside the root is ever written or removed.
 import fcntl
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +17,8 @@ from astronous.execution.workspaces.cloning import remove_tree
 from astronous.execution.workspaces.model import Copy, State, Template
 
 _COPY, _TEMPLATE = "copy.json", "template.json"
+TEMPLATE_TREE = "tree"
+"""Nobody works in a template, so all of them use one name."""
 
 
 class Claim:
@@ -67,12 +69,20 @@ class Store:
     def folder(self, copy_id: str) -> Path:
         return self.root / "copies" / copy_id
 
+    def tree(self, copy: Copy) -> Path:
+        """Return the working folder of a copy. Tools take its name as an identity, so no two in use share one."""
+        return self.folder(copy.id) / copy.tree
+
+    def template_tree(self, key: str) -> Path:
+        return self.template_folder(key) / TEMPLATE_TREE
+
     def template_folder(self, key: str) -> Path:
         return self.root / "templates" / key
 
     def add(self, copy: Copy) -> tuple[Copy, Claim]:
         """Create the folder of a copy, claimed by this process. The caller holds the lock and gives no id."""
-        record = Copy(**{**asdict(copy), "id": self._new_id()})
+        name = self._new_id()
+        record = replace(copy, id=name, tree=f"{copy.project}-{name[:8]}")
         self.folder(record.id).mkdir()
         claim = self.claim(record.id)
         self.save(record)

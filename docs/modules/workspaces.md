@@ -29,7 +29,7 @@ projects:
 $ python -m astronous.execution.workspaces warm
 web-shop: template built, 2 ready
 $ python -m astronous.execution.workspaces lease web-shop --holder request-1
-/srv/factory/workspaces/copies/5f0c7be2a91d4c33/tree
+/srv/factory/workspaces/copies/5f0c7be2a91d4c33/web-shop-5f0c7be2
 $ python -m astronous.execution.workspaces renew request-1
 renewed
 $ python -m astronous.execution.workspaces release request-1
@@ -89,6 +89,11 @@ the gate, the reviewers, the batch, its tests and evidence, the search for a cul
 
 Each copy is a Git repository of its own that borrows the objects of the project's. A linked worktree would share configuration, hooks
 and branches, and what one agent wrote there would run for the next.
+
+**Names.** The working folder is `copies/<id>/<project>-<first 8 of the id>` and keeps that name while the copy lives. Many tools take the name
+of the current folder as their identity, such as compose projects and the caches of remote builds, so two copies in use never share one.
+The worker does the same for a plain checkout. A copy made under the old name `tree` stays with its holder until it goes; one that was
+only waiting is made again. The prepare commands of the base still run in a folder called `tree`.
 
 **Caches.** `caches` maps the variable a tool reads to what agents get. `private`: an empty folder that goes with the copy.
 `read_only`: the shared one. Only the prepare commands of the base write to the shared cache; a request's commit never does. Temporary

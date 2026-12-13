@@ -143,6 +143,8 @@ class Copy:
     bytes: int = 0
     used_at: float = 0
     expires_at: float = 0
+    tree: str = "tree"
+    """Name of its working folder, unique among the copies; one made before that was so has this name."""
 
 
 @dataclass(frozen=True)

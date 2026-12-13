@@ -1,6 +1,7 @@
 """Behavior of the workspace pool: what an agent receives, what it can never receive, and what survives a crash."""
 
 import contextlib
+import json
 import os
 import subprocess
 import sys
@@ -85,6 +86,41 @@ class HandingOut(PoolCase):
         self.assertEqual((tree / "installed/tool").read_text(), f"#!{tree}/installed/python\n")
         self.assertEqual((tree / "installed/link").readlink(), tree / "installed/library")
         self.assertTrue(os.access(tree / "installed/tool", os.X_OK))
+
+    def test_copies_in_use_have_names_of_their_own_that_stay(self) -> None:
+        self.pool.warm(self.project, self.base)
+        ready, copied, alone = (
+            self.pool.lease(self.ask("job-1")).path,
+            [self.pool.lease(self.ask(f"job-{number}")).path for number in (2, 3)],
+            self.pool.lease(self.ask("job-4", self.commit({"deps.lock": "v2"}))).path,
+        )
+        paths = [ready, *copied, alone]
+        names = {path.resolve().name for path in paths}
+        self.assertEqual(len(names), 4)
+        self.assertTrue(all(name.startswith("web-shop-") for name in names), names)
+        self.assertEqual([self.open().find(f"job-{number}") for number in (1, 2, 3, 4)], paths)
+
+    def make_old(self, copy: Copy) -> None:
+        """Give a copy the folder and the record it would have from before the names were unique."""
+        folder = self.pool.store.folder(copy.id)
+        self.pool.store.tree(copy).rename(folder / "tree")
+        record = json.loads((folder / "copy.json").read_text())
+        del record["tree"]
+        (folder / "copy.json").write_text(json.dumps(record))
+
+    def test_copy_with_the_old_name_keeps_its_work_and_a_waiting_one_is_replaced(self) -> None:
+        self.pool.warm(self.project, self.base)
+        self.pool.lease(self.ask("job-1"))
+        for copy in self.pool.store.copies():
+            self.make_old(copy)
+        old = self.pool.lease(self.ask("job-1")).path
+        self.assertEqual(old.name, "tree")
+        (old / "draft").write_text("draft")
+        self.assertNotEqual(self.pool.lease(self.ask("job-2")).path.name, "tree")
+        self.pool.warm(self.project, self.base)
+        self.assertEqual([copy.holder for copy in self.pool.store.copies() if copy.tree == "tree"], ["job-1"])
+        self.assertIn("never committed", self.pool.release("job-1").kept)
+        self.assertEqual((old / "draft").read_text(), "draft")
 
 
 class Isolation(PoolCase):
