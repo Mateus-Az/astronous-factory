@@ -57,6 +57,7 @@ flowchart TD
         isolate -->|"B13 culprit named"| closed
     end
     merge -->|"git.merged"| main
+    main -.->|"B27 the project names a step after the merge"| after
     closed -.->|"culprits return to rework, the rest to batch"| rework
 ```
 
@@ -119,6 +120,7 @@ sorts its input, so shuffled input gives the same actions. Any recorded decision
 | `rework` | R21 to `queue`; past `reworks` (2) the move goes to `escalated` instead |
 | `escalated` | R22 retry, R23 accept (only if the gate passed), R24 cancel. R25 no answer yet: ask a person |
 | `main`, `cancelled` | R26 to R29: clean up leftovers proven safe; alert on leftovers that are not |
+| batch, merged | B27 the project names a gate `after`: run it at the merged commit (B28 to B31). Tries spent, to `unfinished`, where a person says to try again or to go on without it (B32 to B34) |
 | batch | B1 members changed, to `closed`. B2 merged, to `main`. B3 base moved, back to `batch`. B4 to B15 assemble, test, collect evidence, isolate. B16 approved and base unchanged, to `merge`. B17 rejected, to `closed`. B18 ask a person. B19 merge |
 | watched | W1 a batch plan is ready: create the batch. W2 to W8: idle machine, leftovers, collisions, low storage, exhausted quota, a flow problem |
 

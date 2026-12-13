@@ -76,6 +76,11 @@ DEFECTS = {
         "`each`",
     ),
     "delayed rule": ("{id: R13, when", "{id: R13, after: 5m, when", "R13 acts at once"),
+    "way back after the merge": (
+        "[after.result, ==, failed]], do: run, job: after}",
+        "[after.result, ==, failed]], to: batch}",
+        "batch.after (B30): a landed stage may only lead to one that is landed or ended",
+    ),
     "missing limit": ("  recheck: 30m\n", "", "recheck"),
 }
 
@@ -94,7 +99,8 @@ class CheckTest(unittest.TestCase):
     def test_stage_that_leads_to_no_end_is_refused(self) -> None:
         source = SOURCE
         for old, new in (
-            ("{id: B1, except: [merge]", "{id: B1, except: [merge, escalated]"),
+            ("{id: B1, except: [merge,", "{id: B1, except: [escalated, merge,"),
+            ("isolate, after, unfinished]\n", "isolate, after, unfinished, escalated]\n"),
             ("{id: B2, except: [batch,", "{id: B2, except: [escalated, batch,"),
             ("{id: B20, when: [[answer.choice, ==, retry]], to: batch}", "{id: B20, do: notify, job: again}"),
             (

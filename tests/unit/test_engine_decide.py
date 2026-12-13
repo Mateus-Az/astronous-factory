@@ -20,7 +20,7 @@ OTHER_COMMIT = "b" * 40
 PLACES: dict[str, Fact] = {
     **{
         f"offers/{job}/default": Fact([offer("machine-a"), offer("machine-b")], observed_at=NOW)
-        for job in ("builder", "reviewer", "gate", "tests", "evidence")
+        for job in ("builder", "reviewer", "gate", "tests", "evidence", "after")
     },
     **{
         f"limit/{name}": Fact(2, observed_at=NOW)
@@ -253,6 +253,11 @@ class BudgetTest(unittest.TestCase):
     def test_endless_movement_asks_a_person(self) -> None:
         (action,) = decide_one(subject("gate", moves=40), gate_result="passed")
         self.assertEqual(action.to, "escalated")
+
+    def test_merged_batch_is_never_sent_back_for_moving_too_often(self) -> None:
+        batch = subject("after", kind="batch", id="b-1", moves=40)
+        (action,) = decide_one(batch, after_declared=True)
+        self.assertEqual((action.kind, action.arguments["job"]), (ActionKind.RUN, "after"))
 
     def test_move_that_keeps_failing_alerts_instead_of_moving(self) -> None:
         moves = tuple(

@@ -35,7 +35,14 @@ It never builds, reviews, tests or merges, and never calls a language model: it 
 
 Operators: `==  "!="  <  ">"  in  absent`, joined by "and"; "or" is a second rule. Durations: `90s`, `30m`, `4h`, `2d`.
 `check_flow` refuses a contradictory flow, naming the stage and the rule: among others a repeated key, a stage from which no ended
-stage can be reached, a move to the same stage, and a rule, `always` included, that leaves the escalation stage without a person's answer.
+stage can be reached, a move to the same stage, a move back from a `landed` stage, and a rule, `always` included, that leaves the
+escalation stage without a person's answer.
+
+**After the merge.** A stage with `landed: true` says that the work is on its target. Nothing leads back from it, the count of moves stops
+there, and no other batch waits for it. In the packaged flow a merged batch enters `after` when its project names that gate, and
+`unfinished` when its tries are spent and a person has to say what to do. The fact `<job>.declared` tells whether the project names a gate for a
+job, and a flow that reads it makes that gate optional.
+
 `check_moves(flow, settings)` compares the flow with the moves `engine.state` allows.
 A changed file does nothing until a person activates it (`astronous activate`); meanwhile `flow.problem` alerts once.
 

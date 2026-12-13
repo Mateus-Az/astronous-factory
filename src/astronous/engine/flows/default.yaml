@@ -1,4 +1,5 @@
 # The public flow: queue -> build -> gate -> review -> batch -> tests -> evidence -> approval -> main.
+# A batch whose project names a gate `after` runs it once merged; the requests are in main whatever it answers.
 # Times and limits are starting values, not measurements; calibrate them in observe mode.
 #
 # when: conditions joined by "and": [fact, operator, literal]; operators: ==  "!="  <  ">"  in  absent
@@ -45,6 +46,8 @@ facts:
   assembly.result: {type: text, values: [passed, failed], collector: job, bound: entry}
   tests.result: {type: text, values: [passed, failed], collector: job, bound: commit}
   evidence.result: {type: text, values: [passed, failed], collector: job, bound: commit}
+  after.declared: {type: flag, collector: project} # <job>.declared makes the gate of that job optional
+  after.result: {type: text, values: [passed, failed], collector: job, bound: commit}
   isolation.result: {type: text, values: [found, base_broken, inconclusive], collector: job, bound: entry}
   isolation.culprits: {type: list, collector: job, bound: entry}
   approval.answer: {type: text, values: [approve, reject], collector: answers, bound: commit}
@@ -153,9 +156,13 @@ batch:
   initial: batch
   escalation: escalated
   always:
-    - {id: B1, except: [merge], when: [[members.changed, ==, true]], to: closed}
-    - {id: B2, except: [batch, tests, evidence, isolate], when: [[git.merged, ==, true]], to: main}
-    - {id: B3, except: [batch, isolate, escalated], when: [[base.current, ==, false]], to: batch}
+    - id: B27 # before B1: the members leave for main by themselves as soon as they are merged
+      except: [batch, tests, evidence, isolate, after, unfinished]
+      when: [[git.merged, ==, true], [after.declared, ==, true]]
+      to: after
+    - {id: B2, except: [batch, tests, evidence, isolate, after, unfinished], when: [[git.merged, ==, true]], to: main}
+    - {id: B1, except: [merge, after, unfinished], when: [[members.changed, ==, true]], to: closed}
+    - {id: B3, except: [batch, isolate, escalated, after, unfinished], when: [[base.current, ==, false]], to: batch}
   stages:
     batch:
       members_at: batch
@@ -216,6 +223,24 @@ batch:
         - {id: B20, when: [[answer.choice, ==, retry]], to: batch}
         - {id: B21, when: [[answer.choice, ==, cancel]], to: closed}
         - {id: B22, when: [[answer.choice, absent]], do: ask_person, job: answer_request}
+    after:
+      landed: true
+      deadline: 2h
+      attempts: 3
+      on_exhausted: unfinished
+      rules:
+        - {id: B28, when: [[after.declared, ==, false]], to: main}
+        - {id: B29, when: [[after.result, ==, passed]], to: main}
+        - {id: B30, when: [[after.result, ==, failed]], do: run, job: after}
+        - {id: B31, when: [[after.result, absent]], do: run, job: after}
+    unfinished: # the merge stands, but the step after it does not
+      landed: true
+      deadline: 3h
+      on_exhausted: alert
+      rules:
+        - {id: B32, when: [[answer.choice, ==, retry]], to: after}
+        - {id: B33, when: [[answer.choice, in, [accept, cancel]]], to: main}
+        - {id: B34, when: [[answer.choice, absent]], do: ask_person, job: answer_request}
     main:
       ended: true
       attempts: 3
