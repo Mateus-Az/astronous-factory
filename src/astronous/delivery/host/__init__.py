@@ -14,7 +14,8 @@ from astronous.delivery.host.model import (
     HostUnavailableError,
     Result,
 )
-from astronous.delivery.host.settings import Settings, load_settings, parse_settings
+from astronous.delivery.host.settings import Settings, load_projects, load_settings, parse_settings
+from astronous.delivery.host.watch import watch
 
 __all__ = [
     "CodeHost",
@@ -31,6 +32,8 @@ __all__ = [
     "Result",
     "Settings",
     "build_connector",
+    "load_projects",
     "load_settings",
     "parse_settings",
+    "watch",
 ]

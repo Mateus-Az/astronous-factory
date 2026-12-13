@@ -78,21 +78,35 @@ class Settings:
         return self.branch_prefix + request
 
 
+def load_projects(path: Path) -> dict[str, Settings]:
+    """Return the settings of every project of the file; none when there is no file.
+
+    Raises:
+        ConfigError: The file or a value is wrong.
+    """
+    return {name: load_settings(path, name) for name in _read_projects(path)} if path.exists() else {}
+
+
 def load_settings(path: Path, project: str) -> Settings:
     """Return the settings of one project.
 
     Raises:
         ConfigError: The file or the project is missing, or a value is wrong. Every problem is listed.
     """
+    projects = _read_projects(path)
+    if project not in projects:
+        raise ConfigError(f"{path}: no project {project!r}; known: {', '.join(map(str, sorted(projects)))}")
+    return parse_settings(project, projects[project], path.parent)
+
+
+def _read_projects(path: Path) -> dict[str, Any]:
     document = read_yaml(path)
     projects = document.get("projects") if isinstance(document, dict) else None
     if not isinstance(projects, dict):
         raise ConfigError(f"{path}: needs `projects`, with one entry per project")
     if set(document) != {"projects"}:
         raise ConfigError(f"{path}: the only key at the top is `projects`")
-    if project not in projects:
-        raise ConfigError(f"{path}: no project {project!r}; known: {', '.join(map(str, sorted(projects)))}")
-    return parse_settings(project, projects[project], path.parent)
+    return projects
 
 
 def parse_settings(project: str, raw: object, folder: Path) -> Settings:

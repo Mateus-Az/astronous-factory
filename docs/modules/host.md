@@ -3,6 +3,28 @@
 Package `astronous.delivery.host`. Issues in, pull requests out: GitHub through its REST API, or a plain Git repository with no host
 at all. It reports what happened and shows what was done; it never decides what to do with either.
 
+## In the running factory
+
+`astronous start` connects every project that is both in `astronous.yaml` and in `$ASTRONOUS_HOME/config/host.yaml`, under the same name.
+Without that file nothing is connected, and with `send: false`, the default, issues come in and nothing is written. The file is read at
+the start, and a mistake in it stops the start.
+
+| On the host | In the factory |
+|---|---|
+| A labelled issue | A request. Its section `## Done when` is the proof of done; without one, a fixed sentence asks for a test |
+| The issue is closed or loses the label | The request is cancelled |
+| A listed person approves the pull request, or asks for changes | The answer to the question about that commit, if `people.approve_batch` has the name |
+| An edit, a comment, a label set again, a pull request closed by hand | Nothing but a warning in the log. Open a new issue, or use `astronous` |
+
+| In the factory | On the host |
+|---|---|
+| A request from an issue moves | The comment on its issue says where it is |
+| A question asks about a commit, such as the approval of a batch | A pull request `batch-<id>` with exactly that commit, its members and its evidence |
+| The worker advanced the target branch | The status of the commit passes; GitHub closes the pull request by itself |
+
+So what a person approves on the host is what is merged, bit by bit. The commit is fetched from `remote` when `clone` does not have it.
+Do not leave `astronous host watch` running for a connected project: both would write to the same pull requests.
+
 ## In five minutes
 
 This runs as it is, in an empty folder, with a Git repository on your own disk. First a project, with one finished change to deliver:
@@ -154,6 +176,7 @@ keeps both in files. Another code host is a new class with the five methods of `
 
 ## Limits
 
+- An issue is not closed when its request reaches the target branch; its comment says so.
 - Tested against a local imitation of GitHub, not against the real service.
 - Plain Git has no issues or identities: requests and approvals come from the factory. A squash merge is not recognized there.
 - An approval that is dismissed on GitHub after it was read stays approved in the factory, for that commit only.

@@ -9,7 +9,6 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Sequence
-from contextlib import nullcontext
 from pathlib import Path
 
 from astronous.common.errors import AstronousError
@@ -19,12 +18,9 @@ from astronous.delivery.host.assemble import build_connector
 from astronous.delivery.host.connector import Connector, Report
 from astronous.delivery.host.folder import FolderFactory
 from astronous.delivery.host.model import Delivery, HostError, delivery_from
-from astronous.delivery.host.secret import read_secret
 from astronous.delivery.host.settings import Settings, load_settings
-from astronous.delivery.host.webhook import Doorbell
+from astronous.delivery.host.watch import watch
 
-SHORTEST_PAUSE = 5.0
-"""Between two cycles of `watch`, however often the doorbell rings."""
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
@@ -75,14 +71,7 @@ def _watch(args: argparse.Namespace, settings: Settings, root: Path) -> int:
 
     for name in (signal.SIGINT, signal.SIGTERM):
         signal.signal(name, finish)
-    hook = settings.webhook
-    with Doorbell(hook, read_secret(hook.secret, os.environ), bell.set) if hook else nullcontext():
-        while not stop.is_set():
-            report = connector.cycle()
-            _show(report, args.json)
-            bell.wait(max(0.0, report.retry_at - time.time(), 0.0 if report.more else settings.poll))
-            bell.clear()
-            stop.wait(min(SHORTEST_PAUSE, settings.poll))
+    watch(connector, settings, os.environ, stop, bell, lambda report: _show(report, args.json))
     return 0
 
 

@@ -53,7 +53,10 @@ class Remote:
         tip = self.tips(ref).get(ref, "")
         if tip == commit:
             return
-        if self._run("cat-file", "-e", f"{commit}^{{commit}}").code:
+        if not self._has(commit):
+            # A worker, maybe on another machine, pushed it to a branch of its own.
+            self._run("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--", self.address, commit)
+        if not self._has(commit):
             raise HostError(f"commit {commit[:12]} is not in {self.clone}; fetch it there first")
         if tip and tip not in ours and not self.contains(commit, tip):
             raise HostError(
@@ -77,6 +80,9 @@ class Remote:
 
     def contains(self, tip: str, commit: str) -> bool:
         return self._run("merge-base", "--is-ancestor", commit, tip).code == 0
+
+    def _has(self, commit: str) -> bool:
+        return self._run("cat-file", "-e", f"{commit}^{{commit}}").code == 0
 
     def _push(self, source: str, ref: str, expected: str) -> None:
         lease = f"--force-with-lease={ref}:{expected}"
