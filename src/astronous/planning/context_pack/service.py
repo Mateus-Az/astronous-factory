@@ -6,12 +6,13 @@ This is the only module that writes. It writes `<output_dir>/<id>.md` and `<id>.
 import hashlib
 import time
 from collections.abc import Callable, Mapping
+from contextlib import AbstractContextManager
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
 from astronous.common.errors import ConfigError, StateError
-from astronous.common.files import read_json, read_yaml, write_json, write_text
+from astronous.common.files import exclusive_lock, read_json, read_yaml, write_json, write_text
 from astronous.planning.context_pack.compose import compose, effective_budget
 from astronous.planning.context_pack.freshness import LESSON_NEW, MESSAGE_NEW, Change, Snapshot, differences
 from astronous.planning.context_pack.items import build_items
@@ -58,6 +59,8 @@ def build_pack(request: PackRequest, settings: Settings, runtime: Runtime) -> di
     """
     if request.mode not in MODES:
         raise ConfigError(f"mode {request.mode!r} is not one of {', '.join(MODES)}")
+    if request.input_path:
+        request = replace(request, input_path=str(Path(request.input_path).absolute()))
     facts = _facts(request, settings, runtime)
     selection = _select(facts, request, runtime)
     items, omitted = build_items(
@@ -93,8 +96,9 @@ def build_pack(request: PackRequest, settings: Settings, runtime: Runtime) -> di
         "seen": {"snapshot": snapshot.to_mapping(), "at": runtime.now},
     }
     output = settings.resolve(settings.output_dir, runtime.home, facts.task.id)
-    write_text(output / f"{facts.task.id}.md", composition.markdown)
-    write_json(output / f"{facts.task.id}.json", manifest)
+    with _pack_lock(output, facts.task.id):
+        write_text(output / f"{facts.task.id}.md", composition.markdown)
+        write_json(output / f"{facts.task.id}.json", manifest)
     return manifest
 
 
@@ -116,23 +120,40 @@ def pack_status(task_id: str, settings: Settings, runtime: Runtime) -> dict[str,
 def pack_delta(task_id: str, settings: Settings, runtime: Runtime) -> list[str]:
     """Lines about what is new since the pack or the last delta, and record that they were seen.
 
-    Called twice in a row, the second call returns only the "nothing new" line.
+    Called twice in a row, the second call returns only the "nothing new" line, also when both run at once.
     """
-    manifest = _stored_manifest(task_id, settings, runtime)
-    request = PackRequest(**manifest["request"])
-    facts = _facts(request, settings, runtime)
-    current = _snapshot(facts, _select(facts, request, runtime))
-    seen = manifest["seen"]
-    changes = differences(Snapshot.from_mapping(seen["snapshot"]), current)
-    lines = [_delta_line(change, facts, request, settings) for change in changes]
-    manifest["seen"] = {"snapshot": current.to_mapping(), "at": runtime.now}
-    write_json(settings.resolve(settings.output_dir, runtime.home, task_id) / f"{task_id}.json", manifest)
+    output = settings.resolve(settings.output_dir, runtime.home, check_task_id(task_id))
+    with _pack_lock(output, task_id):
+        manifest = _stored_manifest(task_id, settings, runtime)
+        request = PackRequest(**manifest["request"])
+        facts = _facts(request, settings, runtime)
+        current = _snapshot(facts, _select(facts, request, runtime))
+        seen = manifest["seen"]
+        changes = differences(Snapshot.from_mapping(seen["snapshot"]), current)
+        lines = [_delta_line(change, facts, request, settings) for change in changes]
+        manifest["seen"] = {"snapshot": current.to_mapping(), "at": runtime.now}
+        write_json(output / f"{task_id}.json", manifest)
     return lines or [f"nothing new since {time.strftime('%H:%M', time.gmtime(seen['at']))} UTC"]
 
 
+def _pack_lock(output: Path, task_id: str) -> AbstractContextManager[None]:
+    """Serialize the writers of one task's files: a build and a delta must not overwrite each other."""
+    return exclusive_lock(output.with_name(f"{output.name}.locks") / f"{task_id}.lock")
+
+
 def _facts(request: PackRequest, settings: Settings, runtime: Runtime) -> Facts:
-    overrides = (read_yaml(Path(request.input_path), {}) or {}) if request.input_path else {}
-    return gather(request.task_id, request.mode, settings, runtime, overrides)
+    return gather(request.task_id, request.mode, settings, runtime, _overrides(request.input_path))
+
+
+def _overrides(input_path: str | None) -> Mapping[str, Any]:
+    if not input_path:
+        return {}
+    document = read_yaml(Path(input_path))
+    if document is None and not Path(input_path).is_file():
+        raise ConfigError(f"input file {input_path} does not exist; fix the path or drop --input")
+    if document is not None and not isinstance(document, Mapping):
+        raise ConfigError(f"input file {input_path} must be a mapping of sources")
+    return document or {}
 
 
 def _select(facts: Facts, request: PackRequest, runtime: Runtime) -> Selection:

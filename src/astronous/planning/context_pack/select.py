@@ -55,7 +55,7 @@ def applicable_lessons(
         ):
             continue
         by_file = any(_matches(candidate, pattern) for pattern in lesson.files for candidate in candidates)
-        by_topic = any(fold(topic) in words for topic in lesson.topics)
+        by_topic = any(folded and folded in words for folded in map(fold, lesson.topics))
         if by_file or by_topic:
             score = (
                 _FILE_BONUS * by_file

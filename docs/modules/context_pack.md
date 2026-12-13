@@ -1,6 +1,7 @@
 # context_pack
 
-Builds the context an agent receives for one task, within a hard size limit. It reads files and git, never calls a model, and writes only `<output_dir>/<id>.md` (the pack) and `<id>.json` (the manifest), atomically. Package: `astronous.planning.context_pack`.
+Builds the context an agent receives for one task, within a hard size limit. It reads files and git, never calls a model, and writes only `<output_dir>/<id>.md` (the pack) and `<id>.json` (the manifest), atomically,
+under a lock at `<output_dir>.locks/<id>.lock` so a build and a delta never overwrite each other. Package: `astronous.planning.context_pack`.
 
 ## How it decides
 Sections fill strictly in this order until the budget ends; 12.5% of it is kept for the index of what was left out.
@@ -15,14 +16,16 @@ Sections fill strictly in this order until the budget ends; 12.5% of it is kept 
 An item that does not fit is cut (logs, notes and reports keep their end, other text its start) or listed under "Omitted items" with
 size, lines and reason: `budget`, `truncated`, `denied_path`, `missing`. The pack never exceeds the budget in UTF-8 bytes. Text from
 other tasks, logs and reports is quoted and marked as data. Secrets, private keys, long base64 blocks and denied paths (`.env*`,
-`*.pem`, `*.key`, `..`, outside the workspace, plus `denied_paths`) never enter. `status` compares the manifest with the facts of now
+`*.pem`, `*.key`, `..`, outside the workspace, plus `denied_paths`) never enter; a target is judged by the name given and by the
+file a link really points to, and a notes file or report that links outside its notes directory is not read. Git runs with
+`core.fsmonitor`, `log.showSignature` and path quoting set off, so a workspace's own configuration cannot start a program. `status` compares the manifest with the facts of now
 (base commit, messages, lessons, neighbor files, rule digests); `delta` prints only what is new and marks it seen.
 
 ## Configuration
 Defaults are in `defaults.yaml`; override keys in `$ASTRONOUS_HOME/config/context_pack.yaml`. Path templates take `{home}` and `{id}`.
 A task is a mapping in `tasks_file` (`id`, `title`, `text`, `areas`, `criteria`, `risk`, `surfaces`, `state`, `predecessors`,
 `attempts`) or comes from `--input FILE`, which may also hold `workspace`, `base_sha`, `target_files`, `neighbors`, `lessons`,
-`messages`, `logs`.
+`messages`, `logs`. The path of `--input` is stored absolute, and a missing or non-mapping file is a configuration error.
 
 ```yaml
 budget_bytes: 24000

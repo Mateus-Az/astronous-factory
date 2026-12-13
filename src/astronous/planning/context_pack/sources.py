@@ -35,6 +35,7 @@ Git = Callable[[Path, Sequence[str]], str | None]
 """Runs one git command in a workspace; returns its output, or None when the command fails."""
 
 _TASK_ID = re.compile(r"[A-Za-z0-9][\w.-]*")
+_SAFE_GIT = ("-c", "core.quotepath=false", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false")
 _RECENT_REPORTS = 3
 
 
@@ -53,12 +54,17 @@ class Runtime:
 
 
 def run_git(workspace: Path, args: Sequence[str]) -> str | None:
-    """Run git read-only in `workspace`. LIMIT: one process per call; lift with a shared index of touched files."""
+    """Run git read-only in `workspace`. LIMIT: one process per call; lift with a shared index of touched files.
+
+    The workspace belongs to an agent, so its own configuration must not run programs: the options in `_SAFE_GIT`
+    switch off the ones `status` and `log` would start. Names are returned unquoted and undecodable bytes replaced.
+    """
     try:
         done = subprocess.run(
-            ["git", "-C", str(workspace), *args],
+            ["git", "-C", str(workspace), *_SAFE_GIT, *args],
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=20,
             env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
             check=False,
@@ -68,13 +74,18 @@ def run_git(workspace: Path, args: Sequence[str]) -> str | None:
     return done.stdout if done.returncode == 0 else None
 
 
+def is_task_id(task_id: str) -> bool:
+    """True when the id can be put in a path without leaving the directory it is joined to."""
+    return _TASK_ID.fullmatch(task_id) is not None
+
+
 def check_task_id(task_id: str) -> str:
     """Return the id if it is safe to put in a path.
 
     Raises:
         ConfigError: The id could escape the data directory.
     """
-    if not _TASK_ID.fullmatch(task_id):
+    if not is_task_id(task_id):
         raise ConfigError(f"task id {task_id!r} may only use letters, digits, '.', '_' and '-'")
     return task_id
 
@@ -133,13 +144,19 @@ class _Reader:
         return self.settings.resolve(template, self.runtime.home, task_id)
 
     def _note(self, notes_dir: Path, name: str) -> str:
-        return _read(notes_dir / name, self.settings.max_read_bytes, "tail")
+        return _read(notes_dir, notes_dir / name, self.settings.max_read_bytes, "tail")
+
+    def _files(self, notes_dir: Path, pattern: str) -> list[Path]:
+        """Files of the notes directory that match `pattern`, in natural order, never a link that leaves it."""
+        return sorted(
+            (path for path in notes_dir.glob(pattern) if _is_inside(notes_dir, path)), key=_natural_key
+        )
 
     def _load(self, path: Path) -> Any:
         try:
             return read_json(path) if path.suffix == ".json" else read_yaml(path)
-        except AstronousError as error:
-            self.warnings.append(str(error))
+        except (AstronousError, OSError, ValueError) as error:
+            self.warnings.append(f"{path} could not be read: {error}")
             return None
 
     def _tasks(self) -> tuple[Mapping[str, Any], ...]:
@@ -188,6 +205,9 @@ class _Reader:
             other = Task.from_mapping(entry)
             if other.id == task.id or other.state not in self.settings.active_states:
                 continue
+            if not is_task_id(other.id):
+                self.warnings.append(f"neighbor {other.id!r} skipped: its id could escape the data directory")
+                continue
             workspace = (
                 Path(other.workspace) if other.workspace else self._path(self.settings.workspace, other.id)
             )
@@ -208,11 +228,9 @@ class _Reader:
         for template in self.settings.rules_files:
             path = self._path(template, task_id)
             try:
-                rules.append(
-                    RuleFile(
-                        str(path), hashlib.sha256(path.read_bytes()).hexdigest()[:12], path.stat().st_mtime
-                    )
-                )
+                with path.open("rb") as stream:
+                    digest = hashlib.file_digest(stream, "sha256").hexdigest()[:12]
+                    rules.append(RuleFile(str(path), digest, os.fstat(stream.fileno()).st_mtime))
             except OSError:
                 self.warnings.append(f"shared rules file not found: {path}")
         return tuple(rules)
@@ -220,10 +238,9 @@ class _Reader:
     def _deliveries(self, task: Task) -> tuple[Delivery, ...]:
         deliveries = []
         for predecessor in task.predecessors:
-            path = (
-                self._path(self.settings.notes_dir, check_task_id(predecessor)) / self.settings.delivery_file
-            )
-            text = _read(path, self.settings.max_read_bytes, "head") if path.is_file() else None
+            folder = self._path(self.settings.notes_dir, check_task_id(predecessor))
+            path = folder / self.settings.delivery_file
+            text = _read(folder, path, self.settings.max_read_bytes, "head") if path.is_file() else None
             if text is None:
                 self.warnings.append(f"predecessor {predecessor} has no delivery file: {path}")
             deliveries.append(Delivery(predecessor, str(path), text))
@@ -231,7 +248,7 @@ class _Reader:
 
     def _findings(self, notes_dir: Path) -> tuple[str, ...]:
         lines: list[str] = []
-        for path in sorted(notes_dir.glob(self.settings.findings_glob))[-_RECENT_REPORTS:]:
+        for path in self._files(notes_dir, self.settings.findings_glob)[-_RECENT_REPORTS:]:
             document = self._load(path)
             for item in (document.get("findings") if isinstance(document, Mapping) else None) or ():
                 if isinstance(item, Mapping):
@@ -242,12 +259,26 @@ class _Reader:
         return tuple(lines)
 
     def _latest_report(self, notes_dir: Path) -> str:
-        reports = sorted(notes_dir.glob(self.settings.gate_glob))
-        return _read(reports[-1], self.settings.max_read_bytes, "tail") if reports else ""
+        reports = self._files(notes_dir, self.settings.gate_glob)
+        return _read(notes_dir, reports[-1], self.settings.max_read_bytes, "tail") if reports else ""
 
 
-def _read(path: Path, limit: int, keep: Keep) -> str:
-    """Read at most `limit` bytes from the start or the end of a file; empty when it is missing."""
+def _is_inside(root: Path, path: Path) -> bool:
+    try:
+        return path.resolve().is_relative_to(root.resolve())
+    except (OSError, RuntimeError):
+        return False
+
+
+def _natural_key(path: Path) -> list[str | int]:
+    """Sort `gate-9.md` before `gate-10.md`."""
+    return [int(part) if index % 2 else part for index, part in enumerate(re.split(r"(\d+)", path.name))]
+
+
+def _read(root: Path, path: Path, limit: int, keep: Keep) -> str:
+    """Read at most `limit` bytes from the start or the end of a file inside `root`; empty when it is missing."""
+    if not _is_inside(root, path):
+        return ""
     try:
         with path.open("rb") as stream:
             end = stream.seek(0, os.SEEK_END)
@@ -310,13 +341,18 @@ def _targets(names: Any, workspace: Path, settings: Settings) -> tuple[TargetFil
     targets = []
     for name in names or ():
         path = (root / str(name)).resolve()
-        if is_denied(str(name), settings.denied_paths) or root not in path.parents:
+        if root not in path.parents or _denied_target(str(name), path.relative_to(root), settings):
             targets.append(TargetFile(str(name), None, "denied_path"))
         elif path.is_file():
-            targets.append(TargetFile(str(name), _read(path, settings.max_read_bytes, "head"), None))
+            targets.append(TargetFile(str(name), _read(root, path, settings.max_read_bytes, "head"), None))
         else:
             targets.append(TargetFile(str(name), None, "missing"))
     return tuple(targets)
+
+
+def _denied_target(name: str, real: Path, settings: Settings) -> bool:
+    """A target is denied by the name it was given and by the file it really is, so a link cannot launder it."""
+    return is_denied(name, settings.denied_paths) or is_denied(str(real), settings.denied_paths)
 
 
 def _logs(raw: Any) -> tuple[LogTail, ...]:

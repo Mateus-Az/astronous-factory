@@ -22,8 +22,9 @@ WORD_JOINER = "⁠"
 _PRIVATE_KEY = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S
 )
+# The name around the keyword is bounded and possessive: without it a long word costs time quadratic in its length.
 _ASSIGNED_SECRET = re.compile(
-    r"(?i)([\w.-]*(?:api[_-]?key|token|passw(?:or)?d|secret)[\w.-]*(?:\s*=\s*|[\"']?\s*:\s*(?=[\"'])))([\"']?)[^\s\"',;]{3,}"
+    r"(?i)((?:api[_-]?key|token|passw(?:or)?d|secret)[\w.-]{0,64}+(?:\s*=\s*|[\"']?\s*:\s*(?=[\"'])))([\"']?)[^\s\"',;]{3,}"
 )
 _KNOWN_PREFIX = re.compile(r"\b(?:ghp_|sk-|xox[bp]-|AKIA)[A-Za-z0-9_-]{16,}")
 _LONG_BASE64 = re.compile(r"[A-Za-z0-9+/]{120,}={0,2}")
@@ -81,12 +82,19 @@ def neutralize_commands(text: str) -> str:
 
 
 def mask_prefixes(text: str, prefixes: Mapping[str, str]) -> str:
-    """Replace each private path prefix by its label; the longest prefix wins."""
+    """Replace each private path prefix by its label; the longest prefix wins.
+
+    A prefix matches whole path names only: `/work/dev` does not match `/work/dev2`. A prefix with no name in it
+    (`/`, `.`) is ignored, since it would match everything.
+    """
     for prefix in sorted(prefixes, key=len, reverse=True):
-        text = text.replace(prefix, prefixes[prefix])
+        if prefix.strip("/.\\"):
+            pattern = rf"(?<![\w.-]){re.escape(prefix)}(?![\w-])"
+            text = re.sub(pattern, prefixes[prefix].replace("\\", "\\\\"), text)
     return text
 
 
 def fold(text: str) -> str:
-    """Lower case without accents, to compare words written in any language."""
-    return unicodedata.normalize("NFD", text.lower()).encode("ascii", "ignore").decode()
+    """Lower case without accents, to compare words written in any language; other scripts are kept."""
+    decomposed = unicodedata.normalize("NFD", text.lower())
+    return "".join(char for char in decomposed if unicodedata.category(char) != "Mn")
