@@ -21,10 +21,10 @@ def parse_request(text: str) -> Request:
         raise MalformedRequestError("the request must be a mapping with `request` and `slices`")
     slices = _slices(data)
     return Request(
-        summary=str(data.get("request") or ""),
+        summary=_optional_text(data, "request") or "",
         slices=slices,
-        parent=_optional_text(data.get("parent")),
-        strategy=str(data.get("strategy", "vertical")),
+        parent=_optional_text(data, "parent"),
+        strategy=_optional_text(data, "strategy") or "vertical",
     )
 
 
@@ -37,5 +37,10 @@ def _slices(data: dict[str, Any]) -> list[dict[str, Any]]:
     return slices
 
 
-def _optional_text(value: Any) -> str | None:
-    return None if value is None else str(value)
+def _optional_text(data: dict[str, Any], key: str) -> str | None:
+    value = data.get(key)
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, str | int | float):
+        raise MalformedRequestError(f"`{key}` must be text, not a list or a mapping")
+    return str(value)

@@ -8,9 +8,9 @@ from astronous.common.errors import AstronousError
 from astronous.planning.decomposer.model import QueueTask
 from astronous.planning.decomposer.settings import Settings
 
-_SECTION = re.compile(r"^## Remaining[ \t]*\n(.*?)(?=^## |\Z)", re.DOTALL | re.MULTILINE)
-_BULLET = re.compile(r"^[-*] ", re.MULTILINE)
-_NOTHING = re.compile(r"(nothing|none)\b", re.IGNORECASE)
+_SECTION = re.compile(r"^## Remaining[ \t]*\r?\n(.*?)(?=^## |\Z)", re.DOTALL | re.MULTILINE)
+_BULLET = re.compile(r"^(?:[-*]|\d+[.)]) ", re.MULTILINE)
+_NOTHING = re.compile(r"(?:nothing|none)(?: (?:left|remaining|to do))?[.!]?", re.IGNORECASE)
 _TITLE_LIMIT = 80
 
 
@@ -61,7 +61,9 @@ def _remaining_items(report: str, settings: Settings) -> list[str]:
     raw_items = _BULLET.split(body)[1:] or [body]  # a single paragraph counts as one item
     items = [re.sub(r"\s+", " ", item).strip() for item in raw_items]
     return [
-        item for item in items if item and not settings.unverified.search(item) and not _NOTHING.match(item)
+        item
+        for item in items
+        if item and not settings.unverified.search(item) and not _NOTHING.fullmatch(item)
     ]
 
 

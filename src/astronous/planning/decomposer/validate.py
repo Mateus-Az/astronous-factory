@@ -1,11 +1,11 @@
 """Checks a whole request against the queue and returns every problem found. Pure; changes nothing."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, Sequence, Set
 from typing import Any
 
 from astronous.planning.decomposer.graph import find_cycle
 from astronous.planning.decomposer.model import QueueTask, Request
-from astronous.planning.decomposer.rules import slice_errors, slice_id, slice_key
+from astronous.planning.decomposer.rules import slice_after, slice_errors, slice_id, slice_key
 from astronous.planning.decomposer.settings import Settings
 
 STRATEGIES = ("vertical", "expand_contract")
@@ -15,15 +15,16 @@ PHASES = ("expand", "migrate", "contract")
 def validate(request: Request, queue: Sequence[QueueTask], settings: Settings) -> list[str]:
     """Return all errors; an empty list means the request can be accepted."""
     queue_by_id = {task.id: task for task in queue}
+    queue_ids = queue_by_id.keys()
     errors = [] if request.summary.strip() else ["the request text is empty"]
     if not request.slices:
         errors.append("the request has no slices")
     keys = [slice_key(raw, index) for index, raw in enumerate(request.slices)]
     for index, raw in enumerate(request.slices):
-        errors += slice_errors(raw, keys[index], settings, set(queue_by_id))
+        errors += slice_errors(raw, keys[index], settings, queue_ids)
     errors += _duplicate_errors(request.slices, keys)
     errors += _strategy_errors(request, keys)
-    errors += _dependency_errors(request.slices, keys, set(queue_by_id))
+    errors += _dependency_errors(request.slices, keys, queue_ids)
     errors += _parent_errors(request.parent, queue_by_id, settings)
     return errors
 
@@ -41,20 +42,15 @@ def _duplicate_errors(slices: Sequence[Mapping[str, Any]], keys: list[str]) -> l
     return errors
 
 
-def _after(raw: Mapping[str, Any]) -> list[str]:
-    after = raw.get("after")
-    return [str(entry) for entry in after] if isinstance(after, list) else []
-
-
 def _dependency_errors(
-    slices: Sequence[Mapping[str, Any]], keys: list[str], queue_ids: set[str]
+    slices: Sequence[Mapping[str, Any]], keys: list[str], queue_ids: Set[str]
 ) -> list[str]:
     errors: list[str] = []
     graph: dict[str, list[str]] = {}
     known = set(keys)
     for key, raw in zip(keys, slices, strict=True):
         graph[key] = []
-        for target in _after(raw):
+        for target in slice_after(raw):
             if target == key:
                 errors.append(f"{key}: depends on itself")
             elif target in known:
@@ -93,7 +89,7 @@ def _three_step_errors(slices: Sequence[Mapping[str, Any]], keys: list[str]) -> 
             *errors,
             "expand_contract needs one expand slice, at least one migrate slice and one contract slice",
         ]
-    after = {key: _after(raw) for key, raw in zip(keys, slices, strict=True)}
+    after = {key: slice_after(raw) for key, raw in zip(keys, slices, strict=True)}
     expand, contract = by_phase["expand"][0], by_phase["contract"][0]
     for key in by_phase["migrate"]:
         if expand not in after[key]:

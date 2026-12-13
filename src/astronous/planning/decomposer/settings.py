@@ -10,6 +10,7 @@ from typing import Any
 from astronous.common.errors import ConfigError
 from astronous.common.files import read_yaml
 from astronous.common.paths import config_path, home
+from astronous.planning.decomposer.areas import normalize_area
 
 DEFAULTS_FILE = Path(__file__).with_name("defaults.yaml")
 _PATTERN_KEYS = ("vague_terms", "evidence_terms", "cross_reference_terms", "unverified_terms")
@@ -56,11 +57,11 @@ def build_settings(
         _require_strings(merged, key)
     for key in ("max_minutes", "max_files"):
         _require_positive_int(merged, key)
-    prefixes = "|".join(re.escape(prefix) for prefix in merged["dependency_line_prefixes"])
+    prefixes = "|".join(re.escape(prefix) for prefix in merged["dependency_line_prefixes"]) or r"(?!)"
     return Settings(
         max_minutes=merged["max_minutes"],
         max_files=merged["max_files"],
-        broad_areas=frozenset(merged["broad_areas"]),
+        broad_areas=frozenset(normalize_area(area) for area in merged["broad_areas"]),
         surfaces=frozenset(merged["surfaces"]),
         risk_levels=tuple(merged["risk_levels"]),
         active_states=frozenset(merged["active_states"]),
@@ -68,7 +69,7 @@ def build_settings(
         vague=_any_of(merged, "vague_terms"),
         evidence=_any_of(merged, "evidence_terms"),
         cross_reference=_any_of(merged, "cross_reference_terms"),
-        dependency_line=re.compile(rf"^[ \t]*({prefixes})\b.*\n?", re.IGNORECASE | re.MULTILINE),
+        dependency_line=re.compile(rf"[ \t]*(?:{prefixes})\b(?P<rest>.*)", re.IGNORECASE),
         unverified=_any_of(merged, "unverified_terms"),
         queue_file=_optional_path(merged, "queue_file"),
         plans_dir=_optional_path(merged, "plans_dir") or home(environ) / "decomposer" / "plans",

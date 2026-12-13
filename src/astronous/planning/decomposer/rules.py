@@ -3,13 +3,14 @@
 It does not look at other slices or the queue's dependencies; `validate` does.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Set
 from typing import Any
 
+from astronous.planning.decomposer.areas import normalize_area, stays_inside_repository
 from astronous.planning.decomposer.settings import Settings
 from astronous.planning.decomposer.slugs import ID_PATTERN, slugify
 
-PATH_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_./-"
+PATH_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_./-")
 
 
 def slice_key(raw: Mapping[str, Any], index: int) -> str:
@@ -22,7 +23,17 @@ def slice_id(raw: Mapping[str, Any], key: str) -> str:
     return str(raw.get("id") or slugify(str(raw.get("title") or key)))
 
 
-def slice_errors(raw: Mapping[str, Any], key: str, settings: Settings, queue_ids: set[str]) -> list[str]:
+def slice_after(raw: Mapping[str, Any]) -> list[str]:
+    """Return what the slice waits for, as text; entries that are not keys or ids are left out."""
+    after = raw.get("after")
+    return [str(entry) for entry in after if _is_reference(entry)] if isinstance(after, list) else []
+
+
+def _is_reference(value: Any) -> bool:
+    return isinstance(value, str | int) and not isinstance(value, bool)
+
+
+def slice_errors(raw: Mapping[str, Any], key: str, settings: Settings, queue_ids: Set[str]) -> list[str]:
     """List every rule the slice breaks, each prefixed with its key."""
     checks: tuple[Callable[[Mapping[str, Any], Settings], list[str]], ...] = (
         _text_errors,
@@ -49,7 +60,7 @@ def _text_errors(raw: Mapping[str, Any], settings: Settings) -> list[str]:
     return errors
 
 
-def _identity_errors(task_id: str, queue_ids: set[str]) -> list[str]:
+def _identity_errors(task_id: str, queue_ids: Set[str]) -> list[str]:
     if not ID_PATTERN.fullmatch(task_id):
         return [f"id {task_id!r} is invalid; use lowercase letters, digits and hyphens"]
     if task_id in queue_ids:
@@ -58,17 +69,21 @@ def _identity_errors(task_id: str, queue_ids: set[str]) -> list[str]:
 
 
 def _is_path(value: Any) -> bool:
-    return isinstance(value, str) and bool(value) and set(value) <= set(PATH_CHARS)
+    return isinstance(value, str) and bool(value) and set(value) <= PATH_CHARS
 
 
 def _area_errors(raw: Mapping[str, Any], settings: Settings) -> list[str]:
     areas = raw.get("areas")
-    if not isinstance(areas, list) or not areas or not all(_is_path(area) for area in areas):
-        return ["areas must be a non-empty list of path prefixes"]
+    if (
+        not isinstance(areas, list)
+        or not areas
+        or not all(_is_path(area) and stays_inside_repository(area) for area in areas)
+    ):
+        return ["areas must be a non-empty list of path prefixes below the repository root"]
     return [
         f"area {area} is too broad and would block every other slice; narrow the prefix"
         for area in areas
-        if area.rstrip("/") in settings.broad_areas
+        if normalize_area(area) in settings.broad_areas
     ]
 
 
@@ -104,8 +119,14 @@ def _label_errors(raw: Mapping[str, Any], settings: Settings) -> list[str]:
     if raw.get("risk") not in settings.risk_levels:
         errors.append(f"risk must be one of {', '.join(settings.risk_levels)}")
     surfaces = raw.get("surfaces")
-    if not isinstance(surfaces, list) or not all(item in settings.surfaces for item in surfaces):
+    if not isinstance(surfaces, list) or not all(
+        isinstance(item, str) and item in settings.surfaces for item in surfaces
+    ):
         errors.append(f"surfaces must be a list drawn from {sorted(settings.surfaces)}")
-    if not isinstance(raw.get("after", []), list):
-        errors.append("after must be a list")
+    after = raw.get("after", [])
+    if not isinstance(after, list) or not all(_is_reference(entry) for entry in after):
+        errors.append("after must be a list of slice keys or task ids")
+    items = raw.get("items", [])
+    if not isinstance(items, list) or not all(_is_reference(entry) for entry in items):
+        errors.append("items must be a list of tracker ids")
     return errors

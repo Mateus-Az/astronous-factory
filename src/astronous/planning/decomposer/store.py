@@ -48,9 +48,10 @@ def save_decision(decision: Decision, settings: Settings) -> Path:
         StateError: A plan with this id exists, or the registry is corrupt or could not be written.
     """
     plan_path = settings.plans_dir / f"{decision.id}.yaml"
-    if plan_path.exists():
-        raise StateError(f"{plan_path} already exists; wait a second and run again")
-    write_text(plan_path, yaml.safe_dump(decision.to_dict(), allow_unicode=True, sort_keys=False))
+    with exclusive_lock(settings.plans_dir.with_name(settings.plans_dir.name + ".lock")):
+        if plan_path.exists():
+            raise StateError(f"{plan_path} already exists; wait a second and run again")
+        write_text(plan_path, yaml.safe_dump(decision.to_dict(), allow_unicode=True, sort_keys=False))
     if decision.parent:
         _record_parent(settings.registry_file, decision, plan_path)
     return plan_path

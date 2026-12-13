@@ -8,7 +8,8 @@ come first and saves a plan. It never calls an agent and never edits the queue: 
 A request is accepted completely or refused completely. A refusal lists every error and saves nothing.
 
 1. Each slice has a title, a self-contained text (no "same method as the other slice"), a narrow `areas` list, a risk, surfaces and
-   at least one criterion. A vague word ("better", "improve") needs proof in the same sentence: a number, a test, a log or an image.
+   at least one criterion. An area is a path prefix below the repository root, spelled one way (`./src`, `src//` and `src/.` are
+   `src`); an absolute path, `..` or the root itself is refused, and `broad_areas` is checked on the spelled-one-way form. A vague word ("better", "improve") needs proof in the same sentence: a number, a test, a log or an image.
 2. Each slice has an estimate from 1 to `max_minutes` and at most `max_files` expected files.
 3. Keys and ids are unique, ids are not in the queue, `after` names a slice or a queued task, and there is no cycle.
 4. `expand_contract` needs one `expand` slice, one or more `migrate` slices that depend on it, and one `contract` slice that
@@ -16,7 +17,9 @@ A request is accepted completely or refused completely. A refusal lists every er
 5. A `parent` must be queued and not in a locked state. A slice waits for running tasks whose areas overlap its own.
 
 Ready slices keep the order of the request, so the same facts always give the same plan. Each text ends with one
-`Acceptance criteria:` section and one `Depends on:` line with the final ids.
+`Acceptance criteria:` section and one `Depends on:` line with the final ids. A line of the text that starts with a
+`dependency_line_prefixes` word is replaced only when it has a colon after it or names one of the slice's blockers; "After the
+migration, remove the flag." stays. `after` and `items` are lists of words or numbers, read as text.
 
 ## Configuration
 
@@ -47,4 +50,6 @@ Exit codes: 0 accepted or split, 1 refused by a rule, 2 unreadable input or disk
 - It checks a cut; it does not make one. Vague-word and proof detection is pattern matching, a floor and not a judge.
 - Estimates are the author's; nothing here compares them with real durations.
 - Saving is two atomic writes (plan, then parent registry), not one transaction; a failure between them says what was saved.
+  Saving holds `<plans_dir>.lock`, so two processes cannot both write the same plan id.
+- A continuation draft reads `## Remaining` with Unix or Windows line endings; items are `-`, `*`, `1.` or `1)` bullets.
 - Two plans with the same first task in the same second collide on purpose; the second save fails.

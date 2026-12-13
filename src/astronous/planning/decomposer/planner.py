@@ -1,14 +1,15 @@
 """Decides: a request and the queue in, a `Decision` out. Time is passed in; nothing is read or written here."""
 
+import re
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from astronous.planning.decomposer.areas import AreaIndex
+from astronous.planning.decomposer.areas import AreaIndex, normalize_area
 from astronous.planning.decomposer.graph import stable_order
 from astronous.planning.decomposer.model import ACCEPTED, REFUSED, SPLIT, Decision, QueueTask, Request, Task
-from astronous.planning.decomposer.rules import slice_id, slice_key
+from astronous.planning.decomposer.rules import slice_after, slice_id, slice_key
 from astronous.planning.decomposer.settings import Settings
 from astronous.planning.decomposer.validate import validate
 
@@ -65,7 +66,7 @@ def _build_tasks(
     request: Request, keys: list[str], ids: Mapping[str, str], queue: Sequence[QueueTask], settings: Settings
 ) -> tuple[list[Task], list[str]]:
     raw_by_key = dict(zip(keys, request.slices, strict=True))
-    graph = {key: [d for d in _after(raw) if d in raw_by_key] for key, raw in raw_by_key.items()}
+    graph = {key: [d for d in slice_after(raw) if d in raw_by_key] for key, raw in raw_by_key.items()}
     running = AreaIndex((task.id, task.areas) for task in queue if task.state in settings.active_states)
     context = _Context(ids, request.parent, running, _owners_of_items(queue), settings)
     tasks, warnings = [], []
@@ -76,24 +77,21 @@ def _build_tasks(
     return tasks, warnings
 
 
-def _after(raw: Mapping[str, Any]) -> list[str]:
-    return list(raw.get("after") or [])
-
-
 def _build_task(key: str, raw: Mapping[str, Any], context: _Context) -> Task:
-    after = tuple(context.ids.get(target, target) for target in _after(raw))
-    areas = tuple(raw["areas"])
+    declared = slice_after(raw)
+    after = tuple(context.ids.get(target, target) for target in declared)
+    areas = tuple(normalize_area(area) for area in raw["areas"])
     return Task(
         id=context.ids[key],
         title=raw["title"],
-        text=_final_text(raw["text"], raw["criteria"], after, context.settings),
+        text=_final_text(raw["text"], raw["criteria"], (*declared, *after), after, context.settings),
         areas=areas,
         criteria=tuple(raw["criteria"]),
         estimate_minutes=raw["estimate_minutes"],
         risk=raw["risk"],
         surfaces=tuple(raw["surfaces"]),
         after=after,
-        items=tuple(raw.get("items") or ()),
+        items=tuple(str(item) for item in raw.get("items") or ()),
         phase=raw.get("phase"),
         parent=context.parent,
         continues_from=raw.get("continues_from"),
@@ -101,14 +99,31 @@ def _build_task(key: str, raw: Mapping[str, Any], context: _Context) -> Task:
     )
 
 
-def _final_text(text: str, criteria: Sequence[str], after: Sequence[str], settings: Settings) -> str:
-    """Keep one dependency line, in the final ids, and make the criteria part of the text the agent reads."""
-    text = settings.dependency_line.sub("", text).rstrip()
+def _final_text(
+    text: str, criteria: Sequence[str], names: Collection[str], after: Sequence[str], settings: Settings
+) -> str:
+    """Keep one dependency line, in the final ids, and make the criteria part of the text the agent reads.
+
+    A line is a dependency declaration when it starts with a configured prefix and either has a colon after it or
+    names one of this slice's blockers; "After the migration, ..." is a sentence and stays.
+    """
+    kept = (
+        line for line in text.splitlines(keepends=True) if not _declares_dependency(line, names, settings)
+    )
+    text = "".join(kept).rstrip()
     if CRITERIA_HEADING not in text:
         text += f"\n\n{CRITERIA_HEADING}\n" + "\n".join(f"- {criterion}" for criterion in criteria)
     if after:
         text += f"\n\n{DEPENDENCY_HEADING} {', '.join(after)}"
     return text
+
+
+def _declares_dependency(line: str, names: Collection[str], settings: Settings) -> bool:
+    match = settings.dependency_line.match(line)
+    if not match:
+        return False
+    rest = match["rest"].lstrip()
+    return rest.startswith(":") or any(re.match(rf"{re.escape(name)}(?!\w)", rest) for name in names)
 
 
 def _owners_of_items(queue: Sequence[QueueTask]) -> dict[str, list[str]]:
