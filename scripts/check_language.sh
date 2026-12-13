@@ -4,7 +4,7 @@
 set -uo pipefail
 accented='[ãõçÃÕÇ]|[a-z](á|ê|í|ó|ú)[a-z]'
 words='\b(não|para|que|uma|pelo|pela|quando|arquivo|tarefa|máquina|conta|teste|saida|estado|falha|fila|lote|sem|dono|erro)\b'
-found=$(grep -rnIiE "$accented|$words" --exclude-dir={.git,__pycache__,node_modules,dist,fonts} --exclude={check_language.sh,package-lock.json} -- "${@:-.}" | grep -vE '^([^:]*/)?site/src/content/locales/[^/:]+\.ts:')
+found=$(grep -rnIiE "$accented|$words" --exclude-dir={.git,__pycache__,node_modules,dist,fonts} --exclude={check_language.sh,package-lock.json} -- "${@:-.}" | grep -vE '^([^:]*/)?site/src/content/locales/[^:]+\.ts:')
 [[ -z $found ]] && { echo "check_language: ok"; exit 0; }
 cut -c1-180 <<< "$found" | head -40
 echo "check_language: refused, $(wc -l <<< "$found") line(s)" >&2
