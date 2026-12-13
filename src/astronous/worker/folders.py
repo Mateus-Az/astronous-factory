@@ -6,7 +6,7 @@
 import hashlib
 import shutil
 import threading
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -53,8 +53,10 @@ class JobFolder:
 
 
 class JobFolders:
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, give_back: Callable[[Path], None] = lambda folder: None) -> None:
         self._root = root
+        self._give_back = give_back
+        """Returns what a folder borrowed, before it is removed."""
         self._lock = threading.Lock()
         self._open: dict[str, JobFolder] = {}
         self._done: dict[str, JobFolder] = {}
@@ -110,6 +112,7 @@ class JobFolders:
         return len(found)
 
     def _remove(self, folder: JobFolder) -> None:
+        self._give_back(folder.path)
         # A tree may hold files without write permission for the owner, as some package managers leave them.
         shutil.rmtree(folder.path, onerror=_make_writable_and_retry)
         with self._lock:

@@ -51,6 +51,28 @@ web-shop: 2 ready
 a stash. `status` lists kept copies; `discard ID` deletes one after you looked. Other exit codes: 1 the pool could not do it, 2 bad
 input or configuration.
 
+## In the running factory
+
+```yaml
+projects:
+  web-shop:
+    workspace: {prepare: [[npm, ci]], key_files: [package-lock.json], ready: 2}   # `{}` is enough without dependencies
+machines:
+  machine-a:
+    workspaces: {limits: {disk: 40GB, keep_free: 5GB}}                            # optional
+```
+
+With this in `astronous.yaml` the worker takes every copy of the project from the pool in `$ASTRONOUS_HOME/workspaces`: for the builder,
+the gate, the reviewers, the batch, its tests and evidence, the search for a culprit, and the proof of a finding. A merge needs no copy.
+`repository` and `base` are those of the project. Without `workspace` nothing changes: each job makes a plain checkout.
+
+- **The template is made first.** Jobs that start together wait for it, so a large project is written to the disk once. Every minute the
+  worker moves the waiting copies to the base of now and prepares the missing ones.
+- **A job gives its copy back when it ends.** A builder's copy stays while its session may go on, until the request is over. What a check
+  leaves behind is deleted. A builder's copy with work that is not in the repository is kept, and `astronous workspaces status` shows it.
+- **A repository on the same disk is not stored twice**: the worker links its objects. Put `$ASTRONOUS_HOME` on the disk of the project, on
+  a file system that shares content, such as Btrfs or XFS. On others a copy is a real one.
+
 ## How it works
 
 1. **Template.** `warm` checks out the base in a new folder, runs `prepare`, and stores the result under a key: a hash of the
@@ -113,6 +135,16 @@ for downloads; no agent ran.
 | `copied` | 1.1 s | 2.2 s |
 | Disk written per copy | 0 MB of content | 79 MB |
 
+A generated project of 2 GB in 500 files that do not compress, plus 4,000 small ones, on Btrfs, taken through the worker with no
+`prepare`; no agent ran and the laptop was in use:
+
+| | Time | Disk taken |
+|---|---|---|
+| First copy, with the template | 23 s | 2,000 MB |
+| Copies 2 to 10, each | 0.2 to 2.4 s | 0.1 MB of free space; 3.5 MB exclusive to all ten, as Btrfs counts |
+| Giving one back | 0.1 s | |
+| A plain checkout, for comparison | 18 s | 2,000 MB |
+
 A test leases 24 copies from 8 threads while 1,000 others are in use. `status` shows the same comparison for your own projects.
 
 ## Limits
@@ -122,6 +154,7 @@ A test leases 24 copies from 8 threads while 1,000 others are in use. `status` s
 - Files that a tool compiled with an absolute path inside cannot be corrected; `template.json` counts them in `fixed_paths`. They fail
   loudly, because the path no longer exists.
 - Disk use counts what the pool wrote, not what agents add later; `keep_free` covers that.
+- A commit that changes a key file finds no template, so its copy is a whole one, prepared alone.
 - Ignored files are not work: what an agent leaves only there is deleted with the copy.
 - Sharing content on disk uses a Linux request; other systems make real copies.
 - The repository must keep its objects while copies exist: no shallow clones, and no pruning of commits in use.

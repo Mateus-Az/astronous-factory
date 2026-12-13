@@ -47,16 +47,23 @@ class Pool:
         self._filler = Filler(self.store, ports, settings.limits)
         self._warmer = Warmer(self.store, self._inventory, self._filler, ports, settings.retry_after_s)
 
-    def warm(self, project: Project, commit: str) -> Warmed:
+    def has_template(self, project: Project, commit: str) -> bool:
+        """Tell whether a copy of this commit would share the content of a template."""
+        key = compute_key(project, commit, self._ports.run)
+        with self.store.lock():
+            return key in self.store.templates()
+
+    def warm(self, project: Project, commit: str, ready: int | None = None) -> Warmed:
         """Build the template of the project's base when needed, and prepare copies of it ahead of demand.
 
+        `ready` replaces the number of waiting copies of the project; with 0 only the template is built.
         The prepare commands run with the shared caches, so `commit` must come from the base, never from an agent.
 
         Raises:
             ConfigError: A key file pattern finds nothing.
             WorkspaceError: Git or a prepare command failed. The commands wait `retry_after` before they run again.
         """
-        return self._warmer.warm(project, commit)
+        return self._warmer.warm(project if ready is None else replace(project, ready=ready), commit)
 
     def lease(self, request: Request) -> Workspace:
         """Give a copy at a commit to a holder. The same holder gets the same copy again, untouched.

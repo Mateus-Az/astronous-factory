@@ -52,6 +52,18 @@ class Repository:
         git(tree, "remote", "set-url", "--push", "origin", "/dev/null/only-the-worker-pushes")
         git(tree, "checkout", "--quiet", "--detach", commit)
 
+    def identity(self) -> dict[str, str]:
+        """Return the author of this machine as variables, for a place that cannot read the user's settings."""
+        found = {
+            name: attempt(self.path, "config", f"user.{name}").stdout.strip() for name in ("name", "email")
+        }
+        return {
+            f"GIT_{role}_{name.upper()}": value
+            for role in ("AUTHOR", "COMMITTER")
+            for name, value in found.items()
+            if value
+        }
+
     def collect(self, tree: Path, keep_as: str) -> str:
         """Take the commit an agent left in its tree and return it."""
         head = git(tree, "rev-parse", "--verify", "HEAD")
@@ -111,10 +123,35 @@ class Repository:
         with self._lock:
             if (self.path / "HEAD").exists():
                 return
-            self.path.mkdir(parents=True, exist_ok=True)
-            git(self.path, "init", "--quiet", "--bare")
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            if not self._link_from_this_disk():
+                self.path.mkdir(exist_ok=True)
+                git(self.path, "init", "--quiet", "--bare")
             # Trees borrow these objects, so nothing may collect them while a job runs.
             git(self.path, "config", "gc.auto", "0")
+
+    def _link_from_this_disk(self) -> bool:
+        """Take the objects of a repository in a local folder without a second copy of them, where the disk allows it.
+
+        They are hard links, so they stay when the person's repository deletes them. One that borrows its own objects
+        from elsewhere cannot promise that and is fetched like any other.
+        """
+        source = Path(self._url)
+        if not source.is_absolute() or not source.is_dir():
+            return False
+        borrowed = attempt(source, "rev-parse", "--git-path", "objects/info/alternates")
+        if borrowed.returncode or (source / borrowed.stdout.strip()).exists():
+            return False
+        partial = self.path.with_name(f"{self.path.name}.partial")
+        shutil.rmtree(partial, ignore_errors=True)
+        options = ("--quiet", "--bare", "--local", "--no-tags", "--template=")
+        if attempt(self.path.parent, "clone", *options, "--", str(source), str(partial)).returncode:
+            shutil.rmtree(partial, ignore_errors=True)
+            return False
+        git(partial, "config", "--remove-section", "remote.origin")
+        git(partial, "config", "gc.auto", "0")
+        partial.rename(self.path)
+        return True
 
 
 class Repositories:
