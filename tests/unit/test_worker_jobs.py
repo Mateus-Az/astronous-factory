@@ -1,0 +1,393 @@
+"""Every kind of job against a real Git remote in a temporary folder; agents are small shell scripts."""
+
+import json
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+from astronous.adapters import Cause, parse_definition
+from astronous.observability.output_digest import load_settings as load_digest_settings
+from astronous.quality.roles import load_config
+from astronous.safety.secrets_gate import Gate
+from astronous.safety.secrets_gate import load_settings as load_secret_rules
+from astronous.worker.context import JobContext, StoppedError, Tools
+from astronous.worker.folders import JobFolders, SessionTrees
+from astronous.worker.jobs import perform
+from astronous.worker.lease import boot_clock
+from astronous.worker.model import Job, MachineSettings, Outcome
+from astronous.worker.supervise import StopSignal
+from astronous.worker.workspace import Repositories
+
+ROLES, DIGEST = load_config(environ={"ASTRONOUS_HOME": "/nonexistent"}), load_digest_settings()
+GATE = Gate(load_secret_rules(), (), date(2030, 1, 1))
+READY = {
+    "verdict": "READY",
+    "summary": "done",
+    "criteria_met": [{"criterion": "works", "evidence": "test"}],
+}
+AGENT = {
+    "start": ["sh", "-c", '. "$SCRIPT"'],
+    "events": "json_lines",
+    "resume": ["sh", "-c", 'echo "$1" >resumed; . "$SCRIPT"', "sh", "{session}"],
+    "environment": {"SCRIPT": ""},
+    "session": {"field": "session"},
+    "quota": {"event": {"type": "limit"}, "pause": "1h"},
+}
+
+
+def git(folder: Path, *arguments: str) -> str:
+    identity = ("-c", "user.name=test", "-c", "user.email=test@localhost")
+    command = ["git", "-C", str(folder), *identity, *arguments]
+    return subprocess.run(command, check=True, capture_output=True, text=True).stdout.strip()
+
+
+class JobCase(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.remote = self.root / "remote.git"
+        self.remote.mkdir()
+        git(self.remote, "init", "--bare", "--quiet", "--initial-branch=main")
+        self.source = self.root / "source"
+        self.source.mkdir()
+        git(self.source, "init", "--quiet", "--initial-branch=main")
+        git(self.source, "remote", "add", "origin", str(self.remote))
+        self.base = self.commit("main", {"a.txt": "a\n"}, None)
+        self.tools = Tools(
+            repositories=Repositories(self.root / "repositories"),
+            folders=JobFolders(self.root / "work"),
+            sessions=SessionTrees(self.root / "sessions"),
+            roles=ROLES,
+            gate=GATE,
+            digest=DIGEST,
+            clock=boot_clock,
+            wall_clock=time.time,
+        )
+        self.stop = StopSignal()
+        self.count = 0
+
+    def commit(self, branch: str, files: dict[str, str], start: str | None) -> str:
+        if start:
+            git(self.source, "checkout", "--quiet", "-B", branch, start)
+        for name, text in files.items():
+            (self.source / name).write_text(text)
+        git(self.source, "add", "--all")
+        git(self.source, "commit", "--quiet", "--message", f"change {branch}")
+        git(self.source, "push", "--quiet", "--force", "origin", f"HEAD:refs/heads/{branch}")
+        return git(self.source, "rev-parse", "HEAD")
+
+    def claimed(self, kind: str, **spec: Any) -> dict[str, Any]:
+        self.count += 1
+        workspace = {"repository": str(self.remote), "start_commit": self.base, **spec.pop("workspace", {})}
+        body = {"kind": kind, "subject": "request/r-1", "project": "web-shop", "timeout_s": 60, **spec}
+        token = f"token-{self.count:02}-abcdefghij"
+        return {
+            "key": f"request/r-1/{kind}/{self.count}",
+            "token": token,
+            "spec": {**body, "workspace": workspace},
+        }
+
+    def context(self, claimed: dict[str, Any], script: str = "") -> JobContext:
+        def await_lease(stop: StopSignal) -> None:
+            if stop.is_set():
+                raise StoppedError(stop.reason)
+
+        source = self.root / f"script-{self.count}"
+        source.write_text(script)
+        agent = parse_definition("agent", {**AGENT, "environment": {"SCRIPT": str(source)}})
+        settings = MachineSettings({}, {}, (), {"agent": agent}, {})
+        folder = self.tools.folders.create(claimed)
+        return JobContext(Job.from_dict(claimed), folder, settings, self.tools, self.stop, await_lease)
+
+    def perform(self, kind: str, script: str = "", **spec: Any) -> Outcome:
+        return perform(self.context(self.claimed(kind, **spec), script))
+
+    def tip(self, branch: str) -> str:
+        return git(self.remote, "for-each-ref", "--format=%(objectname)", f"refs/heads/{branch}")
+
+
+class AgentJobTest(JobCase):
+    identity = "export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@localhost GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@localhost; "
+
+    def build(self, script: str, **spec: Any) -> Outcome:
+        given = {"title": "Add b", "text": "Add b.txt", "done_when": "b exists", "areas": ["*"], "round": 1}
+        given = spec.pop("input", given)
+        fields = {"adapter": "agent", "role": "builder", "access": "write", "account": "account-a", **spec}
+        workspace = {"branch": "astronous/r-1", **spec.get("workspace", {})}
+        return self.perform(
+            "agent", self.identity + script, **{**fields, "input": given, "workspace": workspace}
+        )
+
+    def answer(self, verdict: dict[str, Any]) -> str:
+        return f"printf %s '{json.dumps(verdict)}' >\"$ASTRONOUS_OUTPUT\""
+
+    def add(self, name: str, text: str = "b") -> str:
+        return f"echo '{text}' >{name}; git add .; git commit -qm work; "
+
+    def test_a_builder_delivers_its_commit_on_a_branch_of_its_own(self) -> None:
+        outcome = self.build(self.add("b.txt") + self.answer(READY))
+        self.assertTrue(outcome.finished, outcome.output)
+        self.assertEqual(outcome.output["status"], "delivered")
+        self.assertEqual(self.tip("astronous/r-1/token-01-abcdefg"), outcome.commit)
+        self.assertNotEqual(outcome.commit, self.base)
+
+    def test_ready_without_a_commit_is_no_delivery(self) -> None:
+        outcome = self.build(self.answer(READY))
+        self.assertEqual((outcome.finished, outcome.cause), (False, Cause.INVALID_OUTPUT))
+
+    def test_text_on_the_screen_is_not_an_answer(self) -> None:
+        outcome = self.build(self.add("b.txt") + f"echo '{json.dumps(READY)}'")
+        self.assertIs(outcome.cause, Cause.INVALID_OUTPUT)
+        self.assertIn("usable answer", outcome.output["reason"])
+
+    def test_a_commit_with_a_secret_never_leaves_the_machine(self) -> None:
+        key = "AKIA" + "Q7RZ5TNWY3LKD8XM"
+        script = self.add("b.txt", f"key = {key}") + "git rm -q b.txt; " + self.add("c.txt")
+        outcome = self.build(script + self.answer(READY))
+        self.assertIs(outcome.cause, Cause.INVALID_OUTPUT)
+        self.assertIn("b.txt:1", outcome.output["reason"])
+        self.assertNotIn(key, json.dumps(outcome.output))
+        self.assertEqual(self.tip("astronous/"), "")
+
+    def test_a_blocked_builder_asks_one_question(self) -> None:
+        question = {"question": "Which?", "options": ["x", "y"], "recommended": "x", "reason": "smaller"}
+        outcome = self.build(
+            self.answer({"verdict": "BLOCKED", "summary": "unclear", "questions": [question]})
+        )
+        self.assertTrue(outcome.finished)
+        self.assertEqual((outcome.output["status"], outcome.output["question"]), ("blocked", "Which?"))
+
+    def test_a_limit_keeps_session_and_commits_and_the_next_try_resumes_there(self) -> None:
+        first = self.build(
+            self.add("b.txt")
+            + 'echo \'{"session":"s-1"}\'; echo draft >draft; echo \'{"type":"limit"}\'; exit 1'
+        )
+        self.assertEqual((first.cause, first.session, first.not_before_s), (Cause.QUOTA, "s-1", 3600.0))
+        self.assertEqual(self.tip("astronous/r-1/token-01-abcdefg"), first.commit)
+        second = self.build(
+            f"test -e draft && {self.add('c.txt')}{self.answer(READY)}",
+            session="s-1",
+            workspace={"start_commit": first.commit},
+        )
+        self.assertTrue(second.finished, second.output)
+        self.assertEqual(git(self.remote, "show", f"{second.commit}:resumed"), "s-1")
+
+    def test_a_session_of_another_account_is_not_resumed(self) -> None:
+        first = self.build('echo \'{"session":"s-1"}\'; echo draft >draft; exit 1')
+        second = self.build("test -e draft || exit 7", session=first.session, account="account-b")
+        self.assertEqual(second.exit_code, 7)
+
+    def test_the_next_builder_reads_why_the_work_came_back(self) -> None:
+        given = {"title": "Add b", "done_when": "b exists", "round": 1}
+        self.build("cat >first; exit 3", input=given)
+        back = {"fact": "approval.answer", "value": "reject", "reason": "the button is hidden"}
+        self.build("cat >second; exit 3", input={**given, "round": 2, "findings": [back]})
+        first, second = (
+            next(self.root.glob(f"work/*/tree/{name}")).read_text() for name in ("first", "second")
+        )
+        self.assertNotIn("PREVIOUS_ROUND", first)
+        self.assertIn("approval.answer is reject: the button is hidden", second)
+
+    def test_a_reviewer_judges_the_exact_commit(self) -> None:
+        tip = self.commit("work", {"b.txt": "b\n"}, self.base)
+        verdict = {"verdict": "APPROVE", "summary": "fine", "reviewed_sha": tip}
+        spec = {
+            "adapter": "agent",
+            "role": "code",
+            "access": "read",
+            "input": {"title": "Add b", "done_when": ["b exists"]},
+            "workspace": {"start_commit": tip, "expected_base": self.base},
+        }
+        script = f"cat >prompt; grep -q '^+b$' prompt && {self.answer(verdict)}"
+        outcome = self.perform("agent", script, **spec)
+        self.assertEqual(outcome.output.get("verdict"), "approve", outcome.output)
+        old = self.perform("agent", self.answer({**verdict, "reviewed_sha": self.base}), **spec)
+        self.assertIs(old.cause, Cause.INVALID_OUTPUT)
+
+    def test_the_agent_cannot_push_and_knows_no_remote_address(self) -> None:
+        self.build(
+            "git push origin HEAD:refs/heads/new && touch pushed; git config --list >config; git add .; exit 3"
+        )
+        tree = next((self.root / "work").glob("*/tree"))
+        self.assertNotIn(str(self.remote), (tree / "config").read_text())
+        self.assertFalse((tree / "pushed").exists())
+
+
+class CommandJobTest(JobCase):
+    def check(self, *script: str, **spec: Any) -> Outcome:
+        steps = [
+            {"name": f"step-{number}", "command": ["sh", "-c", text, "sh", "{variant}"]}
+            if "$1" in text
+            else {"name": f"step-{number}", "command": ["sh", "-c", text]}
+            for number, text in enumerate(script)
+        ]
+        return self.perform("command", steps=steps, **spec)
+
+    def test_a_failed_check_is_an_answer_with_its_output(self) -> None:
+        outcome = self.check("echo fine", "echo 'error: a.txt is wrong'; exit 3", "echo never")
+        self.assertEqual((outcome.finished, outcome.cause), (True, Cause.EXIT))
+        steps = outcome.output["steps"]
+        self.assertEqual([step["status"] for step in steps], ["passed", "failed", "skipped"])
+        self.assertIn("a.txt is wrong", steps[1]["text"])
+        self.assertIn("step-1", outcome.output["reason"])
+        # The next builder reads the reason alone, so what was wrong has to be in it.
+        self.assertIn("a.txt is wrong", outcome.output["reason"])
+
+    def test_a_missing_program_is_no_answer(self) -> None:
+        outcome = self.perform("command", steps=[{"name": "check", "command": ["no-such-program"]}])
+        self.assertEqual((outcome.finished, outcome.cause), (False, Cause.LAUNCH))
+
+    def test_a_job_without_steps_never_passes(self) -> None:
+        self.assertFalse(self.perform("command", steps=[]).finished)
+
+    def test_every_variant_must_leave_new_evidence(self) -> None:
+        shots = {"variants": ["desktop", "phone"], "files": "shots/{variant}/*.txt"}
+        complete = self.check('mkdir -p "shots/$1"; echo "$1" >"shots/$1/one.txt"', **shots)
+        self.assertTrue(complete.finished, complete.output)
+        self.assertEqual([item.variant for item in complete.evidence], ["desktop", "phone"])
+        self.assertEqual(set(complete.files), {item.sha256 for item in complete.evidence})
+        partial = self.check('mkdir -p shots/phone; echo "$1" >shots/phone/one.txt', **shots)
+        self.assertEqual((partial.finished, partial.cause), (False, Cause.INVALID_OUTPUT))
+        self.assertEqual(partial.output["missing"], ["desktop"])
+
+    def test_evidence_that_came_with_the_commit_proves_nothing(self) -> None:
+        tip = self.commit("work", {"shot.txt": "old\n"}, self.base)
+        outcome = self.check("true", files="shot.txt", workspace={"start_commit": tip})
+        self.assertIs(outcome.cause, Cause.INVALID_OUTPUT)
+
+    def test_evidence_outside_the_tree_is_refused(self) -> None:
+        (self.root / "private.txt").write_text("private")
+        for files in ("../../../private.txt", str(self.root / "private.txt")):
+            self.assertFalse(self.check("true", files=files).finished)
+        linked = self.check(f"echo new >{self.root}/new; ln -s {self.root}/new link.txt", files="link.txt")
+        self.assertEqual((linked.cause, linked.evidence), (Cause.INVALID_OUTPUT, ()))
+
+    def test_secrets_in_the_output_are_hidden(self) -> None:
+        key = "AKIA" + "Q7RZ5TNWY3LKD8XM"
+        self.assertNotIn(key, json.dumps(self.check(f"echo {key}").output))
+
+    def test_the_time_limit_ends_the_work(self) -> None:
+        outcome = self.check("sleep 30", timeout_s=0.3)
+        self.assertEqual((outcome.finished, outcome.cause), (False, Cause.TIMEOUT))
+
+    def test_a_stopped_job_starts_nothing(self) -> None:
+        self.stop.request("cancelled by a person")
+        outcome = self.check("touch /nonexistent/never")
+        self.assertIs(outcome.cause, Cause.STOPPED)
+        self.assertIn("cancelled by a person", outcome.output["reason"])
+
+    def test_hostile_places_are_refused_before_git_runs(self) -> None:
+        for workspace in (
+            {"repository": "--upload-pack=touch hacked"},
+            {"start_commit": "main"},
+            {"branch": "-x"},
+            {"branch": "a/../main"},
+        ):
+            with self.subTest(workspace), self.assertRaisesRegex(Exception, "workspace"):
+                Job.from_dict(self.claimed("command", workspace=workspace))
+
+
+class BatchJobTest(JobCase):
+    def members(self, **files: dict[str, str]) -> list[dict[str, str]]:
+        return [
+            {"id": f"request/{name}", "commit": self.commit(name, changes, self.base)}
+            for name, changes in files.items()
+        ]
+
+    def batch(self, kind: str, members: list[dict[str, str]], **spec: Any) -> Outcome:
+        branch = {"branch": "astronous/b-1"}
+        return self.perform(kind, subject="batch/b-1", members=members, workspace=branch, **spec)
+
+    def test_assembled_members_are_one_pushed_commit(self) -> None:
+        outcome = self.batch("assemble", self.members(one={"one": "1"}, two={"two": "2"}))
+        self.assertTrue(outcome.finished, outcome.output)
+        self.assertEqual(self.tip("astronous/b-1/token-01-abcdefg"), outcome.commit)
+        self.assertEqual(
+            git(self.remote, "ls-tree", "--name-only", outcome.commit).split(), ["a.txt", "one", "two"]
+        )
+
+    def test_a_conflict_names_the_member_and_pushes_nothing(self) -> None:
+        outcome = self.batch("assemble", self.members(one={"a.txt": "1\n"}, two={"a.txt": "2\n"}))
+        self.assertEqual((outcome.finished, outcome.cause), (True, Cause.EXIT))
+        self.assertEqual(outcome.output["culprits"], ["request/two"])
+        self.assertEqual(self.tip("astronous/"), "")
+
+    def isolate(self, check: str, names: str = "one two three four five") -> Outcome:
+        members = self.members(**{name: {name: "x"} for name in names.split()})
+        return self.batch("isolate", members, steps=[{"name": "test", "command": ["sh", "-c", check]}])
+
+    def test_the_member_that_breaks_is_found(self) -> None:
+        output = self.isolate("test ! -e four").output
+        self.assertEqual((output["result"], output["culprits"]), ("found", ["request/four"]))
+
+    def test_a_broken_base_blames_nobody(self) -> None:
+        output = self.isolate("test ! -e a.txt", "one two").output
+        self.assertEqual((output["result"], output["culprits"]), ("base_broken", []))
+
+    def test_a_failure_that_does_not_repeat_blames_nobody(self) -> None:
+        output = self.isolate("true", "one two").output
+        self.assertEqual((output["result"], output["culprits"]), ("inconclusive", []))
+
+    def merge(self, commit: str) -> Outcome:
+        place = {"branch": "main", "start_commit": commit, "expected_base": self.base}
+        return self.perform("merge", subject="batch/b-1", workspace=place)
+
+    def test_merge_moves_the_target_once_and_may_be_repeated(self) -> None:
+        tip = self.commit("work", {"b.txt": "b\n"}, self.base)
+        for _ in range(2):
+            outcome = self.merge(tip)
+            self.assertEqual((outcome.cause, outcome.commit), (Cause.OK, tip))
+        self.assertEqual(self.tip("main"), tip)
+
+    def test_merge_stops_when_the_base_moved(self) -> None:
+        tip = self.commit("work", {"b.txt": "b\n"}, self.base)
+        moved = self.commit("main", {"c.txt": "c\n"}, self.base)
+        outcome = self.merge(tip)
+        self.assertEqual((outcome.cause, outcome.output["result"]), (Cause.EXIT, "base_moved"))
+        self.assertEqual(self.tip("main"), moved)
+
+    def test_merge_never_removes_work_from_the_target(self) -> None:
+        self.base = self.commit("main", {"c.txt": "c\n"}, self.base)
+        unrelated = self.commit("work", {"b.txt": "b\n"}, git(self.source, "rev-parse", f"{self.base}~1"))
+        self.assertFalse(self.merge(unrelated).finished)
+        self.assertEqual(self.tip("main"), self.base)
+
+
+class CleanUpJobTest(JobCase):
+    def test_only_finished_folders_of_the_subject_are_removed(self) -> None:
+        folders = self.tools.folders
+        finished, running, other = (self.claimed("agent") for _ in range(3))
+        other["spec"]["subject"] = "request/r-2"
+        created = [folders.create(item) for item in (finished, running, other)]
+        folders.close(created[0])
+        folders.close(created[2])
+        self.assertEqual(folders.leftovers(), {"request/r-1": 1, "request/r-2": 1})
+        outcome = self.perform("clean_up")
+        self.assertEqual(outcome.output, {"removed": 1})
+        self.assertEqual([item.path.exists() for item in created], [False, True, True])
+
+
+class RepositoryTest(JobCase):
+    def test_jobs_in_parallel_share_one_copy(self) -> None:
+        commits = [self.commit(f"work-{number}", {"n": f"{number}"}, self.base) for number in range(6)]
+        repository = self.tools.repositories.get(str(self.remote))
+        threads = [
+            threading.Thread(target=repository.check_out, args=(commit, self.root / f"tree-{number}"))
+            for number, commit in enumerate(commits)
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        found = [(self.root / f"tree-{number}" / "n").read_text() for number in range(6)]
+        self.assertEqual(found, [str(number) for number in range(6)])
+
+
+if __name__ == "__main__":
+    unittest.main()

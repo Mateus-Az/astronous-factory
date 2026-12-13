@@ -1,0 +1,189 @@
+"""Entry point of the worker: builds its parts, keeps one thread per conversation and closes without stopping agents."""
+
+import fcntl
+import logging
+import threading
+import time
+from collections.abc import Callable, Iterator
+from contextlib import closing, contextmanager
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
+
+from astronous.common.clock import Clock, system_clock
+from astronous.common.errors import AstronousError, ConfigError
+from astronous.observability.output_digest import load_settings as load_digest_settings
+from astronous.quality.roles import load_config as load_roles
+from astronous.safety.loop_guard import LoopGuard, StateStore
+from astronous.safety.loop_guard import load_config as load_loop_guard
+from astronous.safety.secrets_gate import Gate
+from astronous.safety.secrets_gate import load_settings as load_secret_rules
+from astronous.worker.client import Address, Connection, RefusedError, UnreachableError
+from astronous.worker.context import Tools
+from astronous.worker.facts import FactBoard, RepositoryWatch
+from astronous.worker.folders import JobFolders, SessionTrees
+from astronous.worker.lease import boot_clock
+from astronous.worker.loop import RETRY_S, Machine, MachineLostError
+from astronous.worker.mailbox import Mailbox
+from astronous.worker.observer import Observer
+from astronous.worker.parts import Parts
+from astronous.worker.sensors import Sensors
+from astronous.worker.spool import Spool
+from astronous.worker.workspace import Repositories
+
+LOG = logging.getLogger(__name__)
+_GROUPING_S = 0.01
+"""Results that end together travel together."""
+_OBSERVE_S = 30.0
+_CLOSE_S = 5.0
+
+
+@dataclass(frozen=True)
+class WorkerSettings:
+    machine: str
+    url: str
+    secret_file: Path
+    home: Path
+
+
+def run(settings: WorkerSettings, stop: threading.Event) -> None:
+    """Work for the coordinator until `stop` is set. Agents that run then go on, and the next worker finds them.
+
+    Raises:
+        ConfigError: The address, the secret or the name of the machine is not usable.
+        MachineLostError: The coordinator gave this machine to another worker, or does not know it.
+        AstronousError: Another worker of this machine is running here.
+    """
+    root = settings.home / "worker" / _folder_name(settings.machine)
+    address, secret = Address.parse(settings.url), _read_secret(settings.secret_file)
+    with _only_worker(root / "worker.lock"):
+        machine, parts = build(root)
+        machine.go_on()
+        observer = Observer(
+            machine, parts, RepositoryWatch(parts.tools.repositories), _loop_guard(root), _OBSERVE_S
+        )
+
+        def connect() -> Connection:
+            return Connection(address, secret, settings.machine)
+
+        threads = [
+            _thread("claim", lambda: _with(connect(), lambda link: _claim_until(machine, link, stop))),
+            _thread("evidence", lambda: _with(connect(), lambda link: _upload_until(machine, link, stop))),
+            _thread("observe", lambda: observer.run(stop)),
+        ]
+        try:
+            _with(connect(), lambda link: _beat_until(machine, link, stop))
+        finally:
+            stop.set()
+            machine.watch_changed.set()
+            machine.room.set()
+            machine.jobs.abandon(_CLOSE_S)
+            for thread in threads:
+                thread.join(_CLOSE_S)
+
+
+def build(root: Path, clock: Clock = boot_clock) -> tuple[Machine, Parts]:
+    """Wire the real parts of one machine whose files live in `root`."""
+    root.mkdir(parents=True, exist_ok=True)
+    tools = Tools(
+        repositories=Repositories(root / "repositories"),
+        folders=JobFolders(root / "work"),
+        sessions=SessionTrees(root / "sessions"),
+        roles=load_roles(),
+        gate=Gate(load_secret_rules(), (), date.today()),
+        digest=load_digest_settings(),
+        clock=clock,
+        wall_clock=system_clock,
+    )
+    parts = Parts(tools, Spool(root / "spool", clock), Sensors(root), FactBoard(), Mailbox(system_clock))
+    return Machine(root, parts), parts
+
+
+def _with(connection: Connection, body: Callable[[Connection], None]) -> None:
+    with closing(connection):
+        body(connection)
+
+
+def _beat_until(machine: Machine, connection: Connection, stop: threading.Event) -> None:
+    while not stop.is_set():
+        pause = RETRY_S
+        machine.wake.clear()
+        try:
+            machine.beat(connection)
+            pause = machine.seconds_to_next_beat()
+        except MachineLostError:
+            # Its agents must be gone before this process is.
+            machine.jobs.wait(30.0)
+            raise
+        except (AstronousError, OSError) as error:
+            # A full disk too: what could not be written is asked and answered again at the next heartbeat.
+            LOG.warning("%s", error)
+            stop.wait(RETRY_S)
+            continue
+        if machine.wake.wait(pause):
+            time.sleep(_GROUPING_S)
+
+
+def _claim_until(machine: Machine, connection: Connection, stop: threading.Event) -> None:
+    while not stop.is_set():
+        machine.room.clear()
+        try:
+            free = machine.free()
+            if not any(free.values()):
+                machine.room.wait(RETRY_S)
+            elif not machine.claim(connection, free):
+                stop.wait(_GROUPING_S)
+        except (AstronousError, OSError) as error:
+            LOG.warning("no work claimed: %s", error)
+            stop.wait(RETRY_S)
+
+
+def _upload_until(machine: Machine, connection: Connection, stop: threading.Event) -> None:
+    spool = machine.spool
+    while not stop.wait(0.05):
+        for sha256 in spool.missing_evidence():
+            try:
+                spool.upload(connection, sha256)
+                machine.wake.set()
+            except (UnreachableError, RefusedError, OSError) as error:
+                LOG.warning("evidence %s was not stored: %s", sha256[:12], error)
+                stop.wait(RETRY_S)
+
+
+def _thread(name: str, body: Callable[[], None]) -> threading.Thread:
+    thread = threading.Thread(target=body, name=name, daemon=True)
+    thread.start()
+    return thread
+
+
+def _loop_guard(root: Path) -> LoopGuard:
+    return LoopGuard(StateStore(root / "loop_guard", system_clock), load_loop_guard())
+
+
+def _folder_name(machine: str) -> str:
+    if not machine or machine.startswith(".") or "/" in machine:
+        raise ConfigError(f"{machine!r} cannot be the name of a machine")
+    return machine
+
+
+def _read_secret(path: Path) -> str:
+    try:
+        mode, secret = path.stat().st_mode, path.read_text(encoding="utf-8").strip()
+    except OSError as error:
+        raise ConfigError(f"the worker secret cannot be read: {error}") from error
+    if mode & 0o077:
+        raise ConfigError(f"{path} can be read by other users; run `chmod 600` on it")
+    if not secret or not secret.isascii():
+        raise ConfigError(f"{path} must hold one line of ASCII text")
+    return secret
+
+
+@contextmanager
+def _only_worker(path: Path) -> Iterator[None]:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as stream:
+        try:
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise AstronousError("a worker for this machine already runs here; stop it first") from error
+        yield

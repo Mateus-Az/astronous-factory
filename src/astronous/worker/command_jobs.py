@@ -1,0 +1,115 @@
+"""Runs the declared steps on one commit and turns them into an answer: passed, failed, or no answer."""
+
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from astronous.adapters import Assignment, Cause, Observation, StepResult
+from astronous.common.errors import AdapterError
+from astronous.observability.output_digest import Request as DigestRequest
+from astronous.observability.output_digest import digest
+from astronous.worker.context import JobContext, run
+from astronous.worker.evidence import Found, Request, collect
+from astronous.worker.model import Outcome, answered, failed
+
+_MAX_STEP_BYTES = 16 << 20
+_MAX_WORDS = 3000
+"""Characters of one broken step that travel in the reason; the coordinator keeps 4,000 of a reason."""
+
+
+@dataclass(frozen=True)
+class Check:
+    """One run of all steps on one commit."""
+
+    cause: Cause
+    """`ok` passed, `exit` failed; anything else is no answer."""
+    exit_code: int | None
+    output: dict[str, Any] = field(default_factory=dict)
+    found: Found = field(default_factory=Found)
+
+    @property
+    def gave_answer(self) -> bool:
+        return self.cause in (Cause.OK, Cause.EXIT)
+
+
+def run_command(context: JobContext) -> Outcome:
+    """Answer a `command` job: a gate, the tests or the evidence of one commit."""
+    check = run_check(context, context.path, context.job.place.start_commit)
+    values: dict[str, Any] = {
+        "exit_code": check.exit_code,
+        "evidence": check.found.evidence,
+        "files": check.found.files,
+    }
+    if check.gave_answer:
+        return answered(check.cause, check.output, **values)
+    return Outcome(cause=check.cause, output=check.output, **values)
+
+
+def run_check(context: JobContext, folder: Path, commit: str) -> Check:
+    """Check out `commit` inside `folder`, run every step there and collect what it left."""
+    job, tree = context.job, folder / "tree"
+    if not job.steps:
+        raise AdapterError("the job has no steps, so it would pass without checking anything")
+
+    def prepare() -> Assignment:
+        folder.mkdir(exist_ok=True)
+        context.repository.check_out(commit, tree)
+        return Assignment(
+            directory=tree,
+            steps=job.steps,
+            variants=job.variants,
+            memory=int(job.uses.get("memory", 0)),
+            wrap=context.settings.wrap,
+        )
+
+    seen = run(context, folder, prepare)
+    found = collect(Request(tree, job.files, job.variants, folder / "started"))
+    steps = [_describe(context, folder, step) for step in seen.steps]
+    output: dict[str, Any] = {"steps": steps, "missing": list(found.missing)}
+    cause, reason = _judge(seen, found)
+    if reason:
+        output["reason"] = "\n".join([reason, *_last_words(steps)])
+    return Check(cause, seen.exit_code, output, found)
+
+
+def _judge(seen: Observation, found: Found) -> tuple[Cause, str]:
+    if seen.cause is Cause.OK and found.missing:
+        names = ", ".join(repr(variant) for variant in found.missing)
+        return Cause.INVALID_OUTPUT, f"the steps passed but left no new evidence for variant {names}"
+    if seen.cause is Cause.OK:
+        return seen.cause, ""
+    broken = [step for step in seen.steps if step.status in ("failed", "launch")]
+    names = ", ".join(f"{step.name} {step.variant}".strip() for step in broken)
+    return seen.cause, f"{seen.cause.value}: {names or 'no step ended'}"
+
+
+def _last_words(steps: list[dict[str, Any]]) -> list[str]:
+    """Return what the broken steps printed. The next builder reads only the reason, so the name of a red test is here."""
+    return [step["text"][-_MAX_WORDS:] for step in steps if step["status"] == "failed" and step["text"]]
+
+
+def _describe(context: JobContext, folder: Path, step: StepResult) -> dict[str, Any]:
+    return {
+        "name": step.name,
+        "variant": step.variant,
+        "status": step.status,
+        "exit_code": step.exit_code,
+        "duration_s": step.duration_s,
+        "text": _text_of(context, folder, step) if step.status != "skipped" else "",
+    }
+
+
+def _text_of(context: JobContext, folder: Path, step: StepResult) -> str:
+    """Shorten the output of one step and hide secrets in it, before it leaves this machine."""
+    with (folder / "process" / "output").open("rb") as stream:
+        # LIMIT: only the last 16 MB of a step are read; the whole text stays here until the job ends.
+        stream.seek(max(step.start, step.end - _MAX_STEP_BYTES))
+        raw = stream.read(step.end - stream.tell())
+    request = DigestRequest(exit_code=step.exit_code, label=step.name, log_dir=folder / "logs")
+    return context.tools.gate.mask_text(digest(raw, request, context.tools.digest).text).text
+
+
+def failed_check(check: Check) -> Outcome:
+    """Say that a check gave no answer, so the job that needed it has none either."""
+    reason = str(check.output.get("reason", check.cause.value))
+    return failed(check.cause, reason, exit_code=check.exit_code)

@@ -1,0 +1,68 @@
+# worker
+
+Package `astronous.worker`. The program of each machine. It asks the coordinator for work that fits in what is free, runs it through
+`adapters`, and returns results, evidence and observations in one grouped heartbeat. It does not choose work, judge it or decide what comes
+next, and the coordinator never connects to it.
+
+```sh
+astronous worker machine-a --url http://127.0.0.1:7410 --secret ~/.astronous/secrets/worker
+```
+
+Everything else comes from the coordinator when the worker joins: capacity, what must stay free, `wrap`, adapters and the homes of the
+enabled accounts. In code: `astronous.worker.service.run(WorkerSettings(machine, url, secret_file, home), stop)`.
+
+## How it works
+
+1. **Free capacity.** For each resource, the smaller of `capacity - uses of the jobs held` and `measured - keep_free`. Free processor time,
+   memory and disk are measured with a fixed number of small reads. Below `keep_free` nothing is claimed. Other resources, such as `gpu`,
+   count only by what is declared.
+2. **Three connections.** One waits for work, one sends the heartbeat, one sends evidence. A long wait or a large file never delays a
+   heartbeat. A result that ends between heartbeats is sent after 10 ms, together with the others that ended by then.
+3. **The lease.** It counts from the moment the last accepted heartbeat was *sent*, on a clock that also runs while the machine sleeps. When
+   it ends without an answer, the worker stops all its work, because the same work may start elsewhere. Nothing starts without a lease.
+4. **Restart.** Jobs go on while the worker is away. The next worker finds them, reports their real exit code, and starts nothing that the
+   coordinator has not confirmed.
+5. **Results wait on disk** until they are accepted, after their evidence is stored, and 10 minutes more for a coordinator that lost its last
+   seconds.
+
+## Kinds of job
+
+| Kind | What it does | Answer |
+|---|---|---|
+| `agent` | Own tree at `start_commit`, prompt from `quality.roles`, verdict read from `$ASTRONOUS_OUTPUT` | Delivered commit, question or verdict |
+| `command` | Runs the steps and collects `files` for every variant | Passed or failed, with the shortened output of each step |
+| `assemble` | Stacks the members on the base with `merge_train`, then pushes | Batch commit, or the members that do not fit |
+| `isolate` | Repeats the steps on parts of the stack, the base included | `found`, `base_broken` or `inconclusive` |
+| `merge` | Moves the target branch from `expected_base` to the approved commit, or not at all | `merged` or `base_moved` |
+| `clean_up` | Removes the finished folders of the subject on this machine | How many |
+
+`status: finished` means that there is an answer, even when it is "no" (`cause: exit`). `failed` means that this attempt gave none. `launch`
+also covers a machine that could not do its part, such as a Git remote that is away.
+
+- Text on the screen is never an answer. A builder that says `READY` without a new commit, a verdict about another commit, or a variant
+  without new evidence is `invalid_output`. A file that came with the commit is not evidence.
+- The worker pushes, never the agent, to `astronous/<request>/<token>`, after `secrets_gate` read every commit. A builder that ends early has
+  its commits pushed too, so that another machine can continue.
+- A session resumes in the tree where it worked, only for the same account. Elsewhere the work starts again from the pushed commit.
+
+## Observations
+
+Sent when they change: `project/<project>/base.commit`, `<subject>/git.merged` (by Git, never by a claim) and `<subject>/leftovers.proven`.
+`<subject>/agent.advice` comes from `loop_guard`, at most once every 4 minutes for each builder. Messages go to the folder of the job; the
+prompt tells the agent how to read them, and the receipt goes back.
+
+## Files
+
+Under `$ASTRONOUS_HOME/worker/<machine>/`: `work/` (one folder per job), `spool/`, `repositories/` (one local copy per remote), `sessions/`,
+`loop_guard/`, `lease.json`, `settings.json` and `worker.lock`. The folder of an agent stays until `clean_up`; the others go when the job ends.
+
+## Limits
+
+- If the worker dies and is not started again, its agents outlive the lease. Their results are refused, and they cannot write a branch of
+  another attempt, but they spend quota. Run the worker under a service manager that restarts it.
+- `memory` is inferred: a SIGKILL the worker did not send, on a machine whose `wrap` limits memory.
+- `agent.advice` sees only whether the tree changes; tool calls are not read from the events of an agent.
+- An image reviewer receives no images yet: the coordinator has no route to read evidence, so the role answers `unsure`.
+- `clean_up` does not remove remote branches, local copies of repositories or processes of other programs.
+- Uncommitted changes are not delivered. Submodules and Git LFS files are not fetched.
+- The measurements are of the whole machine. Inside a container with its own limits, declare those limits as `capacity`.
