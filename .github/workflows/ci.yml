@@ -17,3 +17,5 @@ jobs:
         with: {python-version: "${{ matrix.python }}"}
       - run: python3 -m pip install --quiet -e '.[dev]'
       - run: bash scripts/check.sh
+      - run: python3 -m unittest discover -s tests/integration -t .
+      - run: python3 -m unittest discover -s tests/e2e -t .
