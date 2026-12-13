@@ -62,6 +62,9 @@ Exit codes: 0 done, 1 refused or a check failed, 2 wrong usage, 3 a fact is miss
 - **Languages and stacks**: Python, Node.js and TypeScript, Java and Kotlin, Go, Rust, C and C++, .NET, a game project (Unity,
   Unreal; it knows no build command for an engine, so it asks, or you add a stack file for yours), and "a Makefile or scripts" when nothing else fits.
 - **Package manager** (from lock files), **build, lint and test commands** (from the project's own scripts and configuration).
+- **Build wrappers**: when the project ships `mvnw` or `gradlew` in the folder of the component, the proposal runs that script instead of
+  the system `mvn` or `gradle` (which may be missing or of another version), and the comment on the line says why. A project without
+  the wrapper keeps the system tool.
 - **Monorepos**: each folder with its own marker is a component; a workspace root that declares its members covers them.
 - **Size**, **risky areas** (migrations, secrets, deployment) which become `profiles`, **continuous integration** and **agent
   instructions** already in the project.
