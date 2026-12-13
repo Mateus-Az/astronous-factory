@@ -1,6 +1,10 @@
 # Defaults of cleanup. Override any key in $ASTRONOUS_HOME/config/cleanup.yaml; unknown keys are refused.
 # Relative paths are relative to $ASTRONOUS_HOME. A section left empty (no root, no repository) is skipped.
 
+schedule:                        # for the running factory, which needs `rules.cleanup` to look at all
+  every_minutes: 60
+  apply: false                   # true removes what is proved safe; false only lists it in cleanup/audit.json
+
 facts:
   file: state/facts.json         # requests and batches, see docs/modules/cleanup.md
   max_age_minutes: 20            # older facts never authorize a removal

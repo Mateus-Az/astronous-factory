@@ -36,6 +36,22 @@ worktrees: {root: /srv/worktrees, protected: ["release-*"], owner_pattern: '^(?P
 captures: {roots: [/srv/captures], retention_days: 2, keep_merged_batches: 3, keep_markers: [verdict.json]}
 ```
 
+## In the running factory
+
+`rules.cleanup` in `astronous.yaml`, with the same sections, makes the coordinator look by itself, on its own machine. It writes the
+facts from its records, so `facts.file` is not used there.
+
+```yaml
+rules:
+  cleanup:
+    schedule: {every_minutes: 60, apply: false}   # the defaults; `apply: true` removes what is proved safe
+    captures: {roots: [/srv/captures]}
+```
+
+With `apply` off it only lists: read `$ASTRONOUS_HOME/cleanup/audit.json`, or the line in the log, before you turn it on. The settings are
+read when the coordinator starts. The copies and folders of jobs need none of this: the worker that made them removes them when their
+request is over.
+
 ## API
 
 `python -m astronous.safety.cleanup clean [--only processes,worktrees,captures] [--owner ID] [--apply] [--wide]`, `register`

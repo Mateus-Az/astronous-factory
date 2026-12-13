@@ -66,8 +66,17 @@ class Limits:
 
 
 @dataclass(frozen=True)
+class ScheduleSettings:
+    """When the running factory cleans by itself. The command has its own `--apply`."""
+
+    every_minutes: float
+    apply: bool
+
+
+@dataclass(frozen=True)
 class Config:
     data_dir: Path
+    schedule: ScheduleSettings
     facts: FactsSettings
     git: GitSettings
     worktrees: WorktreeSettings
@@ -155,6 +164,7 @@ def _paths(home: Path) -> Parser:
 
 def _schema(home: Path) -> dict[str, dict[str, Parser]]:
     return {
+        "schedule": {"every_minutes": _count(1), "apply": _flag},
         "facts": {
             "file": _path(home, optional=False),
             "max_age_minutes": _number(0),
@@ -215,6 +225,7 @@ def parse_config(merged: Mapping[str, Any], home: Path) -> Config:
     parts = {name: _parse_section(name, merged.get(name), parsers) for name, parsers in schema.items()}
     return Config(
         data_dir=home / "cleanup",
+        schedule=ScheduleSettings(**parts["schedule"]),
         facts=FactsSettings(**parts["facts"]),
         git=GitSettings(**parts["git"]),
         worktrees=WorktreeSettings(**parts["worktrees"]),
@@ -230,11 +241,20 @@ def load_config(home: Path, user_file: Path | None = None) -> Config:
     Raises:
         ConfigError: The user's file is not a mapping, or any value is invalid.
     """
-    merged: dict[str, Any] = {name: dict(section) for name, section in read_yaml(BUNDLED_CONFIG, {}).items()}
     user = (read_yaml(user_file, {}) if user_file else {}) or {}
     if not isinstance(user, Mapping):
         raise ConfigError(f"{user_file} must hold a mapping of cleanup settings")
-    for name, section in user.items():
+    return build_config(user, home)
+
+
+def build_config(overrides: Mapping[str, Any], home: Path) -> Config:
+    """Return the bundled defaults with `overrides` laid over them, section by section.
+
+    Raises:
+        ConfigError: A section, a key or a value is invalid.
+    """
+    merged: dict[str, Any] = {name: dict(section) for name, section in read_yaml(BUNDLED_CONFIG, {}).items()}
+    for name, section in overrides.items():
         if not isinstance(section, Mapping) or name not in merged:
             raise ConfigError(f"setting `{name}` is not a section; sections are {sorted(merged)}")
         merged[name].update(section)
