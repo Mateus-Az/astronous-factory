@@ -482,6 +482,23 @@ class CommandLineTest(TemporaryRepositoryCase):
         self.assertEqual((code, data["verdict"]), (2, "error"))
         self.assertIn("git diff", data["reason"])
 
+    def test_missing_input_file_names_path_instead_of_blaming_worktree(self) -> None:
+        missing = self.root / "nope.yaml"
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = mutation.main(["--input", str(missing)], {"ASTRONOUS_HOME": str(self.root / "home")})
+        self.assertEqual(code, 2)
+        self.assertIn(str(missing), err.getvalue())
+        self.assertIn("does not exist", err.getvalue())
+
+    def test_non_git_worktree_gives_a_short_actionable_error(self) -> None:
+        plain = self.root / "plain"
+        plain.mkdir()
+        code, data, _ = self.call(plain, "--list-only")
+        self.assertEqual((code, data["verdict"]), (2, "error"))
+        self.assertIn("not a git worktree", data["reason"])
+        self.assertIn("--worktree", data["reason"])
+
 
 class ConfigurationTest(unittest.TestCase):
     def test_languages_merge_by_name_so_a_user_can_add_one(self) -> None:

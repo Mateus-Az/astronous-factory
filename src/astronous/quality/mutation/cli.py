@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from astronous.common import files, paths
-from astronous.common.errors import AstronousError
+from astronous.common.errors import AstronousError, ConfigError
 from astronous.quality.mutation import runner
 from astronous.quality.mutation.config import MutationConfig, build_config, merge_settings
 from astronous.quality.mutation.report import Report
@@ -59,6 +59,8 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _settings(args: argparse.Namespace, environ: Mapping[str, str]) -> dict[str, Any]:
+    if args.input and not Path(args.input).is_file():
+        raise ConfigError(f"{args.input} does not exist; pass a YAML or JSON settings file with --input")
     layers = [
         files.read_yaml(DEFAULTS_FILE) or {},
         files.read_yaml(paths.config_path("mutation", environ)) or {},

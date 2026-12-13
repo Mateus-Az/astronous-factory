@@ -92,6 +92,12 @@ def discover(config: MutationConfig) -> list[Mutation]:
     Raises:
         MutationError: Git could not produce the diff.
     """
+    try:
+        git(config.worktree, "rev-parse", "--is-inside-work-tree")
+    except MutationError as error:
+        raise MutationError(
+            f"{config.worktree} is not a git worktree; pass a git repository with --worktree <path>"
+        ) from error
     diff = git(config.worktree, "diff", "-U0", *_PLAIN_DIFF, f"{config.base_ref}...HEAD")
     added = parse_added_lines(diff, lambda path: is_production_path(path, config))
     return select_mutations(added, lambda path: _read_source(config.worktree, path), config)
