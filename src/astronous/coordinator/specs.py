@@ -99,6 +99,7 @@ def _steps(gate: Gate) -> dict[str, Any]:
         "variants": list(gate.variants),
         "files": gate.files,
         "unavailable": list(gate.unavailable),
+        **({"ran": gate.ran} if gate.ran else {}),
     }
 
 

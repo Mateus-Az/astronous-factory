@@ -11,6 +11,7 @@ from astronous.adapters.model import (
     InputMode,
     QuotaReadingRule,
     Step,
+    allows,
     parse_definition,
 )
 
@@ -31,6 +32,7 @@ __all__ = [
     "Step",
     "StepResult",
     "WindowReading",
+    "allows",
     "parse_definition",
     "read_quota",
 ]

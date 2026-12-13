@@ -8,9 +8,9 @@ from pathlib import Path
 from typing import Any
 
 from astronous.common.files import write_text
+from astronous.common.paths import own_command
 from astronous.quality.roles import PromptRequest, RolesConfig, assemble, assemble_next, load_texts
 from astronous.quality.roles.request import PreviousRound
-from astronous.worker.isolation import own_command
 from astronous.worker.mailbox import READER
 from astronous.worker.model import Job
 
@@ -36,6 +36,10 @@ class Material:
     """The rules a person wrote for this work."""
     reads_messages: bool = True
     """Whether `message_command` works where the agent runs; a command that fails would cost it a turn."""
+    message_files: str = ""
+    """The folder of the messages, for an agent that may not run that command."""
+    skill_files: bool = False
+    """The skills in `orders` are files of this job, so a conversation that goes on has to read where they are now."""
 
 
 def build_prompt(job: Job, config: RolesConfig, material: Material) -> str:
@@ -51,7 +55,7 @@ def build_next_prompt(job: Job, config: RolesConfig, material: Material) -> str:
     write_text(complete, build_prompt(job, config, material))
     # LIMIT: a rule a person changes meanwhile is only in the complete text; the checks of the rulebook still hold it.
     prompt = assemble_next(config, _request(job, config, material), str(complete), _nonce).prompt
-    return f"{prompt}\n{_message_notice(material)}"
+    return f"{prompt}\n{_message_notice(material)}{material.orders if material.skill_files else ''}"
 
 
 def _nonce() -> str:
@@ -78,6 +82,7 @@ def _request(job: Job, config: RolesConfig, material: Material) -> PromptRequest
         diff_from=material.diff_from,
         pack_text=material.pack,
         previous_round=previous,
+        notes=_texts(given.get("notes")),
         batch_summary=given.get("batch"),
         result_file=str(folder / OUTPUT_FILE),
     )
@@ -89,6 +94,11 @@ def message_command(root: Path) -> tuple[str, ...]:
 
 
 def _message_notice(material: Material) -> str:
+    if material.message_files:
+        return (
+            "## Messages\nBefore each commit and before you finish, read every file in this folder and follow "
+            f"what it says; an empty folder means nothing is new:\n{material.message_files}\n"
+        )
     if not material.reads_messages:
         return ""
     return (

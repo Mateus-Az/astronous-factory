@@ -13,6 +13,7 @@ from astronous.coordinator.capacity import all_limits
 from astronous.coordinator.errors import RefusalError, invalid, not_found
 from astronous.coordinator.held_groups import release_groups
 from astronous.coordinator.jobs import UNTIL_A_PERSON
+from astronous.coordinator.nearness import leave_note
 from astronous.coordinator.people import Answer, answer
 from astronous.coordinator.project_queue import order_queue, set_pause
 from astronous.coordinator.replay import replay
@@ -40,6 +41,7 @@ class OperatorRoutes:
             ("GET", "/v1/requests/{request}/replay", self.replay),
             ("POST", "/v1/requests/{request}/cancel", self.cancel_request),
             ("POST", "/v1/requests/{request}/edit", self.edit_request),
+            ("POST", "/v1/requests/{request}/note", self.note_request),
             ("GET", "/v1/questions", self.list_questions),
             ("POST", "/v1/questions/{question}/answer", self.answer),
             ("POST", "/v1/accounts/{account}/pause", self.pause_account),
@@ -63,7 +65,7 @@ class OperatorRoutes:
         return [upload, *(Route(method, path, Role.OPERATOR, operation) for method, path, operation in found)]
 
     def create_request(self, call: Call) -> Reply:
-        name, is_new = intake.submit(self._runtime, call.body)
+        name, is_new = intake.submit_by_person(self._runtime, call.body)
         shown = self._read(queries.show_request, name)
         return Reply(201 if is_new else 200, {"id": name, "stage": shown["stage"]})
 
@@ -97,6 +99,11 @@ class OperatorRoutes:
 
     def edit_request(self, call: Call, request: str) -> Reply:
         return Reply(200, {"stage": intake.edit(self._runtime, request, call.body)})
+
+    def note_request(self, call: Call, request: str) -> Reply:
+        text, by = read_text(call.body, "text"), read_text(call.body, "by")
+        stage = self._runtime.store.change_durably(lambda change: leave_note(change, request, text, by))
+        return Reply(200, {"stage": stage})
 
     def list_questions(self, call: Call) -> Reply:
         return Reply(200, self._read(queries.list_questions))

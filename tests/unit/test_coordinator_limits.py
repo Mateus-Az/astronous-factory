@@ -205,6 +205,44 @@ class PlacementTest(WorldTest):
         found = offers.for_command(project, "gate", {"machine:machine-b/cpu": 8}).value
         self.assertEqual([offer["machine"] for offer in found], ["machine-b", "machine-a"])  # type: ignore[union-attr, index, call-overload]
 
+    def test_fallback_never_takes_a_forbidden_model_and_says_what_it_did(self) -> None:
+        providers = {"provider-a": Provider("provider-a", "events", ("model-x", "model-y"), 30)}
+        offers = self.offers({"account-a": 0.0}, providers=providers)
+        veto = {"forbidden": [{"id": "no-x", "models": ["model-x"]}]}
+        task = Task("request/r-1", "web-shop", "default", "builder")
+        found = replace(offers, policy=parse_model_policy(veto)).for_agent(task, {}).value[0]  # type: ignore[index]
+        self.assertEqual(found["model"], "model-y")  # type: ignore[index, call-overload]
+        self.assertEqual(found["policy"], "provider-a model-large at medium (default)")  # type: ignore[index, call-overload]
+
+    def test_work_waits_with_the_reason_when_the_ladder_is_forbidden(self) -> None:
+        providers = {"provider-a": Provider("provider-a", "events", ("model-large", "model-small"), 30)}
+        offers = self.offers({"account-a": 0.0}, providers=providers)
+        vetoed = parse_model_policy({"forbidden": [{"id": "none", "models": ["model"]}]})
+        task = Task("request/r-1", "web-shop", "default", "builder")
+        fact = replace(offers, policy=vetoed).for_agent(task, {})
+        self.assertEqual(fact.value, [])
+        self.assertIn("every model on the ladder is forbidden", fact.reason)
+
+    def test_reason_names_the_vetoed_provider_and_only_the_closed_accounts(self) -> None:
+        providers = {
+            "provider-a": Provider("provider-a", "events", ("model-x",), 30),
+            "provider-b": Provider("provider-b", "events", ("model-y",), 30),
+        }
+        offers = self.offers({"account-a": 0.0}, providers=providers)
+        configuration = offers.fleet.configuration
+        other = Account("account-b", "provider-b", "", ("machine-a",), 30, True)
+        configuration = replace(configuration, accounts={**configuration.accounts, "account-b": other})
+        paused = {**offers.fleet.accounts, "account-b": AccountStatus(NOW + 60, "quota")}
+        fleet = replace(offers.fleet, configuration=configuration, accounts=paused)
+        veto = parse_model_policy({"forbidden": [{"id": "no-x", "models": ["model-x"]}]})
+        task = Task("request/r-1", "web-shop", "default", "builder")
+        reason = replace(offers, fleet=fleet, policy=veto).for_agent(task, {}).reason
+        self.assertEqual(
+            reason,
+            "the model policy forbids every model of provider-a (no-x); "
+            "no account takes work (account-b: paused: quota)",
+        )
+
     def test_provider_whose_accounts_are_closed_says_why(self) -> None:
         offers = self.offers({"account-a": 0.0})
         closed = replace(offers.fleet, accounts={"account-a": AccountStatus(NOW + 60, "quota")})

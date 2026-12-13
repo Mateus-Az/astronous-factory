@@ -4,7 +4,7 @@ version: 1
 
 adapters:
   agent-text: # an agent program that prints plain text: quota needs the exit code and the message together
-    start: [other-agent, --model, "{model}", --prompt-file, "{input_file}"]
+    start: [other-agent, --model, "{model}", --effort, "{effort}", --prompt-file, "{input_file}"]
     input: file
     quota: {exit: [75], error_output: usage limit reached, pause: 1h}
 

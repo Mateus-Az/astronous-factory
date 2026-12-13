@@ -31,7 +31,7 @@ enabled accounts. In code: `astronous.worker.service.run(WorkerSettings(machine,
 | Kind | What it does | Answer |
 |---|---|---|
 | `agent` | Own tree at `start_commit`, prompt from `quality.roles`, verdict read from `$ASTRONOUS_OUTPUT` | Delivered commit, question or verdict |
-| `command` | Runs the steps and collects `files` for every variant | Passed or failed, with the shortened output of each step |
+| `command` | Runs the steps and collects `files` for every variant; on a gate, names the [required tests](precheck.md#in-the-running-factory) to them | Passed or failed, with the shortened output of each step |
 | `assemble` | Stacks the members on the base with `merge_train`, then pushes | Batch commit, or the members that do not fit |
 | `isolate` | Repeats the steps on parts of the stack, the base included | `found`, `base_broken` or `inconclusive` |
 | `merge` | Moves the target branch from `expected_base` to the approved commit, or not at all | `merged` or `base_moved` |
@@ -66,6 +66,10 @@ Sent when they change: `project/<project>/base.commit`, with `base.files` when i
 prompt tells the agent how to read them, and the receipt goes back. The command names this installation itself, so it needs no variable of
 the agent and works from a checkout too. The worker tries it first, in the same sandbox; where it fails the prompt leaves it out.
 
+For an adapter whose [`allowed_commands`](adapters.md) does not cover those commands, the files replace them. The chosen skills are written
+under `outbox/skills/NAME/` of the job and each message as `outbox/messages/plain/ID.txt`, and the prompt names the paths. A conversation
+that goes on gets the rules and skills again, because the paths are new.
+
 The quota of each account goes with the heartbeat, from the program that its adapter declares (`quota.py`, at most once per `every` and
 account) and from what the agents say. Every machine of an account asks for itself.
 
@@ -76,6 +80,8 @@ Under `$ASTRONOUS_HOME/worker/<machine>/`: `work/` (one folder per job), `spool/
 
 ## Limits
 
+- A message read as a file sends no receipt, so the coordinator keeps it as unread. An agent that reads skills as files cannot run
+  their scripts.
 - If the worker dies and is not started again, its agents outlive the lease. Their results are refused, and they cannot write a branch of
   another attempt, but they spend quota. Run the worker under a service manager that restarts it.
 - `memory` is inferred: a SIGKILL the worker did not send, on a machine whose `wrap` limits memory.

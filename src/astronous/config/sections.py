@@ -172,7 +172,10 @@ def _parse_gate(name: str, entry: Reader) -> Gate:
         variants=entry.names("variants"),
         files=entry.text("files", ""),
         unavailable=entry.exit_codes("unavailable"),
+        ran=entry.text("ran", ""),
     )
+    if gate.ran.startswith("/") or ".." in gate.ran.split("/"):
+        entry.refuse("ran", "must be a path inside the project")
     entry.check_placeholders("files", gate.files, ("variant",))
     if len(gate.variants) > 1 and gate.files and "{variant}" not in gate.files:
         entry.refuse("files", "needs {variant}, or one variant would count as the evidence of another")
@@ -202,11 +205,13 @@ def _parse_project(name: str, entry: Reader, flows: Names, gates: Names) -> Proj
         profiles=_parse_profiles(profiles),
         workspace=_parse_workspace(name, entry),
         enabled=entry.flag("enabled", True),
+        areas=entry.text("areas", "optional"),
     )
     for key in ("repository", "base"):
         if getattr(project, key).startswith("-"):
             entry.refuse(key, "must not start with `-`; Git would read it as an option")
     entry.check_choice("flow", project.flow, "flow", flows)
+    entry.check_choice("areas", project.areas, "value", ("optional", "required"))
     for job, gate in project.gates.items():
         chosen.check_choice(job, gate, "gate", gates)
     _close(entry, limits)

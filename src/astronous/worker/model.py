@@ -72,6 +72,8 @@ class Job:
     files: str = ""
     unavailable: tuple[int, ...] = ()
     """Exit codes of a step that say that its machine failed, and nothing about the code."""
+    ran: str = ""
+    """File where the steps list the tests they ran; the required ones must be in it."""
     precheck: Mapping[str, Any] | None = None
     """`rules.precheck` for a gate; None when the factory declares none."""
     visual_check: Mapping[str, Any] | None = None
@@ -89,7 +91,7 @@ class Job:
         try:
             spec = data["spec"]
             place = spec.get("workspace")
-            texts = ("role", "adapter", "provider", "account", "model", "effort", "session", "files")
+            texts = ("role", "adapter", "provider", "account", "model", "effort", "session", "files", "ran")
             return cls(
                 key=str(data["key"]),
                 token=str(data["token"]),

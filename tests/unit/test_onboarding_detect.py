@@ -75,6 +75,24 @@ class StackTest(unittest.TestCase):
         self.assertEqual(argv_of(findings_of(world.CPP), "cpp", "test")[0], "ctest")
         self.assertEqual(argv_of(findings_of(world.CPP), "cpp", "configure")[0], "cmake")
 
+    def test_a_wrapper_at_the_root_is_used_instead_of_the_system_tool(self) -> None:
+        maven = findings_of(world.JAVA_MAVEN)
+        self.assertEqual(
+            argv_of(maven, "java", "build"),
+            ("./mvnw", "-B", "-q", "-f", "./pom.xml", "-DskipTests", "package"),
+        )
+        self.assertEqual(argv_of(maven, "java", "test"), ("./mvnw", "-B", "-f", "./pom.xml", "test"))
+        self.assertIn("ships mvnw", maven.components[0].commands[0].reason)
+        gradle = findings_of(world.JAVA_GRADLE)
+        self.assertIn("ships gradlew", gradle.components[0].commands[0].reason)
+        without_wrapper = {name: text for name, text in world.JAVA_MAVEN.items() if name != "mvnw"}
+        self.assertEqual(argv_of(findings_of(without_wrapper), "java", "build")[:1], ("mvn",))
+
+    def test_without_a_wrapper_the_system_tool_is_proposed_as_before(self) -> None:
+        self.assertEqual(argv_of(findings_of({"pom.xml": "<project/>\n"}), "java", "build")[0], "mvn")
+        without_wrapper = {name: text for name, text in world.JAVA_GRADLE.items() if name != "gradlew"}
+        self.assertEqual(argv_of(findings_of(without_wrapper), "java", "test"), ("gradle", "-p", ".", "test"))
+
     def test_game_project_is_recognised_with_a_note_about_pictures(self) -> None:
         found = findings_of(world.GAME)
         self.assertEqual(found.components[0].stack, "game")

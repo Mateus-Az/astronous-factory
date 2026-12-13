@@ -9,13 +9,15 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Any
 
+from astronous.common.errors import ConfigError
 from astronous.config.model import Account, Project, Provider, Resources
 from astronous.coordinator.capacity import FACTORY, Fleet
 from astronous.coordinator.specs import find_gate
 from astronous.engine.facts import Fact
 from astronous.routing.model_policy import Account as PolicyAccount
 from astronous.routing.model_policy import Policy, Request, choose
-from astronous.routing.model_policy.chooser import RUN
+from astronous.routing.model_policy.chooser import RUN, Decision
+from astronous.routing.model_policy.rules import resolve_constraints
 
 AGENT = "agent"
 """Capacity name that one agent takes one of, on machines that declare it."""
@@ -23,7 +25,7 @@ AGENT = "agent"
 OFFERS_KEPT = 10
 
 Offer = dict[str, Any]
-"""`id`, `machine`, `uses`, and for an agent `account`, `provider`, `model` and `effort`."""
+"""`id`, `machine`, `uses`, and for an agent `account`, `provider`, `model`, `effort` and `policy`."""
 
 Recent = Mapping[str, tuple[tuple[str, str, float], ...]]
 """Account to (project, role, minutes ago) of the work it did lately."""
@@ -50,6 +52,8 @@ class Choice:
     model: str
     effort: str
     accounts: tuple[str, ...]
+    policy: str = ""
+    """What the policy decided, which is not always what runs."""
 
 
 @dataclass(frozen=True)
@@ -129,30 +133,98 @@ class Offers:
             project=task.project,
             account=task.account or None,
         )
-        decision = choose(request, self.policy, (), available)
+        try:
+            decision = choose(request, self.policy, (), available)
+        except ConfigError as error:
+            # Rules that leave no model are a reason to wait that a person can read and fix.
+            return (), str(error)
+        if decision.providers or decision.limit:
+            listed = self._listed_choices(task, decision, available)
+            if listed or decision.limit:
+                return listed, "" if listed else self._describe_limit(decision)
         provider = configuration.providers.get(decision.provider)
         if provider and decision.model in provider.models and decision.account:
             accounts = self._alternatives(task, decision.account, available[provider.name])
-            return (Choice(provider, decision.model, decision.effort, accounts),), ""
+            return (_choice(decision, provider, decision.model, accounts),), ""
         if decision.action != RUN and decision.rules:
             # A person fixed the provider for this kind of work; no other one may take it.
-            return (), f"{decision.reason}; {self._closed_accounts()}"
-        return self._unlisted_choices(task, decision.effort, available)
+            return (), "; ".join(filter(None, (decision.reason, self._closed_accounts())))
+        return self._unlisted_choices(task, decision, available)
 
     def _unlisted_choices(
-        self, task: Task, effort: str, available: Mapping[str, tuple[PolicyAccount, ...]]
+        self, task: Task, decision: Decision, available: Mapping[str, tuple[PolicyAccount, ...]]
     ) -> tuple[tuple[Choice, ...], str]:
-        """Use the first model of each provider, when the policy names none that is configured."""
+        """Use the first allowed model of each provider, when the policy names none that is configured."""
+        facts = {"kind": task.profile, "role": task.role, "risk": decision.risk}
+        vetoes = resolve_constraints(self.policy, facts, False)
+        allowed = {
+            name: [model for model in provider.models if not vetoes.is_vetoed(model)]
+            for name, provider in self.fleet.configuration.providers.items()
+        }
         providers = self.fleet.configuration.providers.values()
-        choices = []
-        for provider in sorted(providers, key=lambda item: (self.policy.provider_rank(item.name), item.name)):
-            open_accounts = [account for account in available[provider.name] if account.available]
-            if open_accounts:
-                best = min(open_accounts, key=lambda account: (self._projected(account), account.name))
-                accounts = self._alternatives(task, best.name, available[provider.name])
-                choices.append(Choice(provider, provider.models[0], effort, accounts))
-        own = [choice for choice in choices if choice.accounts == (task.account,)]
-        return tuple(own or choices), "" if choices else self._closed_accounts()
+        ranked = sorted(providers, key=lambda item: (self.policy.provider_rank(item.name), item.name))
+        choices = [
+            choice
+            for provider in ranked
+            if allowed[provider.name]
+            and (choice := self._on(task, decision, provider, allowed[provider.name][0], available))
+        ]
+        if choices:
+            return _own_first(task, choices), ""
+        excluded = ", ".join(sorted(name for name, models in allowed.items() if not models))
+        veto = f"the model policy forbids every model of {excluded} ({', '.join(decision.rules)})"
+        reasons = (veto if excluded else "", self._closed_accounts())
+        return (), "; ".join(filter(None, reasons)) or "no configured provider has an account"
+
+    def _listed_choices(
+        self, task: Task, decision: Decision, available: Mapping[str, tuple[PolicyAccount, ...]]
+    ) -> tuple[Choice, ...]:
+        """Offer the listed providers that have the model; after them, those a rule names as fallback."""
+        configured = self.fleet.configuration.providers
+        choices = [
+            choice
+            for name in decision.providers or (decision.provider,)
+            if (provider := configured.get(name))
+            and decision.model in provider.models
+            and (choice := self._on(task, decision, provider, decision.model, available))
+        ]
+        if choices or not decision.limit:
+            return _own_first(task, choices)
+        facts = {"kind": task.profile, "role": task.role, "risk": decision.risk}
+        vetoes = resolve_constraints(self.policy, facts, False)
+        for name in decision.limit.fallback:
+            provider = configured.get(name)
+            models = [item for item in provider.models if not vetoes.is_vetoed(item)] if provider else []
+            if provider and models:
+                model = decision.model if decision.model in models else models[0]
+                if choice := self._on(task, decision, provider, model, available):
+                    choices.append(choice)
+        return _own_first(task, choices)
+
+    def _on(
+        self,
+        task: Task,
+        decision: Decision,
+        provider: Provider,
+        model: str,
+        available: Mapping[str, tuple[PolicyAccount, ...]],
+    ) -> Choice | None:
+        """Return the setting on one provider, or None when none of its accounts takes work."""
+        open_accounts = [account for account in available[provider.name] if account.available]
+        if not open_accounts:
+            return None
+        best = min(open_accounts, key=lambda account: (self._projected(account), account.name))
+        accounts = self._alternatives(task, best.name, available[provider.name])
+        return _choice(decision, provider, model, accounts)
+
+    def _describe_limit(self, decision: Decision) -> str:
+        assert decision.limit
+        names = (*(decision.providers or (decision.provider,)), *decision.limit.fallback)
+        reason = (
+            f"rule {', '.join(decision.limit.rules)} allows only {', '.join(names)}, "
+            f"and none can take {decision.model} now"
+        )
+        return "; ".join(filter(None, (reason, self._closed_accounts())))
 
     def _alternatives(self, task: Task, first: str, accounts: Iterable[PolicyAccount]) -> tuple[str, ...]:
         """Return the chosen account and, unless the task belongs to it, the others by projected use."""
@@ -185,9 +257,10 @@ class Offers:
         )
 
     def _closed_accounts(self) -> str:
+        """Name the accounts that take no work, or return an empty text when all of them are open."""
         names = sorted(self.fleet.configuration.accounts)
-        reasons = [f"{name}: {self.fleet.account_obstacle(name)}" for name in names]
-        return f"no account takes work ({'; '.join(reasons)})"
+        reasons = [f"{name}: {why}" for name in names if (why := self.fleet.account_obstacle(name))]
+        return f"no account takes work ({'; '.join(reasons)})" if reasons else ""
 
     def _describe_machines(self) -> str:
         closed = "; ".join(f"{name}: {reason}" for name, reason in sorted(self._obstacles.items()))
@@ -222,6 +295,16 @@ class Offers:
         return {f"machine:{machine}/{name}": count for name, count in uses.items() if name in capacity}
 
 
+def _own_first(task: Task, choices: list[Choice]) -> tuple[Choice, ...]:
+    """Keep a task on its own account when one of the choices has it."""
+    return tuple([choice for choice in choices if choice.accounts == (task.account,)] or choices)
+
+
+def _choice(decision: Decision, provider: Provider, model: str, accounts: tuple[str, ...]) -> Choice:
+    decided = f"{decision.provider} {decision.model} at {decision.effort} ({decision.origin})"
+    return Choice(provider, model, decision.effort, accounts, decided)
+
+
 def _agent_offer(task: Task, choice: Choice, account: str, machine: str, uses: Mapping[str, int]) -> Offer:
     pools = (FACTORY, f"project:{task.project}", f"provider:{choice.provider.name}", f"account:{account}")
     return {
@@ -231,5 +314,6 @@ def _agent_offer(task: Task, choice: Choice, account: str, machine: str, uses: M
         "provider": choice.provider.name,
         "model": choice.model,
         "effort": choice.effort,
+        "policy": choice.policy,
         "uses": {**dict.fromkeys(pools, 1), **uses},
     }

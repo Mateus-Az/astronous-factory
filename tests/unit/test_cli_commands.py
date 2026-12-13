@@ -114,6 +114,12 @@ class SubmitTest(RemoteCommandTest):
         secret = (self.home / "secrets" / "operator").read_text().strip()
         self.assertEqual(seen, ("POST", "/v1/requests", body, f"Bearer {secret}"))
 
+    def test_a_request_without_areas_is_warned_about(self) -> None:
+        self.server.answer = (200, {"id": "r-1", "stage": "queue"})
+        code, _, errors = self.run_command("submit", "web-shop", "Title", "--done-when", "x")
+        self.assertEqual(code, 0)
+        self.assertRegex(errors, r"^warning: no --area: .*one at a time.*\n$")
+
     def test_lost_answer_tells_how_to_send_again_without_a_second_request(self) -> None:
         with socket.socket() as unused:
             unused.bind(("127.0.0.1", 0))
@@ -261,6 +267,13 @@ class DecideTest(RemoteCommandTest):
         _, seen = self.ask({"version": 7}, *arguments, "--by", "ana")
         body = {"done_when": "a\nb", "areas": ["src/ui"], "depends_on": [], "version": 7, "by": "ana"}
         self.assertEqual(seen[:3], ("POST", "/v1/requests/r-1/edit", body))
+
+    def test_note_sends_the_text_and_its_author_and_status_shows_it(self) -> None:
+        _, seen = self.ask({}, "note", "r-1", "not that file", "--by", "ana")
+        body = {"text": "not that file", "by": "ana"}
+        self.assertEqual(seen[:3], ("POST", "/v1/requests/r-1/note", body))
+        shown = render.request({"id": "r-1", "notes": [{"by": "ana", "text": "a\x1b[2Jb"}]}, 0.0)
+        self.assertIn("note     ana: a [2Jb", shown)
 
     def test_cancel_names_the_version_it_is_about(self) -> None:
         _, seen = self.ask({"version": 7}, "cancel", "r-1", "--reason", "not needed")

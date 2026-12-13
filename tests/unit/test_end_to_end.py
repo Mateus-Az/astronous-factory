@@ -75,7 +75,17 @@ class ExampleJourneyTest(CommandTest):
             for machine in configuration["machines"].values():
                 machine["workspaces"] = {"limits": {"keep_free": "1MB"}}
         with self.factory(configuration):
-            self.ask("submit", project, TITLE, "--id", "r-1", "--done-when", "it says hello")
+            self.ask(
+                "submit",
+                project,
+                TITLE,
+                "--id",
+                "r-1",
+                "--area",
+                "result.txt",
+                "--done-when",
+                "it says hello",
+            )
             question = self.until(lambda: self.ask("questions")["items"], "a question to a person")[0]
             self.assertEqual(self.git(remote, "ls-tree", "--name-only", "main"), "README")
             self.assertEqual({item["variant"] for item in question["evidence"]}, variants)

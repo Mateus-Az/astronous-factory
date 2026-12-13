@@ -49,7 +49,7 @@ Then `astronous validate` and `astronous start`.
 |---|---|---|
 | `add PATH` | Reads the folder, prints the proposal, asks what is missing | `astronous.yaml`, only with `--yes` or a typed yes |
 | `check PATH` | Lists the commands of the proposal; with `--allow-run` runs them in a temporary copy | nothing in the project |
-| `doctor` | Python, Git, agent programs, logins, disk, clock, port, folders; one fix per problem | nothing |
+| `doctor` | Python, Git, agent programs, logins, disk, clock, port, folders, [`allowed_commands`](adapters.md) of each adapter; one fix per problem | nothing |
 
 Flags that answer a question, so scripts never wait: `--name`, `--repository`, `--base`, and `--configure`, `--build`, `--lint`,
 `--test` (a command as you would type it; it is split into arguments and no shell reads it). `--config FILE` and `--stacks DIR` change
@@ -62,6 +62,9 @@ Exit codes: 0 done, 1 refused or a check failed, 2 wrong usage, 3 a fact is miss
 - **Languages and stacks**: Python, Node.js and TypeScript, Java and Kotlin, Go, Rust, C and C++, .NET, a game project (Unity,
   Unreal; it knows no build command for an engine, so it asks, or you add a stack file for yours), and "a Makefile or scripts" when nothing else fits.
 - **Package manager** (from lock files), **build, lint and test commands** (from the project's own scripts and configuration).
+- **Build wrappers**: when the project ships `mvnw` or `gradlew` in the folder of the component, the proposal runs that script instead of
+  the system `mvn` or `gradle` (which may be missing or of another version), and the comment on the line says why. A project without
+  the wrapper keeps the system tool.
 - **Monorepos**: each folder with its own marker is a component; a workspace root that declares its members covers them.
 - **Size**, **risky areas** (migrations, secrets, deployment) which become `profiles`, **continuous integration** and **agent
   instructions** already in the project.

@@ -13,9 +13,27 @@ from astronous.knowledge.messaging import Draft, MessageStore, Messenger, load_s
 
 READER = "agent"
 """Each job has its own message folder, so the reader always has the same name."""
+PLAIN = "plain"
+"""A job that has this folder below its messages has an agent that reads them as files, and sends no receipt."""
 _SENDER = "coordinator"
 _KEPT_MINUTES = 24 * 60.0
 """The coordinator decides when a message is late; here it only has to outlive a long step of the agent."""
+
+
+def open_plain(folder: Path) -> Path:
+    """Make the folder of messages as files below `folder`, with those that came before it, and return it.
+
+    `deliver` stores a message before it looks for this folder, so one of the two always writes the file.
+    """
+    plain = folder / PLAIN
+    # An earlier agent could write here, and a link or a forged name would send a file somewhere else.
+    if plain.is_symlink():
+        plain.unlink()
+    plain.mkdir(exist_ok=True)
+    for message in MessageStore(folder).inbox(READER):
+        if message.generation.isdecimal():
+            write_text(plain / f"{message.generation}.txt", message.text)
+    return plain.resolve()
 
 
 @dataclass(frozen=True)
@@ -51,6 +69,9 @@ class Mailbox:
             ttl_minutes=_KEPT_MINUTES,
         )
         sent = Messenger(store, self._settings, self._clock).send(draft)
+        plain = folder / PLAIN
+        if plain.is_dir() and not plain.is_symlink():
+            write_text(plain / f"{identifier}.txt", str(message["text"]))
         with self._lock:
             self._waiting[identifier] = _Delivery(store, sent.message.id)
 

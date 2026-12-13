@@ -25,6 +25,9 @@ it, and Git, builds and captures are jobs.
    runs of it in a row end with the same cause (`exit`, `crash`, `invalid_output`, `launch`), each in under `limits.fast_failure`
    (60 s). One question of `enable_account` is opened, and those runs no longer count as tries, so the requests are placed elsewhere.
    A success, a slower or a different failure starts the count again, and so does a resume. A person resumes the account.
+   **Requests without areas** share one area with a limit of 1. While one is refused it, `status <id>` and `why` name the request that
+   holds it. A project with `areas: required` refuses a submit or edit by a person that names none; issues and signals cannot name
+   areas and are still taken.
 7. **People.** An answer counts only from a name in `people`, and only for the commit that was shown.
 8. **What must survive a power cut** (a new request, an answer, the decision to merge) waits until it is on the disk. After an unclean end
    nothing is granted until every machine that may still run something has joined or its lease has passed.
@@ -37,7 +40,7 @@ it, and Git, builds and captures are jobs.
 | `cycle`, `planning`, `memory`, `waiting`, `free_places`, `facts`, `snapshot` | one cycle; `planning` is pure |
 | `ledger`, `orders`, `moves`, `batches`, `held_groups`, `people` | what an action changes |
 | `jobs`, `leases`, `sync`, `results`, `specs` | work of the machines; `results` and `specs` are pure |
-| `briefing`, `nearness`, `confirmed_lessons`, `lesson_keeper`, `rejections` | what an agent is told besides its request: earlier tries, [who works nearby](messaging.md), [lessons](lessons.md) |
+| `briefing`, `nearness`, `confirmed_lessons`, `lesson_keeper`, `rejections` | what an agent is told besides its request: earlier tries, [who works nearby](messaging.md), [lessons](lessons.md), notes of people |
 | `capacity`, `fairness`, `placement` | limits, order and offers, all pure |
 | `slices`, `splitting` | which request is broad and whether its [plan](decomposer.md) is sound; opening what a person accepted |
 | `intake`, `queries`, `board`, `activation`, `blobs`, `retention`, `cleaner` | requests, reading, flows, evidence files, cleaning |
@@ -62,7 +65,7 @@ are the coordinator's, so count from its `now`.
 | Secret | Routes |
 |---|---|
 | worker | `POST machines/{id}/join`, `claim`, `sync`; `PUT evidence/{sha256}` |
-| operator | `requests` (create, list, show, `explain`, `replay`, `cancel`, `edit`); `questions` (list, `answer`); `accounts/{id}/pause`, `resume`; `machines/{id}/drain`, `resume`; `projects/{id}/pause`, `resume`, `order` (the waiting requests start in this order); `config/reload`; `flows/{hash}/activate`; `status`, `board`; `events`; `GET evidence/{sha256}` (the file as it was stored) |
+| operator | `requests` (create, list, show, `explain`, `replay`, `cancel`, `edit`, `note`); `questions` (list, `answer`); `accounts/{id}/pause`, `resume`; `machines/{id}/drain`, `resume`; `projects/{id}/pause`, `resume`, `order` (the waiting requests start in this order); `config/reload`; `flows/{hash}/activate`; `status`, `board`; `events`; `GET evidence/{sha256}` (the file as it was stored) |
 
 Attached files have two more routes: a person sends one with `PUT attachments/{sha256}`, a worker reads it with
 `GET attachments/{sha256}`.
@@ -84,6 +87,9 @@ person activates it, also across a restart.
 
 ## Limits
 
+- A note (`requests/{id}/note`, at most 2,000 characters and 20 per request) is in the prompt of every agent ordered for the
+  request afterwards, and reaches a running one as a message, which only counts if it reads its messages before it ends. An agent
+  of its batch does not get it, nor do the requests it was split into.
 - `fast_failures` is read from the flow of the request that just failed. A request that had already run out of tries before the
   account was paused stays with the person it went to. Answering the question does not resume the account.
 - A job that was already queued on a machine when its owner took it back waits there; it does not move to another machine.

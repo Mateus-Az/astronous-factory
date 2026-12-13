@@ -36,7 +36,7 @@ adapters:
     usage: {event: {type: result}, field: usage}
     silence: 20m
   agent-text:
-    start: [other-agent, --model, "{model}", --prompt-file, "{input_file}"]
+    start: [other-agent, --model, "{model}", --effort, "{effort}", --prompt-file, "{input_file}"]
     input: file
     events: none
     quota: {exit: [75], error_output: usage limit reached, pause: 1h}
@@ -237,6 +237,7 @@ REFUSALS = (
         "timeout: 45m, unavailable: [0]}",
         "gates.site-full.unavailable: must be a list of exit codes from 1 to 255, such as [2, 75], not [0]",
     ),
+    ("timeout: 45m}", "timeout: 45m, ran: ../ran.txt}", "gates.site-full.ran: must be a path inside"),
     ("version: 1", "version: 2", "version: must be 1"),
     ("version: 1\n", "version: 1\nx: &x [*x]\n", "not valid YAML: an alias (*name) is not accepted"),
     ("version: 1", "version: [", "not valid YAML"),
