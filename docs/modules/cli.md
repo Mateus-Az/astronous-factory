@@ -8,7 +8,7 @@ the processes and asks the coordinator over HTTP. It takes no decision about a r
 | Command | What it does |
 |---|---|
 | `init` | Writes `astronous.yaml` and two secrets (mode 0600) in `$ASTRONOUS_HOME`. Replaces nothing |
-| `validate [FILE]` | Lists every problem of the configuration with its line |
+| `validate [FILE]` | Lists every problem of the configuration with its line; a profile area that matches no file of a local repository is a warning |
 | `simulate PROJECT [--requests N] [--fail JOB]` | Shows each decision for pretend requests |
 | `start` | Runs the coordinator until it is interrupted |
 | `worker MACHINE [--url URL] [--secret FILE]` | Runs the worker of one machine; it needs no `astronous.yaml` |
@@ -70,7 +70,7 @@ difference(active, new, Busy(accounts=...))  # changes, refusals, what needs a r
 | `reader`, `sections`, `units` | Typed values out of each section |
 | `flows` | Assembles each flow; the engine judges it |
 | `rules` | Gives `rules.<module>` to the parser of that module |
-| `checks` | What sections must agree on |
+| `checks` | What sections must agree on, and which profile areas name no file of a project this machine has |
 | `loader` | The only one that reads files |
 | `reload` | Difference between two configurations |
 
@@ -78,6 +78,7 @@ All keys: [CONFIGURATION.md](../CONFIGURATION.md).
 
 ## Limits
 
+- A profile area is compared with a project only when its `repository` is a folder on this machine; a repository that is only a URL is taken as written.
 - Settings of `cleanup`, `lessons`, `loop_guard`, `merge_train`, `messaging`, `metrics`, `mutation`, `output_digest`, `precheck`, `roles`,
   `secrets_gate` and `usage` are accepted as written; their modules check them when they start.
 - A flow reports its first defect only; every other section reports all.

@@ -173,7 +173,8 @@ def show(ctx: Context) -> Answer:
 
 def check(ctx: Context) -> Answer:
     book = ctx.owner.book(ctx.options.project, ctx.options.folder)
-    notes = advise(book, known_names(ctx.home))
+    found = project_files(ctx.options.folder) if ctx.options.folder else None
+    notes = advise(book, known_names(ctx.home), found[1] if found else None, ctx.options.project)
     lines = [*(f"PROBLEM {problem}" for problem in book.problems), *(f"note: {note}" for note in notes)]
     active = sum(item.state == ACTIVE for item in book.items)
     lines.append(f"{len(book.problems)} problem(s); {active} of {len(book.items)} rules and skills are on")

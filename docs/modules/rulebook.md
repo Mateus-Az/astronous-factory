@@ -70,7 +70,9 @@ astronous skills allow release-notes
 astronous rules check
 ```
 
-`astronous rules edit NAME` opens an item in your editor, or changes it with the options of `add`; `--home` points at another data folder and `--json` prints any answer for a script.
+With `--folder PATH` it also names each path pattern that matches no file of that project, so an item that reaches no
+agent is not silently forgotten. `astronous rules edit NAME` opens an item in your editor, or changes it with the options of `add`;
+`--home` points at another data folder and `--json` prints any answer for a script.
 
 ## How it decides
 

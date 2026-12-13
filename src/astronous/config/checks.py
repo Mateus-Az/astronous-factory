@@ -2,6 +2,8 @@
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
 
 from astronous.common.errors import AstronousError, ConfigError
 from astronous.config.model import Account, Adapter, Gate, Machine, Project, Provider, Resources
@@ -39,6 +41,7 @@ def check_parts(root: Reader, parts: Parts) -> None:
     _check_project_gates(root.child("projects"), parts)
     _check_reviewers(root.child("projects"), parts)
     _check_ceilings(root, parts)
+    _warn_about_profile_areas(root, parts)
     _warn_about_accounts(root, parts)
     _warn_about_conversations(root, parts)
     _warn_about_policy(root, parts)
@@ -158,6 +161,37 @@ def _gate_jobs(flow: Flow) -> frozenset[str]:
     stages = (stage for subject in flow.subjects.values() for stage in subject.stages.values())
     jobs = {rule.job for stage in stages for rule in stage.rules if rule.do is ActionKind.RUN}
     return frozenset(jobs - WORKER_JOBS)
+
+
+def _warn_about_profile_areas(root: Reader, parts: Parts) -> None:
+    """Name an area that fits no file of a project here: it never picks the profile of that project."""
+    from astronous.knowledge.rulebook.globs import matches
+
+    profiles = root.child("projects")
+    for project in parts.projects.values():
+        files = _project_files(project.repository) if project.profiles else None
+        if files is None:
+            continue
+        entry = profiles.child(project.name).child("profiles")
+        for name, areas in project.profiles.items():
+            for area in areas:
+                if not any(matches(area, path) for path in files):
+                    entry.child(name).warn(
+                        "areas",
+                        f"{area!r} matches no file of {project.repository}; check where it starts",
+                    )
+
+
+@lru_cache(maxsize=64)
+def _project_files(repository: str) -> tuple[str, ...] | None:
+    """Return the files of a project that is a Git worktree on this disk; None when the machine does not have it."""
+    from astronous.knowledge.rulebook.wiring import project_files
+
+    folder = Path(repository).expanduser()
+    if not repository or not folder.is_dir():
+        return None
+    found = project_files(folder)
+    return found[1] if found else None
 
 
 def _warn_about_conversations(root: Reader, parts: Parts) -> None:

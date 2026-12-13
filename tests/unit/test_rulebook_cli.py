@@ -393,5 +393,20 @@ class LoadTest(CliCase):
             read.assert_not_called()
 
 
+class PathPatternTest(CliCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.shop = self.make_repository()
+        self.write("home/rulebook/rules/nowhere.md", "---\npath: nowhere/**\n---\nFor the nowhere folder.\n")
+        self.write("home/rulebook/rules/sources.md", "---\npath: src/**\n---\nFor the sources.\n")
+
+    def test_a_path_pattern_that_matches_no_file_is_named_with_the_rule(self) -> None:
+        printed = self.run_cli("check", "--folder", str(self.shop))
+        self.assertIn(
+            "note: rules/nowhere: the path pattern 'nowhere/**' matches no file of the project", printed
+        )
+        self.assertNotIn("rules/sources:", printed)
+
+
 if __name__ == "__main__":
     unittest.main()

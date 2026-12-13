@@ -1,5 +1,6 @@
 """Loading warns about what the model policy decides and the rest of the file would silently drop."""
 
+import subprocess
 import unittest
 
 from astronous.config import load
@@ -62,6 +63,23 @@ class ModelPolicyWarningTest(ConfigurationTest):
             '"--effort={effort}"]\n    input: stdin\n    environment: {EFFORT: "{effort}"}',
         )
         self.assertNotIn("adapters.agent-events.start", found)
+
+
+class ProfileAreaWarningTest(ConfigurationTest):
+    """A profile area that names no file of a repository on this disk would leave every request at `default`."""
+
+    def test_an_area_that_matches_no_file_is_named_and_one_that_matches_is_not(self) -> None:
+        shop = self.home / "shop"
+        (shop / "src" / "ui").mkdir(parents=True)
+        (shop / "src" / "ui" / "form.ts").write_text("", encoding="utf-8")
+        subprocess.run(["git", "-C", str(shop), "init", "-q"], check=True)
+        subprocess.run(["git", "-C", str(shop), "add", "."], check=True)
+        text = THREE_PROJECTS.replace(
+            "repository: ssh://git.example/web-shop.git", f"repository: {shop}"
+        ).replace('server: {areas: ["src/server/**"]}', 'server: {areas: ["nowhere/**"]}')
+        found = "\n".join(load(make_home(self.home, text)).warnings)
+        self.assertIn("projects.web-shop.profiles.server.areas: 'nowhere/**' matches no file", found)
+        self.assertNotIn("projects.web-shop.profiles.ui.areas", found)
 
 
 if __name__ == "__main__":

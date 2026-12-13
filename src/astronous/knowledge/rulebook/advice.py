@@ -4,6 +4,7 @@ import difflib
 import shlex
 from collections.abc import Mapping, Sequence
 
+from astronous.knowledge.rulebook.globs import matches
 from astronous.knowledge.rulebook.model import ACTIVE, Book, Item, Rule, Scope
 from astronous.knowledge.rulebook.suggest import suggest
 
@@ -11,18 +12,48 @@ Names = Mapping[str, Sequence[str]]
 """Field of a scope to the names the factory knows."""
 
 
-def advise(book: Book, known: Names) -> list[str]:
-    """Return one line for each thing worth a look, in the order of the items."""
-    return [f"{item.key}: {line}" for item in book.items for line in advise_item(item, book, known)]
+def advise(
+    book: Book,
+    known: Names,
+    files: Sequence[str] | None = None,
+    project: str | None = None,
+) -> list[str]:
+    """Return one line for each thing worth a look, in the order of the items.
+
+    `files` are the files of a project, so that a path pattern that fits none of them is named;
+    None when no project folder is known.
+    """
+    return [
+        f"{item.key}: {line}"
+        for item in book.items
+        for line in advise_item(item, book, known, files, project)
+    ]
 
 
-def advise_item(item: Item, book: Book, known: Names) -> list[str]:
-    lines = _unknown_names(item.scope, known)
+def advise_item(
+    item: Item,
+    book: Book,
+    known: Names,
+    files: Sequence[str] | None = None,
+    project: str | None = None,
+) -> list[str]:
+    lines = _unknown_names(item.scope, known) + _absent_paths(item, files, project)
     if item.permission and not book.may_run(item):
         lines.append(f"may not run yet; read it with `show {item.name}`, then `allow {item.name}`")
     if isinstance(item, Rule) and item.check is None and item.state == ACTIVE and not item.origin:
         lines += _better_check(item)
     return lines
+
+
+def _absent_paths(item: Item, files: Sequence[str] | None, project: str | None) -> list[str]:
+    """Name a path pattern that fits no file of a project this machine has; no path of a request reaches it."""
+    if files is None or (item.scope.project and project not in item.scope.project):
+        return []
+    return [
+        f"the path pattern {pattern!r} matches no file of the project; check where it starts"
+        for pattern in item.scope.path
+        if not any(matches(pattern, path) for path in files)
+    ]
 
 
 def _unknown_names(scope: Scope, known: Names) -> list[str]:
