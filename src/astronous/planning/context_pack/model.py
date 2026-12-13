@@ -1,5 +1,6 @@
 """Plain values that cross the module boundary. No behavior beyond parsing raw mappings."""
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,7 +20,8 @@ def strings(value: Any) -> tuple[str, ...]:
 
 
 def number(value: Any) -> float | None:
-    return float(value) if isinstance(value, int | float) and not isinstance(value, bool) else None
+    finite = isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
+    return float(value) if finite else None
 
 
 @dataclass(frozen=True)

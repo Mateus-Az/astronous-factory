@@ -68,8 +68,9 @@ def differences(before: Snapshot, after: Snapshot) -> tuple[Change, ...]:
     changes += _added(MESSAGE_GONE, after.message_ids, before.message_ids)
     changes += _added(LESSON_NEW, before.lesson_ids, after.lesson_ids)
     changes += _added(NEIGHBOR_FILE, before.shared_files, after.shared_files)
-    known = dict(before.rules)
-    changes += [Change(RULES_CHANGED, path) for path, digest in after.rules if known.get(path) != digest]
+    known, current = dict(before.rules), dict(after.rules)
+    paths = dict.fromkeys(path for path, _ in (*after.rules, *before.rules))
+    changes += [Change(RULES_CHANGED, path) for path in paths if known.get(path) != current.get(path)]
     return tuple(changes)
 
 

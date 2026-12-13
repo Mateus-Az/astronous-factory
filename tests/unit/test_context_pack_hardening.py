@@ -15,10 +15,17 @@ from unittest import mock
 import yaml
 
 from astronous.common.errors import ConfigError
-from astronous.planning.context_pack import PackRequest, build_pack, build_settings, main, pack_delta
+from astronous.planning.context_pack import (
+    PackRequest,
+    build_pack,
+    build_settings,
+    main,
+    pack_delta,
+    pack_status,
+)
 from astronous.planning.context_pack import service as service_module
 from astronous.planning.context_pack.compose import render
-from astronous.planning.context_pack.model import Item, Lesson, Task
+from astronous.planning.context_pack.model import Facts, Item, Lesson, Message, Task
 from astronous.planning.context_pack.select import applicable_lessons
 from astronous.planning.context_pack.sources import _read_workspace, run_git
 from astronous.planning.context_pack.text import hide_secrets, mask_prefixes
@@ -252,6 +259,111 @@ class RelativeInputTest(base.PackCase):
             self.assertEqual(main(["build", "task-a", "--input", "input.yaml"]), 0)
         manifest = json.loads((self.home / "context" / "task-a.json").read_text())
         self.assertTrue(Path(manifest["request"]["input_path"]).is_absolute())
+
+
+class ReviewDefectsTest(base.PackCase):
+    def test_private_key_in_blocked_note_and_split_secret_in_delta_are_hidden(self) -> None:
+        self.add_tasks(
+            {
+                "id": "task-a",
+                "attempts": [
+                    {
+                        "time": "10:00",
+                        "provider": "agent-x",
+                        "outcome": "failed",
+                        "reason": "x" * 20 + " password=super_secret_tail_999 " + "y" * 135,
+                    }
+                ],
+            }
+        )
+        dashes, kind = "-----", "RSA " + "PRIVATE KEY"
+        pem_lines = [f"MIIEowIBAAKCAQEA{n:02d}" + "A" * 46 for n in range(10)]
+        pem = f"{dashes}BEGIN {kind}{dashes}\n" + "\n".join(pem_lines) + f"\n{dashes}END {kind}{dashes}\n"
+        self.write("notes/task-a/BLOCKED.md", pem)
+        self.build(mode="resume")
+        text = self.pack_text()
+        self.assertNotIn("MIIEowIBAAKCAQEA09", text)
+        self.assertNotIn("super_secret_tail_999", text)
+
+        secret_b64 = "B" * 160
+        msg = self.message("m1", text="a" * 320 + secret_b64)
+        self.write("messages/m1.json", json.dumps(msg))
+        delta = "\n".join(pack_delta("task-a", self.settings, self.runtime))
+        self.assertNotIn("B" * 40, delta)
+
+    def test_pack_delta_masks_private_paths_and_flattens_multiline_messages(self) -> None:
+        rules = self.write("rules/COMMON.md", "rule one\n")
+        self.settings = build_settings({"rules_files": [str(rules)]})
+        self.add_tasks({"id": "task-a"})
+        self.build(mask_paths=True)
+        rules.write_text("rule two\n")
+        self.write(
+            "messages/m1.json",
+            json.dumps(self.message("m1", text=f"see {self.user_home}/secret\nbase moved to deadbeef")),
+        )
+        lines = pack_delta("task-a", self.settings, self.runtime)
+        joined = "\n".join(lines)
+        self.assertNotIn(str(self.home), joined)
+        self.assertNotIn(str(self.user_home), joined)
+        self.assertEqual(len(joined.splitlines()), len(lines))
+        self.assertFalse(any(line.startswith("base moved to deadbeef") for line in joined.splitlines()))
+
+    def test_symlink_in_messages_dir_outside_folder_is_not_read(self) -> None:
+        self.add_tasks({"id": "task-a"})
+        outside = self.root / "outside-msg.json"
+        outside.write_text(json.dumps(self.message("leak", text="leaked message outside dir")))
+        msg_dir = self.home / "messages"
+        msg_dir.mkdir(parents=True)
+        (msg_dir / "leak.json").symlink_to(outside)
+        manifest = self.build()
+        self.assertNotIn("leaked message outside dir", self.pack_text())
+        self.assertTrue(any("leak.json" in warning for warning in manifest["warnings"]))
+
+    def test_non_list_fields_in_sources_become_warnings_not_type_errors(self) -> None:
+        self.add_tasks({"id": "task-a"})
+        self.write("lessons.yaml", "lessons: 123\n")
+        self.write("notes/task-a/findings-1.json", json.dumps({"findings": 123}))
+        manifest = self.build(mode="review")
+        self.assertTrue(manifest["warnings"])
+
+    def test_deleted_shared_rules_file_makes_the_pack_stale(self) -> None:
+        rules = self.write("rules/COMMON.md", "rule one\n")
+        self.settings = build_settings({"rules_files": [str(rules)]})
+        self.add_tasks({"id": "task-a"})
+        self.build()
+        rules.unlink()
+        status = pack_status("task-a", self.settings, self.runtime)
+        self.assertFalse(status["fresh"])
+        self.assertTrue(any("COMMON.md" in reason for reason in status["reasons"]))
+
+    def test_nan_message_timestamp_does_not_make_pack_order_depend_on_input_order(self) -> None:
+        self.add_tasks({"id": "task-a"})
+        messages = [
+            self.message("m-late", created_at=20),
+            self.message("m-nan", created_at=float("nan")),
+            self.message("m-early", created_at=10),
+        ]
+        inp = self.write("input.yaml", yaml.safe_dump({"messages": messages}))
+        first = self.build(input_path=str(inp))["snapshot"]["message_ids"]
+        inp.write_text(yaml.safe_dump({"messages": list(reversed(messages))}), encoding="utf-8")
+        second = self.build(input_path=str(inp))["snapshot"]["message_ids"]
+        self.assertEqual(first, second)
+
+    def test_pack_delta_scales_linearly_with_many_new_messages(self) -> None:
+        task = Task("task-a")
+        empty = Facts(task, self.home / "w", None, (), (), (), (), (), "", "", "", "", (), "", (), (), ())
+        with mock.patch.object(service_module, "_facts", return_value=empty):
+            self.build()
+        msgs = tuple(
+            Message(f"m{n}", "task-a", "coordinator", f"note {n}", created_at=float(n)) for n in range(10_000)
+        )
+        loaded = Facts(task, self.home / "w", None, msgs, (), (), (), (), "", "", "", "", (), "", (), (), ())
+        with mock.patch.object(service_module, "_facts", return_value=loaded):
+            started = time.perf_counter()
+            lines = pack_delta("task-a", self.settings, self.runtime)
+            elapsed = time.perf_counter() - started
+        self.assertEqual(len(lines), 10_000)
+        self.assertLess(elapsed, 0.4)
 
 
 if __name__ == "__main__":

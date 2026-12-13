@@ -130,7 +130,11 @@ def pack_delta(task_id: str, settings: Settings, runtime: Runtime) -> list[str]:
         current = _snapshot(facts, _select(facts, request, runtime))
         seen = manifest["seen"]
         changes = differences(Snapshot.from_mapping(seen["snapshot"]), current)
-        lines = [_delta_line(change, facts, request, settings) for change in changes]
+        prefixes = _private_prefixes(facts, runtime) if request.mask_paths or settings.mask_paths else {}
+        details = _delta_details(facts)
+        scrub = _scrubber(prefixes)
+        neutralize = request.neutralize_slash or settings.neutralize_slash
+        lines = [_delta_line(change, details, scrub, neutralize) for change in changes]
         manifest["seen"] = {"snapshot": current.to_mapping(), "at": runtime.now}
         write_json(output / f"{task_id}.json", manifest)
     return lines or [f"nothing new since {time.strftime('%H:%M', time.gmtime(seen['at']))} UTC"]
@@ -208,11 +212,19 @@ def _clean(item: Item, scrub: Callable[[str], str], neutralize: bool) -> Item:
     )
 
 
-def _delta_line(change: Change, facts: Facts, request: PackRequest, settings: Settings) -> str:
-    detail = ""
+def _delta_details(facts: Facts) -> dict[tuple[str, str], str]:
+    """The text each new message or lesson adds to a delta, by kind and id; the first of an id wins."""
+    details = {(LESSON_NEW, lesson.id): lesson.rule for lesson in reversed(facts.lessons)}
+    details |= {(MESSAGE_NEW, message.id): message.text for message in reversed(facts.messages)}
+    return details
+
+
+def _delta_line(
+    change: Change, details: Mapping[tuple[str, str], str], scrub: Callable[[str], str], neutralize: bool
+) -> str:
+    """One line: a message may not start a line of its own, so its breaks become spaces."""
+    detail = " ".join(scrub(details.get((change.kind, change.key), "")).split())
     if change.kind == MESSAGE_NEW:
-        detail = next((m.text for m in facts.messages if m.id == change.key), "")[:_MESSAGE_CHARS_IN_DELTA]
-    elif change.kind == LESSON_NEW:
-        detail = next((lesson.rule for lesson in facts.lessons if lesson.id == change.key), "")
-    line = hide_secrets(change.describe() + (f": {detail}" if detail else ""))
-    return neutralize_commands(line) if request.neutralize_slash or settings.neutralize_slash else line
+        detail = detail[:_MESSAGE_CHARS_IN_DELTA]
+    line = scrub(change.describe()) + (f": {detail}" if detail else "")
+    return neutralize_commands(line) if neutralize else line

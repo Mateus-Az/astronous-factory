@@ -162,7 +162,20 @@ class _Reader:
     def _tasks(self) -> tuple[Mapping[str, Any], ...]:
         document = self._load(self._path(self.settings.tasks_file))
         entries = document.get("tasks") if isinstance(document, Mapping) else document
-        return tuple(entry for entry in entries or () if isinstance(entry, Mapping) and entry.get("id"))
+        return tuple(
+            entry
+            for entry in self._sequence(entries, "tasks")
+            if isinstance(entry, Mapping) and entry.get("id")
+        )
+
+    def _sequence(self, value: Any, name: str) -> tuple[Any, ...]:
+        """A list from a source; anything else is a warning, so one bad field never stops the pack."""
+        if value is None:
+            return ()
+        if isinstance(value, list | tuple):
+            return tuple(value)
+        self.warnings.append(f"{name} must be a list, not {type(value).__name__}; it was ignored")
+        return ()
 
     def _workspace(self, workspace: Path, known_sha: str) -> WorkspaceState | None:
         state = _read_workspace(workspace, self.settings, self.runtime.git, known_sha)
@@ -176,8 +189,20 @@ class _Reader:
             folder = self._path(self.settings.messages_dir)
             if not folder.is_dir():
                 self.warnings.append(f"no messages directory: {folder}")
-            raw = [self._load(path) for path in sorted(folder.glob("*.json"))] if folder.is_dir() else []
-        return tuple(Message.from_mapping(item) for item in raw if isinstance(item, Mapping))
+            raw = [self._load(path) for path in self._message_files(folder)]
+        return tuple(
+            Message.from_mapping(item)
+            for item in self._sequence(raw, "messages")
+            if isinstance(item, Mapping)
+        )
+
+    def _message_files(self, folder: Path) -> list[Path]:
+        """The message files of a folder, never a link that leaves it."""
+        paths = sorted(folder.glob("*.json")) if folder.is_dir() else []
+        for path in paths:
+            if not _is_inside(folder, path):
+                self.warnings.append(f"{path} leads outside {folder} and was not read")
+        return [path for path in paths if _is_inside(folder, path)]
 
     def _lessons(self) -> tuple[Lesson, ...]:
         raw = self.overrides.get("lessons")
@@ -190,16 +215,17 @@ class _Reader:
             raw = raw.get("lessons", raw)
         if isinstance(raw, Mapping):
             raw = [{"id": key, **value} for key, value in raw.items() if isinstance(value, Mapping)]
-        return tuple(Lesson.from_mapping(item) for item in raw or () if isinstance(item, Mapping))
+        return tuple(
+            Lesson.from_mapping(item) for item in self._sequence(raw, "lessons") if isinstance(item, Mapping)
+        )
 
     def _neighbors(
         self, task: Task, tasks: Sequence[Mapping[str, Any]], base_ref: str
     ) -> tuple[Neighbor, ...]:
         """Running tasks other than this one. LIMIT: two git calls per running neighbor; lift with a shared index."""
         if "neighbors" in self.overrides:
-            return tuple(
-                Neighbor.from_mapping(i) for i in self.overrides["neighbors"] or () if isinstance(i, Mapping)
-            )
+            given = self._sequence(self.overrides["neighbors"], "neighbors")
+            return tuple(Neighbor.from_mapping(i) for i in given if isinstance(i, Mapping))
         neighbors = []
         for entry in tasks:
             other = Task.from_mapping(entry)
@@ -250,7 +276,8 @@ class _Reader:
         lines: list[str] = []
         for path in self._files(notes_dir, self.settings.findings_glob)[-_RECENT_REPORTS:]:
             document = self._load(path)
-            for item in (document.get("findings") if isinstance(document, Mapping) else None) or ():
+            found = document.get("findings") if isinstance(document, Mapping) else None
+            for item in self._sequence(found, f"findings of {path.name}"):
                 if isinstance(item, Mapping):
                     where = f"{item.get('file')}:{item.get('line')}"
                     lines.append(

@@ -15,7 +15,7 @@ from astronous.planning.context_pack.model import (
 )
 from astronous.planning.context_pack.select import RelatedNeighbor
 from astronous.planning.context_pack.settings import Settings
-from astronous.planning.context_pack.text import cut_text, fold
+from astronous.planning.context_pack.text import cut_text, fold, hide_secrets
 
 GOAL, MESSAGES, NEIGHBORS, LESSONS, STATE = range(5)
 SECTION_TITLES = (
@@ -88,7 +88,9 @@ def _neighbor_items(facts: Facts, related: Iterable[RelatedNeighbor], settings: 
         more = " …" if len(neighbor.shared_files) > _LISTED_SHARED_FILES else ""
         lines = [f"shared areas: {', '.join(neighbor.shared_areas) or '-'}", f"shared files: {shared}{more}"]
         if neighbor.requests:
-            lines.append(f"Their {settings.requests_file}:\n{neighbor.requests[:_NEIGHBOR_REQUEST_CHARS]}")
+            lines.append(
+                f"Their {settings.requests_file}:\n{hide_secrets(neighbor.requests)[:_NEIGHBOR_REQUEST_CHARS]}"
+            )
         items.append(
             Item(NEIGHBORS, f"neighbor {neighbor.id}", "\n".join(lines), source=f"task {neighbor.id}")
         )
@@ -111,7 +113,7 @@ def _excerpt(text: str, wanted: Iterable[str], limit: int) -> str:
     """The sections of a delivery whose title starts with a wanted word, each cut to `limit` bytes."""
     titles = [fold(title) for title in wanted]
     parts = [
-        f"## {match[1]}\n{cut_text(match[2].strip(), limit)}"
+        f"## {match[1]}\n{cut_text(hide_secrets(match[2].strip()), limit)}"
         for match in _SECTION_HEADING.finditer(text)
         if any(fold(match[1]).startswith(title) for title in titles)
     ]
@@ -160,11 +162,11 @@ def _workspace_item(state: WorkspaceState) -> Item:
 
 def _attempt_lines(facts: Facts) -> str:
     lines = [
-        f"- {a.time} {a.provider}: {a.outcome} {a.reason[-_ATTEMPT_REASON_CHARS:]}".rstrip()
+        f"- {a.time} {a.provider}: {a.outcome} {hide_secrets(a.reason)[-_ATTEMPT_REASON_CHARS:]}".rstrip()
         for a in facts.task.attempts
     ]
     if facts.blocked.strip():
-        lines.append(f"- blocked note: …{facts.blocked.strip()[-_BLOCKED_TAIL_CHARS:]}")
+        lines.append(f"- blocked note: …{hide_secrets(facts.blocked.strip())[-_BLOCKED_TAIL_CHARS:]}")
     return "\n".join(lines)
 
 
