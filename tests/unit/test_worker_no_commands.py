@@ -5,7 +5,9 @@ from pathlib import Path
 from typing import Any
 
 from astronous.adapters import AdapterDefinition, parse_definition
+from astronous.worker.context import JobContext
 from astronous.worker.mailbox import Mailbox
+from astronous.worker.prompt import MESSAGES
 from tests.unit import test_worker_jobs as jobs
 from tests.unit import test_worker_pack as pack
 
@@ -70,3 +72,16 @@ class AllowedCommandTest(FilesCase):
         (folder,) = self.root.glob("work/*/outbox")
         self.assertFalse((folder / "skills").exists())
         self.assertFalse((folder / "messages" / "plain").exists())
+
+
+class EarlyMessageTest(FilesCase):
+    def context(self, claimed: dict[str, Any], script: str = "") -> JobContext:
+        context = super().context(claimed, script)
+        # The loop delivers as soon as the job folder is open, which is before the tree is checked out.
+        Mailbox(time.time).deliver(MESSAGE, context.path / MESSAGES)
+        return context
+
+    def test_a_message_that_came_before_the_agent_started_is_a_file_too(self) -> None:
+        self.read_prompt(input=pack.TASK)
+        (folder,) = self.root.glob("work/*/outbox/messages")
+        self.assertEqual((folder / "plain" / "7.txt").read_text(), "the base moved")

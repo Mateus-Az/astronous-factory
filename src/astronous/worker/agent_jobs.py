@@ -18,7 +18,7 @@ from astronous.quality.roles import Expectations, validate_output
 from astronous.worker.context import JobContext, run
 from astronous.worker.copies import Place
 from astronous.worker.isolation import Enforced, Grants, own_program, read_enforced, sandboxed
-from astronous.worker.mailbox import PLAIN
+from astronous.worker.mailbox import open_plain
 from astronous.worker.model import Outcome, answered, failed
 from astronous.worker.pack import pack_for
 from astronous.worker.prompt import (
@@ -118,12 +118,13 @@ def _prepare(context: JobContext) -> Assignment:
 
 def _channels(context: JobContext, tree: Path, grants: Grants) -> Material:
     """Say how this agent reads messages and skills: with a command, or as files when its program refuses that."""
-    plain = context.path / MESSAGES / PLAIN
     skills = not _may_run(context, (*agent_command(context.tools.home), "read"))
     if _may_run(context, (*own_command("knowledge.messaging"), "--root")):
-        return Material(context.path, reads_messages=_reads_messages(context, tree, grants), skill_files=skills)
-    plain.mkdir(exist_ok=True)
-    return Material(context.path, reads_messages=False, message_files=str(plain.resolve()), skill_files=skills)
+        return Material(
+            context.path, reads_messages=_reads_messages(context, tree, grants), skill_files=skills
+        )
+    plain = str(open_plain(context.path / MESSAGES))
+    return Material(context.path, reads_messages=False, message_files=plain, skill_files=skills)
 
 
 def _may_run(context: JobContext, command: tuple[str, ...]) -> bool:

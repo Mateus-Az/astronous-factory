@@ -20,6 +20,22 @@ _KEPT_MINUTES = 24 * 60.0
 """The coordinator decides when a message is late; here it only has to outlive a long step of the agent."""
 
 
+def open_plain(folder: Path) -> Path:
+    """Make the folder of messages as files below `folder`, with those that came before it, and return it.
+
+    `deliver` stores a message before it looks for this folder, so one of the two always writes the file.
+    """
+    plain = folder / PLAIN
+    # An earlier agent could write here, and a link or a forged name would send a file somewhere else.
+    if plain.is_symlink():
+        plain.unlink()
+    plain.mkdir(exist_ok=True)
+    for message in MessageStore(folder).inbox(READER):
+        if message.generation.isdecimal():
+            write_text(plain / f"{message.generation}.txt", message.text)
+    return plain.resolve()
+
+
 @dataclass(frozen=True)
 class _Delivery:
     store: MessageStore
