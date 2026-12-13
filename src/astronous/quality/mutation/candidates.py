@@ -106,7 +106,7 @@ def _still_valid(rule: LanguageRule, path: str, body: list[str], added: AddedLin
         return True
     mutated = body[: added.number - 1] + [new_text] + body[added.number :]
     try:
-        compile("\n".join(mutated), path, "exec")
+        compile("\n".join(mutated).removeprefix("\ufeff"), path, "exec")
     except (SyntaxError, ValueError):
         return False
     return True

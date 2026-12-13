@@ -78,11 +78,14 @@ def build_config(settings: Mapping[str, Any], environ: Mapping[str, str]) -> Mut
     mode = settings["mode"]
     if mode not in MODES:
         raise ConfigError(f"`mode` must be one of {', '.join(MODES)}, got {mode!r}")
+    base_ref = str(settings["base_ref"])
+    if base_ref.startswith("-"):
+        raise ConfigError(f"`base_ref` must be a Git revision, not an option, got {base_ref!r}")
     state_dir = Path(settings.get("state_dir") or paths.home(environ) / "mutation")
     return MutationConfig(
         worktree=worktree,
         command=_command(settings.get("command")),
-        base_ref=str(settings["base_ref"]),
+        base_ref=base_ref,
         targets=tuple(_target(item) for item in settings.get("targets") or ()),
         mode=mode,
         max_mutations=_number(settings, "max_mutations", int, minimum=1),

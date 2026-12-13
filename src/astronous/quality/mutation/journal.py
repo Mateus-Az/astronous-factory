@@ -13,7 +13,16 @@ from astronous.common.errors import StateError
 
 def journal_path(state_dir: Path, worktree: Path) -> Path:
     """Return the journal file of one worktree; two worktrees never share one."""
-    return state_dir / f"journal-{hashlib.sha1(str(worktree).encode()).hexdigest()[:10]}.json"
+    return state_dir / f"journal-{_worktree_key(worktree)}.json"
+
+
+def lock_path(state_dir: Path, worktree: Path) -> Path:
+    """Return the lock file that makes runs on one worktree take turns."""
+    return state_dir / f"run-{_worktree_key(worktree)}.lock"
+
+
+def _worktree_key(worktree: Path) -> str:
+    return hashlib.sha1(str(worktree).encode()).hexdigest()[:10]
 
 
 def record(state_dir: Path, worktree: Path, relative_path: str, original: bytes) -> None:

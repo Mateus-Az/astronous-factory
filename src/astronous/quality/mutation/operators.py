@@ -10,6 +10,10 @@ from dataclasses import dataclass
 
 MASK = "\x01"
 
+# Python before 3.12 tokenizes an f-string as one STRING token; -1 never matches a token type.
+_FSTRING_START = getattr(tokenize, "FSTRING_START", -1)
+_FSTRING_END = getattr(tokenize, "FSTRING_END", -1)
+
 _COMMENT_MARKER = {"python": "#", "c_like": "//"}
 _LITERAL = {
     syntax: re.compile(rf"\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|{re.escape(marker)}.*$")
@@ -81,13 +85,22 @@ def dead_lines(source: str, syntax: str) -> set[int]:
 
 def _python_string_lines(source: str) -> set[int]:
     dead: set[int] = set()
+    opened: list[int] = []
     try:
         for token in tokenize.generate_tokens(io.StringIO(source).readline):
-            if token.type == tokenize.STRING and token.start[0] != token.end[0]:
-                dead.update(range(token.start[0], token.end[0] + 1))
+            if token.type == _FSTRING_START:
+                opened.append(token.start[0])
+            elif token.type == _FSTRING_END:
+                dead.update(_span(opened.pop(), token.end[0]))
+            elif token.type == tokenize.STRING:
+                dead.update(_span(token.start[0], token.end[0]))
     except (tokenize.TokenError, SyntaxError):
         pass  # An unparsable file is judged line by line by the compile check later.
     return dead
+
+
+def _span(first: int, last: int) -> range:
+    return range(first, last + 1) if last > first else range(0)
 
 
 def _block_comment_lines(source: str) -> set[int]:

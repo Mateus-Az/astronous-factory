@@ -5,8 +5,9 @@ when the line it protects is wrong does not protect anything.
 
 ## How it decides
 
-1. `git diff -U0 <base_ref>...HEAD` gives the added lines of production files. Tests, docs, fixtures, vendored
-   code, comments, imports, blank lines, logging calls and docstrings are left out.
+1. `git diff -U0 <base_ref>...HEAD` gives the added lines of production files, whatever the user's Git diff
+   settings. Tests, docs, fixtures, vendored code, symbolic links, comments, imports, blank lines, logging calls,
+   docstrings and multi-line f-strings are left out. `base_ref` cannot start with `-`.
 2. Each line gets up to one change per rule, in file and line order, until `max_mutations`: `loop_jump`
    (`break` and `continue`), `comparison`, `logic`, `invert_condition`, `drop_return` (Python), `boolean`.
    Strings and trailing comments are never touched; a Python change that no longer compiles is dropped.
@@ -47,4 +48,5 @@ Run it as `python -m astronous.quality.mutation --worktree <path>`.
 
 - Textual rules, not a parser: a rare change compiles and means nothing. Each rule changes only its first match.
 - Compiled languages: one build per mutation, so keep targets small; the check never builds for you.
-- It writes into the worktree while it runs. Use a worktree nobody else is reading.
+- It writes into the worktree while it runs. Use a worktree nobody else is reading. Two runs on the same
+  worktree take turns (a lock in `state_dir`), so the second waits for the first.

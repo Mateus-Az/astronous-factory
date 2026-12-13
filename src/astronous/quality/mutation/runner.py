@@ -14,6 +14,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+from astronous.common import files
 from astronous.quality.mutation import journal
 from astronous.quality.mutation.candidates import (
     is_production_path,
@@ -37,6 +38,7 @@ from astronous.quality.mutation.report import (
 
 Clock = Callable[[], float]
 _SLOW_RUN_FACTOR = 3
+_PLAIN_DIFF = ("--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/")
 
 
 @dataclass(frozen=True)
@@ -50,7 +52,15 @@ class _Budget:
 def run(
     config: MutationConfig, environ: Mapping[str, str] = os.environ, clock: Clock = time.monotonic
 ) -> Report:
-    """Run the whole check on the worktree and return the report. Mutated files are always restored."""
+    """Run the whole check on the worktree and return the report. Mutated files are always restored.
+
+    Runs on one worktree take turns: a second run waits, so it never mistakes a live run's mutation for a dead one's.
+    """
+    with files.exclusive_lock(journal.lock_path(config.state_dir, config.worktree)):
+        return _run_locked(config, environ, clock)
+
+
+def _run_locked(config: MutationConfig, environ: Mapping[str, str], clock: Clock) -> Report:
     started = clock()
     restored = journal.recover(config.state_dir, config.worktree)
 
@@ -82,7 +92,7 @@ def discover(config: MutationConfig) -> list[Mutation]:
     Raises:
         MutationError: Git could not produce the diff.
     """
-    diff = git(config.worktree, "diff", "-U0", "--no-color", "--no-ext-diff", f"{config.base_ref}...HEAD")
+    diff = git(config.worktree, "diff", "-U0", *_PLAIN_DIFF, f"{config.base_ref}...HEAD")
     added = parse_added_lines(diff, lambda path: is_production_path(path, config))
     return select_mutations(added, lambda path: _read_source(config.worktree, path), config)
 
@@ -98,8 +108,11 @@ def run_id(config: MutationConfig) -> str:
 
 
 def _read_source(worktree: Path, path: str) -> str | None:
+    file = worktree / path
+    if file.is_symlink():
+        return None
     try:
-        return (worktree / path).read_bytes().decode("utf-8", "surrogateescape")
+        return file.read_bytes().decode("utf-8", "surrogateescape")
     except OSError:
         return None
 

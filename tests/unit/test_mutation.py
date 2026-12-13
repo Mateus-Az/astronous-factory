@@ -8,6 +8,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -102,6 +103,10 @@ class OperatorTest(unittest.TestCase):
         self.assertEqual(dead_lines('x = 1\n"""\ntext\n"""\ny = 2\n', "python"), {2, 3, 4})
         self.assertEqual(dead_lines("a;\n/* start\nmiddle\n*/ b;\nc;\n", "c_like"), {3, 4})
 
+    def test_lines_of_a_multiline_f_string_are_dead_lines(self) -> None:
+        source = 'x = 1\ny = f"""\na == b\n{x}\n"""\nz = 2\n'
+        self.assertEqual(dead_lines(source, "python"), {2, 3, 4, 5})
+
 
 def settings(worktree: Path, state: Path, **overrides: object) -> dict[str, object]:
     base = files.read_yaml(DEFAULTS_FILE)
@@ -178,6 +183,23 @@ class SelectionTest(TemporaryRepositoryCase):
         found = mutation.discover(mutation.build_config(settings(repo, self.state), os.environ))
         self.assertEqual({item.path for item in found}, {"app.py"})
 
+    def test_a_user_diff_setting_does_not_hide_the_added_lines(self) -> None:
+        repo = self.calc_repo(WEAK_TEST)
+        self.git(repo, "config", "diff.noprefix", "true")
+        found = mutation.discover(mutation.build_config(settings(repo, self.state), os.environ))
+        self.assertEqual({item.path for item in found}, {"calc.py"})
+
+    def test_a_symbolic_link_is_never_mutated_through(self) -> None:
+        target = "../a==b.c"
+        outside = self.root / "a==b.c"
+        outside.write_text(target + "\n")
+        repo = self.make_repo({"README": "y\n"})
+        (repo / "link.c").symlink_to(target)
+        self.git(repo, "add", "-A")
+        self.git(repo, "commit", "-q", "-m", "link")
+        config = mutation.build_config(settings(repo, self.state, base_ref="HEAD~1"), os.environ)
+        self.assertEqual(mutation.discover(config), [])
+
     def select(self, source: str, line: str, number: int = 1, **overrides: object) -> list[Mutation]:
         config = mutation.build_config(settings(self.root, self.state, **overrides), os.environ)
         return select_mutations({"a.py": [AddedLine(number, line)]}, lambda _path: source, config)
@@ -197,6 +219,10 @@ class SelectionTest(TemporaryRepositoryCase):
     def test_a_mutation_that_no_longer_compiles_is_dropped(self) -> None:
         source = "def f():\n    return (\n        1\n    )\n"
         self.assertEqual(self.select(source, "    return (", number=2), [])
+
+    def test_a_file_that_starts_with_a_byte_order_mark_is_still_mutated(self) -> None:
+        found = self.select("\ufeffx = 1\ny = a == b\n", "y = a == b", number=2)
+        self.assertEqual([item.operator for item in found], ["comparison"])
 
     def test_max_mutations_caps_the_list(self) -> None:
         source = "x = a == b and c < d\n"
@@ -271,6 +297,31 @@ class RunTest(TemporaryRepositoryCase):
         if alive:
             os.kill(pid, signal.SIGKILL)
         self.assertFalse(alive, "a child of the test command outlived the timeout")
+
+    def test_a_second_run_waits_instead_of_undoing_the_mutation_of_a_live_one(self) -> None:
+        marker = self.root / "mutated"
+        slow = (
+            f"import sys, time\nif '>=' in open('calc.py').read():\n    open({str(marker)!r}, 'w').close()\n"
+            "time.sleep(1.5)\n" + HEAD + "assert first_above([5], 5) == -1\n"
+        )
+        repo = self.make_repo({"calc.py": LEAF, "tests/check_calc.py": slow})
+        config = mutation.build_config(
+            settings(repo, self.state, command=COMMAND, max_mutations=1, list_only=True), os.environ
+        )
+        concurrent: list[mutation.Report] = []
+
+        def run_while_the_first_is_mutating() -> None:
+            deadline = time.monotonic() + 10
+            while not marker.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            concurrent.append(mutation.run(config))
+
+        thread = threading.Thread(target=run_while_the_first_is_mutating)
+        thread.start()
+        report = self.run_check(repo, max_mutations=1, min_run_timeout_s=10, time_limit_s=30)
+        thread.join(timeout=15)
+        self.assertEqual((report.count("killed"), report.count("survived")), (1, 0))
+        self.assertEqual(concurrent[0].restored, 0)
 
     def test_the_command_runs_with_bytecode_writing_off(self) -> None:
         record = self.root / "env.txt"
@@ -444,6 +495,12 @@ class ConfigurationTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             values = settings(Path(directory), Path(directory), mode="strict")
             with self.assertRaisesRegex(ConfigError, "mode"):
+                mutation.build_config(values, os.environ)
+
+    def test_a_base_ref_that_looks_like_a_git_option_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            values = settings(Path(directory), Path(directory), base_ref="--output=/tmp/x")
+            with self.assertRaisesRegex(ConfigError, "base_ref"):
                 mutation.build_config(values, os.environ)
 
     def test_a_number_below_its_minimum_is_refused(self) -> None:
