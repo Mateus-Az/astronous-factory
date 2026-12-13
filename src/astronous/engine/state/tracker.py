@@ -127,23 +127,21 @@ class Tracker:
 
     def recover(self) -> tuple[list[Lost], list[Problem]]:
         """Call it after a crash or restart, before anything else acts."""
-        requests, problems = self._store.load_open()
+        requests, problems = self._load_open()
         alive = self._facts(requests.values()).alive
         lost: list[Lost] = []
         for request in requests.values():
-            found = [
-                Lost(request.id, role, request.stage, execution.session, execution.worktree)
-                for role, execution in request.executions.items()
-                if role in lost_roles(request, alive)
-            ]
-            if found:
-                self._update(request.id, lambda current: recover(current, self._facts([current])))
-                lost += found
+            if not lost_roles(request, alive):
+                continue
+            try:
+                lost += self._recover(request.id)
+            except StateError as error:
+                problems.append(Problem(request.id, str(error)))
         return lost, problems
 
     def reconcile(self) -> tuple[list[Change], list[Problem]]:
         """Bring every open request in line with Git: two Git processes per repository, more per change."""
-        requests, problems = self._store.load_open()
+        requests, problems = self._load_open()
         groups: dict[tuple[str, str], list[Request]] = {}
         for request in requests.values():
             groups.setdefault(self._names(request), []).append(request)
@@ -165,14 +163,29 @@ class Tracker:
     def queue(self) -> tuple[list[QueueItem], list[Problem]]:
         """Reconcile, then list every open request, oldest first."""
         _, problems = self.reconcile()
-        requests, unreadable = self._store.load_open()
+        requests, unreadable = self._load_open()
         dependencies = self._dependencies(requests.values())
         items = list_queue(self._settings, requests, dependencies, self._facts(requests.values()))
         return items, unreadable + [problem for problem in problems if problem not in unreadable]
 
+    def _recover(self, request_id: str) -> list[Lost]:
+        """Recover one request; return only what this call marked, so that no session is reopened twice."""
+        lost: list[Lost] = []
+
+        def change(current: Request) -> Request:
+            facts = self._facts([current])
+            roles = [(role, current.executions[role]) for role in lost_roles(current, facts.alive)]
+            lost[:] = [Lost(current.id, role, current.stage, it.session, it.worktree) for role, it in roles]
+            return recover(current, facts)
+
+        self._update(request_id, change)
+        return lost
+
     def _follow(self, request: Request, tips: Mapping[str, Tip]) -> list[Change]:
         def change(current: Request) -> Request:
-            if current.stage in self._settings.roles.terminal:
+            # `tips` is older than a commit that another writer stored meanwhile, so it says nothing about it.
+            is_newer = current.branch.commit != request.branch.commit
+            if is_newer or current.stage in self._settings.roles.terminal:
                 return current
             observed = self._refresh(current, tips)
             changed = observed.branch.commit != current.branch.commit
@@ -224,11 +237,36 @@ class Tracker:
         """Apply `change` to the newest record. It may run again if another writer gets there first."""
         for _ in range(MAX_ATTEMPTS):
             seen = self._store.load(request_id)
+            self._require_known_stage(seen)
             changed = change(seen)
             closed = changed.stage in self._settings.roles.terminal
-            if changed == seen or self._store.replace(seen, changed, closed=closed):
+            if changed == seen:
+                if closed:
+                    # A crash between writing the last record and moving its file leaves an ended request among the open.
+                    self._store.replace(seen, changed, closed=True)
+                return changed
+            if self._store.replace(seen, changed, closed=closed):
                 return changed
         raise StateError(f"request {request_id} changed {MAX_ATTEMPTS} times while being updated; try again")
+
+    def _load_open(self) -> tuple[dict[str, Request], list[Problem]]:
+        """Return the open requests this configuration can handle, and a problem for each of the others."""
+        loaded, problems = self._store.load_open()
+        requests = {}
+        for name, request in loaded.items():
+            try:
+                self._require_known_stage(request)
+                requests[name] = request
+            except StateError as error:
+                problems.append(Problem(name, str(error)))
+        return requests, problems
+
+    def _require_known_stage(self, request: Request) -> None:
+        if request.stage not in self._settings.stages:
+            raise StateError(
+                f"{request.id} is in stage {request.stage}, which the configuration does not have; "
+                "bring the stage back until the request leaves it"
+            )
 
     def _facts(self, requests: Iterable[Request]) -> Facts:
         handles = (

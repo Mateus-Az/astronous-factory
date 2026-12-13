@@ -84,8 +84,9 @@ def _hold(
     if blocker:
         return blocker.situation, blocker.reason
     failed = [item for item in request.executions.values() if item.status == ExecutionStatus.FAILED]
-    latest = max(failed, key=lambda item: item.retry_after, default=None)
-    if latest and latest.retry_after > facts.now:
+    latest = max(failed, key=lambda item: (item.retry_after, item.role), default=None)
+    # A wait longer than the longest one was set before the clock went back.
+    if latest and facts.now < latest.retry_after <= facts.now + settings.retry_delay_max_s:
         wait = round(latest.retry_after - facts.now)
         return Situation.RETRY_LATER, f"machine failure in {latest.role}: {latest.reason}; retry in {wait} s"
     return None

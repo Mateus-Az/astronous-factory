@@ -98,7 +98,9 @@ def recover(request: Request, facts: Facts) -> Request:
     executions = dict(request.executions)
     for role in lost:
         executions[role] = replace(executions[role], status=ExecutionStatus.LOST, handle="")
-    return replace(request, executions=executions, evidence_after=facts.now + FILE_CLOCK_LAG_S)
+    # The clock may have been set back since the stage began; what was already too old stays so.
+    cutoff = max(request.evidence_after, facts.now + FILE_CLOCK_LAG_S)
+    return replace(request, executions=executions, evidence_after=cutoff)
 
 
 def _require_working_stage(settings: Settings, request: Request) -> None:

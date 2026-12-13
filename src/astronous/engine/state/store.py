@@ -52,7 +52,12 @@ class RequestStore:
         """Return every open request, and the ones whose file is corrupt. Unchanged files are not parsed again."""
         requests: dict[str, Request] = {}
         problems: list[Problem] = []
-        for path in sorted((self._root / "open").glob("[!.]*.json")):
+        directory = self._root / "open"
+        paths = sorted(directory.glob("[!.]*.json"))
+        # Another process may have closed requests; what nobody opens again must not stay in memory.
+        for gone in {path for path in self._cache if path.parent == directory} - set(paths):
+            del self._cache[gone]
+        for path in paths:
             try:
                 requests[path.stem] = self._read(path)
             except FileNotFoundError:
@@ -111,8 +116,9 @@ class RequestStore:
         return request
 
     def _parse(self, path: Path) -> Request:
-        record = read_json(path)
-        if record is None:
+        absent = object()
+        record = read_json(path, absent)
+        if record is absent:
             raise FileNotFoundError(path)
         if not isinstance(record, Mapping) or record.get("id") != path.stem:
             raise StateError(f"{path} does not hold request {path.stem}; restore it from a backup")

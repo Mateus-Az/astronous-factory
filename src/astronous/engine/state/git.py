@@ -29,6 +29,20 @@ class Proof:
     """Commits outside the base, merge commits left out."""
 
 
+def _environment() -> dict[str, str]:
+    """Return an environment in which Git answers about the given clone, with its real history.
+
+    A variable such as `GIT_DIR`, set inside a hook, names another repository. Replacement objects and grafts live in the
+    clone, where an agent can write, and could present a branch as merged.
+    """
+    inherited = {
+        name: value
+        for name, value in os.environ.items()
+        if not name.startswith("GIT_") or name.startswith("GIT_CONFIG")
+    }
+    return {**inherited, "GIT_NO_REPLACE_OBJECTS": "1", "GIT_GRAFT_FILE": os.devnull}
+
+
 class Repository:
     """One local clone.
 
@@ -75,7 +89,7 @@ class Repository:
         if missing:
             return Proof(False, f"{missing} commit(s) missing from {base}", missing)
         if not self._is_ancestor(commit, base):
-            return self._prove_leftover_merges(base, commit)
+            return self._prove_leftover_merges(base, branch)
         if branch.work_commit and self._is_ancestor(branch.work_commit, base):
             return Proof(True, f"the commit is an ancestor of {base}")
         # A branch that only moved forward to the base is an ancestor too; merged work enters by the second parent.
@@ -85,10 +99,20 @@ class Repository:
             )
         return Proof(True, f"the commit is an ancestor of {base}")
 
-    def _prove_leftover_merges(self, base: str, commit: str) -> Proof:
-        if self._merge_changes_nothing(base, commit):
-            return Proof(True, f"every commit is in {base}; only empty merges are outside")
-        return Proof(False, f"a merge commit has content missing from {base}")
+    def _prove_leftover_merges(self, base: str, branch: Branch) -> Proof:
+        if not self._merge_changes_nothing(base, branch.commit):
+            return Proof(False, f"a merge commit has content missing from {base}")
+        if not self._has_own_work(base, branch):
+            return Proof(False, f"the branch only merged {base}; no work of its own was seen")
+        return Proof(True, f"every commit is in {base}; only empty merges are outside")
+
+    def _has_own_work(self, base: str, branch: Branch) -> bool:
+        """Tell whether the branch still holds work seen before, or has a commit that the base line does not."""
+        if branch.work_commit and self._is_ancestor(branch.work_commit, branch.commit):
+            return True
+        lines = ("--first-parent", "--exclude-first-parent-only", branch.commit, f"^{base}")
+        since = [f"^{branch.start_commit}"] if branch.start_commit else []
+        return bool(self._run("rev-list", "-1", "--no-merges", *lines, *since, "--"))
 
     def _merge_changes_nothing(self, base: str, commit: str) -> bool:
         objects = self._run("rev-parse", "--path-format=absolute", "--git-path", "objects")
@@ -124,9 +148,10 @@ class Repository:
             return subprocess.run(
                 ["git", "-C", str(self._path), *arguments],
                 capture_output=True,
-                text=True,
+                encoding="utf-8",
+                errors="surrogateescape",
                 timeout=TIMEOUT_S,
-                env={**os.environ, **(environment or {})},
+                env={**_environment(), **(environment or {})},
                 check=False,
             )
         except (OSError, subprocess.TimeoutExpired) as error:

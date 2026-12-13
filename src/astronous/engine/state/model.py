@@ -1,7 +1,7 @@
 """The values the rules work on: a request, its JSON form and the facts observed around it. Holds no rule."""
 
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from enum import StrEnum
 from typing import Any
 
@@ -91,6 +91,9 @@ class Facts:
     """Why a dependency keeps the request in the queue; empty when nothing does."""
 
 
+_Part = Request | Branch | Move | Execution
+
+
 def to_record(request: Request) -> dict[str, Any]:
     return asdict(request)
 
@@ -106,7 +109,7 @@ def from_record(record: Any) -> Request:
             role: Execution(**{**item, "status": ExecutionStatus(item["status"])})
             for role, item in record["executions"].items()
         }
-        return Request(
+        request = Request(
             **{
                 **record,
                 "branch": Branch(**record["branch"]),
@@ -115,5 +118,24 @@ def from_record(record: Any) -> Request:
                 "history": tuple(Move(**item) for item in record["history"]),
             }
         )
+        parts: tuple[_Part, ...] = (request, request.branch, *request.history, *executions.values())
+        for part in parts:
+            _require_types(part)
     except (AttributeError, KeyError, TypeError, ValueError) as error:
         raise StateError(f"the stored request is malformed: {error!r}; restore it from a backup") from error
+    return request
+
+
+def _require_types(record: _Part) -> None:
+    """Refuse a malformed field here, where one request is at fault, and not later in the middle of a cycle."""
+    for item in fields(record):
+        found = getattr(record, item.name)
+        if item.type in (str, int, float, bool) and not _fits(found, item.type):
+            raise TypeError(f"{item.name} cannot be {found!r}")
+
+
+def _fits(found: object, expected: object) -> bool:
+    """JSON writes a whole number without a fraction, and Python takes `true` for a number; only the first is fine."""
+    if expected is float and type(found) is int:
+        return True
+    return type(found) is expected

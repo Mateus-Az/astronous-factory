@@ -137,12 +137,18 @@ def _check_limits(values: Mapping[str, Any]) -> None:
     }
     for key, least in smallest.items():
         value = values[key]
-        if isinstance(value, bool) or not isinstance(value, int | float) or value < least:
+        # Written this way round because NaN is neither less nor more than anything.
+        if isinstance(value, bool) or not isinstance(value, int | float) or not value >= least:
             raise ConfigError(f"state.{key} must be a number, {least} or more")
 
 
 def _check_stages(stages: Mapping[str, Stage], roles: Roles) -> None:
-    _require_stages([getattr(roles, item.name) for item in fields(Roles)], stages, "roles")
+    played = [getattr(roles, item.name) for item in fields(Roles)]
+    _require_stages(played, stages, "roles")
+    if played.count(roles.done) > 1:
+        raise ConfigError(
+            f"state.roles: only proof from Git leads to {roles.done}; give every other role its own stage"
+        )
     for name, stage in stages.items():
         _require_stages(stage.next, stages, f"stages.{name}.next")
         if roles.done in stage.next:

@@ -7,14 +7,16 @@ move (the flow does), does not start or stop agents, and only reads Git.
 
 1. **Moves.** A request goes only to a stage listed in `next`. A return or a cancellation needs a reason.
 2. **Merged is proved.** No `next` can list the `done` stage. The branch must have no commit missing from the base, and work of its own:
-   a branch that was never used, or that only moved forward to the base, is not merged.
+   a branch that was never used, that only moved forward to the base, or that only merged the base into itself, is not merged.
 3. **Evidence.** The moves in `verdict_for` need a JSON verdict written after the stage began, about the current commit and round. Every
    execution of the stage must have finished. A new commit after the check sends the request back to `verification`.
 4. **Rework and machine failure are counted apart.** Past `max_reworks` returns, or `max_infrastructure_failures` failures in a row in one
    role, the request waits for a person. A machine failure counts no return; the wait before the next try doubles.
 5. **Recovery.** An execution whose worker is gone becomes `lost`, and files written before the recovery are drafts. `recover` returns the
-   session and worktree to reopen.
-6. **Open work.** Merged commits do not close a request that is still being built, or that was returned and not fixed.
+   session and worktree to reopen, once, even when two callers recover at the same time. `reconcile` finishes a close that a crash
+   interrupted, and leaves for the next call a request whose commit another writer changed meanwhile.
+6. **Open work.** Merged commits do not close a request that is still being built, or that was returned and not fixed. The commit that
+   was returned counts for nothing in the next round, even when it is merged later: the fix needs a new commit.
 
 A verdict is `{"commit": "…", "round": 1, "verdict": "APPROVE"}`; `"passed": true` may replace `verdict`. A batch result has
 `"commits": {"request-id": "…"}` instead of `commit` and `round`.
@@ -41,6 +43,9 @@ worker: a local process, or a lease held by another machine. `transitions`, `exe
 
 ## Limits
 
+- If the clock is set back, a stage entered before that refuses evidence until the clock catches up; the next stage starts clean.
+- A request in a stage that the configuration no longer has is reported and left as it is until the stage is back.
+- Replacement objects and grafts of the clone are ignored, so they cannot prove a merge.
 - A squashed or rebased merge reads as not merged. A commit reverted in the base still reads as merged.
 - Git is read from the local clone: fetch first. It needs Git 2.41 or newer. A stale clone errs towards "not merged".
 - Recovery also voids verdicts already finished in that stage.

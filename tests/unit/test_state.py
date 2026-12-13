@@ -22,7 +22,7 @@ from astronous.engine.state.executions import (
     recover,
     start_execution,
 )
-from astronous.engine.state.git import Repository
+from astronous.engine.state.git import Repository, Tip
 from astronous.engine.state.model import (
     Branch,
     Execution,
@@ -136,8 +136,24 @@ class TransitionTest(unittest.TestCase):
         request = Request("one", "check", MERGED)
         self.assertEqual(follow_git(settings, request, Facts(NOW)).stage, "shipped")
 
+    def test_blocked_request_may_still_be_escalated(self) -> None:
+        moved = move(request_in("queue"), "escalated", reason="dependency", blocker="two was cancelled")
+        self.assertEqual(moved.stage, "escalated")
+
 
 class EvidenceTest(unittest.TestCase):
+    def test_boolean_is_not_a_round_number(self) -> None:
+        self.refuse("round", verdict(round=True))
+
+    def test_recovery_cannot_move_the_evidence_cutoff_backwards(self) -> None:
+        running = Execution("checker", handle="gone")
+        request = request_in("gate", executions={"checker": running})
+        lost = recover(request, Facts(NOW - 20))
+        restarted = start_execution(SETTINGS, lost, running, Facts(NOW - 10, frozenset({"gone"})))
+        finished = finish_execution(SETTINGS, restarted, "checker", Facts(NOW + 1))
+        with self.assertRaisesRegex(StateError, "older"):
+            move(finished, "review", verdict(NOW - 5))
+
     def refuse(self, pattern: str, *evidence: Evidence, reason: str = "") -> None:
         with self.assertRaisesRegex(StateError, pattern):
             move(request_in("gate"), "review", *evidence, reason=reason)
@@ -350,6 +366,22 @@ class QueueTest(unittest.TestCase):
 
 
 class SettingsTest(unittest.TestCase):
+    def test_a_limit_that_is_not_a_number_is_refused(self) -> None:
+        self.refuse("max_parallel", {"max_parallel": float("nan")})
+
+    def test_automatic_roles_cannot_enter_done_without_git(self) -> None:
+        roles = {
+            "initial": "queue",
+            "verification": "gate",
+            "rework": "rework",
+            "escalation": "escalated",
+            "done": "main",
+            "cancelled": "cancelled",
+        }
+        for automatic in ("verification", "escalation"):
+            with self.subTest(automatic=automatic), self.assertRaises(ConfigError):
+                parse_settings({"roles": {**roles, automatic: "main"}})
+
     def refuse(self, pattern: str, overrides: object) -> None:
         with self.assertRaisesRegex(ConfigError, pattern):
             parse_settings(overrides)
@@ -394,6 +426,12 @@ class StoreTest(unittest.TestCase):
         request = move(request_in("build", depends_on=("two",)), "gate")
         request = replace(request, executions=executions)
         self.assertEqual(from_record(json.loads(json.dumps(to_record(request)))), request)
+
+    def test_null_record_is_reported_instead_of_disappearing(self) -> None:
+        self.store.create(request_in("queue"))
+        (self.root / "open/one.json").write_text("null")
+        _, problems = self.store.load_open()
+        self.assertEqual([item.id for item in problems], ["one"])
 
     def test_stale_writer_is_told_to_read_again(self) -> None:
         seen = request_in("queue")
@@ -474,6 +512,21 @@ class RepositoryTestCase(unittest.TestCase):
 
 
 class ProofTest(RepositoryTestCase):
+    def test_force_replaced_work_cannot_prove_a_base_only_merge(self) -> None:
+        start = self.git("rev-parse", "main")
+        discarded = self.commit(self.branch("one"), "old.txt")
+        self.commit("main", "other.txt")
+        self.git("branch", "-f", "one", start)
+        self.merge("main", into="one")
+        self.assertFalse(self.prove("one", start_commit=start, work_commit=discarded)[0])
+
+    def test_a_branch_that_only_merged_the_base_has_no_work(self) -> None:
+        start = self.git("rev-parse", "main")
+        self.branch("one")
+        self.commit("main", "other.txt")
+        self.merge("main", into="one")
+        self.assertFalse(self.prove("one", start_commit=start)[0])
+
     def prove(self, branch: str, **known: str) -> tuple[bool, str]:
         commit = self.git("rev-parse", branch)
         proof = Repository(self.clone).prove("main", Branch(branch, commit, **known))
@@ -542,6 +595,73 @@ class TrackerTest(RepositoryTestCase):
             self.tracker.move(name, Order(stage))
         commit = self.git("rev-parse", name)
         self.tracker.move(name, Order("review", evidence=(verdict(commit=commit),)))
+
+    def test_reconcile_finishes_a_close_that_was_interrupted(self) -> None:
+        self.create("one")
+        rename = Path.replace
+
+        def interrupt(path: Path, target: Path) -> Path:
+            if target.parent.name == "closed":
+                raise KeyboardInterrupt
+            return rename(path, target)
+
+        with mock.patch.object(Path, "replace", interrupt), self.assertRaises(KeyboardInterrupt):
+            self.tracker.move("one", Order("cancelled", "withdrawn"))
+        self.store = RequestStore(self.root / "requests")
+        self.assertEqual(self.new_tracker().reconcile(), ([], []))
+        self.assertEqual(self.stage("one"), "cancelled")
+        self.assertEqual(self.store.load_open(), ({}, []))
+
+    def test_late_merge_of_returned_commit_does_not_close_the_fix(self) -> None:
+        self.create("one")
+        self.commit("one", "one.txt")
+        self.to_review("one")
+        self.tracker.move("one", Order("rework", "fix the result"))
+        self.tracker.move("one", Order("build"))
+        self.merge("one")
+        self.tracker.move("one", Order("gate"))
+        self.assertEqual(self.tracker.reconcile(), ([], []))
+        self.assertEqual(self.stage("one"), "gate")
+        self.commit("one", "one.txt", "fixed")
+        self.merge("one")
+        self.tracker.reconcile()
+        self.assertEqual(self.stage("one"), "main")
+
+    def test_stale_reconciler_cannot_close_newer_delivery(self) -> None:
+        self.create("one")
+        self.commit("one", "one.txt")
+        self.tracker.move("one", Order("build"))
+        self.merge("one")
+        writer = Tracker(self.settings, RequestStore(self.root / "requests"), lambda: NOW, lambda _: False)
+        original = Repository.tips
+
+        def after_snapshot(repository: Repository, base: str, branch: str = "") -> dict[str, Tip]:
+            tips = original(repository, base, branch)
+            if not branch:
+                self.commit("one", "one.txt", "still outside")
+                writer.move("one", Order("gate"))
+            return tips
+
+        with mock.patch.object(Repository, "tips", after_snapshot):
+            self.tracker.reconcile()
+        current = self.store.load("one")
+        self.assertEqual((current.stage, current.branch.commit), ("gate", self.git("rev-parse", "one")))
+
+    def test_concurrent_recovery_returns_a_session_once(self) -> None:
+        self.create("one")
+        self.tracker.move("one", Order("build"))
+        self.alive.add("h")
+        self.tracker.start("one", Execution("builder", handle="h", session="s"))
+        self.alive.clear()
+        other = Tracker(self.settings, RequestStore(self.root / "requests"), lambda: NOW, lambda _: False)
+        save = self.store.replace
+
+        def race(seen: Request, changed: Request, *, closed: bool) -> bool:
+            self.assertEqual(len(other.recover()[0]), 1)
+            return save(seen, changed, closed=closed)
+
+        with mock.patch.object(self.store, "replace", race):
+            self.assertEqual(self.tracker.recover(), ([], []))
 
     def test_reconcile_closes_a_request_only_after_the_real_merge(self) -> None:
         self.create("one")

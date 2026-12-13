@@ -18,6 +18,10 @@ from astronous.engine.state.model import Facts, Move, Request
 from astronous.engine.state.settings import Settings
 
 
+class StaleOrderError(StateError):
+    """Somebody else changed the request after the move was decided."""
+
+
 @dataclass(frozen=True)
 class Order:
     """A move somebody asks for."""
@@ -25,14 +29,20 @@ class Order:
     to: str
     reason: str = ""
     evidence: tuple[Evidence, ...] = ()
+    entry: int | None = None
+    """The stay it was decided in, counted from 1; None when a person asks for the move."""
+    commit: str | None = None
+    """The commit it was decided about; None when a person asks for the move."""
 
 
 def transition(settings: Settings, request: Request, order: Order, facts: Facts) -> Request:
     """Return the request after the move.
 
     Raises:
+        StaleOrderError: The request is no longer in the stay, or at the commit, the order is about.
         StateError: The move is not allowed, lacks proof, or an execution may still change its result.
     """
+    _require_unchanged(request, order, facts)
     if request.stage in settings.roles.terminal:
         raise StateError(f"{request.id} already ended in {request.stage}")
     if order.to == settings.roles.done:
@@ -88,8 +98,9 @@ def enter(settings: Settings, request: Request, order: Order, now: float) -> Req
     new_round = request.stage in (roles.rework, roles.escalation) and (
         settings.stages[order.to].before_delivery
     )
-    if new_round or order.to == roles.rework:
-        request = _discount_merged_work(request)
+    # A returned version may still be merged later, by a batch on its way; it must not pass for the fix.
+    if order.to == roles.rework or (new_round and not request.branch.ahead):
+        request = _restart_round(request)
     move = Move(request.stage, order.to, now, order.reason, request.branch.commit)
     return replace(
         request,
@@ -111,10 +122,10 @@ def _limit_reworks(settings: Settings, request: Request, order: Order) -> Order:
     return Order(settings.roles.escalation, reason)
 
 
-def _discount_merged_work(request: Request) -> Request:
-    """Move the start of the round, so that what is already merged does not prove the next round."""
+def _restart_round(request: Request) -> Request:
+    """Move the start of the round, so that what exists now does not prove the next round."""
     branch = request.branch
-    if not branch.commit or branch.ahead:
+    if not branch.commit:
         return request
     reason = "no commit since the round started"
     branch = replace(branch, start_commit=branch.commit, work_commit="", merged=False, merge_reason=reason)
@@ -131,6 +142,14 @@ def _close_by_hand(settings: Settings, request: Request, order: Order, facts: Fa
         raise StateError(f"{request.id}: the branch is merged, but the work of this round is not finished")
     reason = order.reason or request.branch.merge_reason
     return enter(settings, request, Order(order.to, reason), facts.now)
+
+
+def _require_unchanged(request: Request, order: Order, facts: Facts) -> None:
+    if order.entry is not None and order.entry != len(request.history) + 1:
+        raise StaleOrderError(f"{request.id} changed stage after this move was decided")
+    # A commit seen only now is no reason to hold a cancellation; the rules below judge it.
+    if order.commit is not None and order.commit != request.branch.commit and not facts.commit_changed:
+        raise StaleOrderError(f"{request.id} changed commit after this move was decided")
 
 
 def _require_allowed(settings: Settings, request: Request, order: Order) -> None:
@@ -153,7 +172,8 @@ def _require_quiet(settings: Settings, request: Request, order: Order, facts: Fa
 
 
 def _require_ready(settings: Settings, request: Request, order: Order, facts: Facts) -> None:
-    if request.stage == settings.roles.initial and order.to != settings.roles.cancelled and facts.blocker:
+    starts = order.to not in (settings.roles.cancelled, settings.roles.escalation)
+    if request.stage == settings.roles.initial and starts and facts.blocker:
         raise StateError(f"{request.id} is blocked: {facts.blocker}")
     source, target = settings.stages[request.stage], settings.stages[order.to]
     if facts.commit_changed and source.bound_to_commit and target.bound_to_commit:

@@ -39,7 +39,7 @@ def require_accepted_verdict(
 def _parse(evidence: Evidence) -> Mapping[str, Any]:
     try:
         verdict = json.loads(evidence.text)
-    except ValueError as error:
+    except (ValueError, RecursionError) as error:
         raise StateError(f"{evidence.name} is not a JSON verdict ({error}); was it cut short?") from error
     if not isinstance(verdict, dict):
         raise StateError(f"{evidence.name} is not a JSON verdict: it must be an object")
@@ -51,7 +51,8 @@ def _require_same_work(request: Request, name: str, verdict: Mapping[str, Any]) 
         commit = verdict["commits"].get(request.id)
     else:
         commit = verdict.get("commit")
-        if verdict.get("round") != request.round:
+        # `True == 1` in Python, and a flag is not a round.
+        if type(verdict.get("round")) is not int or verdict["round"] != request.round:
             raise StateError(
                 f"{name} is about round {verdict.get('round')}; {request.id} is in round {request.round}"
             )
@@ -66,7 +67,11 @@ def _require_favorable(settings: Settings, name: str, verdict: Mapping[str, Any]
         raise StateError(f"{name} has neither `passed` nor `verdict`")
     if verdict.get("passed", True) is not True:
         raise StateError(f"{name} says the check did not pass")
-    if "verdict" not in verdict or verdict["verdict"] in settings.accepted_verdicts:
+    if "verdict" not in verdict:
+        return
+    if not isinstance(verdict["verdict"], str):
+        raise StateError(f"{name} has a `verdict` that is not text")
+    if verdict["verdict"] in settings.accepted_verdicts:
         return
     if verdict["verdict"] not in settings.accepted_with_reason:
         raise StateError(f"{name} has the verdict {verdict['verdict']}, which does not allow this move")
