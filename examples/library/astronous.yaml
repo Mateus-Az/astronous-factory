@@ -34,5 +34,5 @@ gates:
 projects:
   date-library:
     repository: ssh://git.example/date-library.git
-    limits: {agents: 4}
+    limits: {agents: 4} # also how many requests may be open; `open_requests: 6` would start more before the first ones end
     gates: {gate: check, tests: versions, evidence: benchmark}

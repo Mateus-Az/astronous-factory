@@ -82,6 +82,7 @@ def make_configuration(folder: Path, **changes: Any) -> Configuration:
                 gates,
                 1,
                 30,
+                30,
                 ("code",),
             )
         },

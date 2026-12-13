@@ -11,17 +11,18 @@ from collections import deque
 
 from astronous.coordinator.capacity import Pools
 from astronous.coordinator.fairness import Candidate
-from astronous.coordinator.rows import SubjectRow
+from astronous.coordinator.rows import SubjectRow, select_open_requests
 from astronous.coordinator.snapshot import RecentWork
 from astronous.coordinator.store import Change
 from astronous.coordinator.waiting import Waiter, WaitingList
 from astronous.engine.actions import Action, ActionKind
 from astronous.engine.facts import LIMIT, OFFERS
 from astronous.engine.schedule import Schedule
-from astronous.engine.situation import AREA
+from astronous.engine.situation import AREA, OPEN_REQUESTS
 from astronous.engine.subjects import Subject
 
 _PLACES = (f"{OFFERS}/", f"{LIMIT}/")
+_POOLS = (f"{OFFERS}/", f"{LIMIT}/{OPEN_REQUESTS}")
 
 
 class Memory:
@@ -36,9 +37,11 @@ class Memory:
         self._news = threading.Event()
 
     def rebuild(self, connection: sqlite3.Connection) -> None:
-        """Fill the pools from the open jobs and make every open subject due once."""
+        """Fill the pools from the open jobs and requests, and make every open subject due once."""
         for row in connection.execute("SELECT key, uses FROM jobs WHERE status IN ('queued', 'leased')"):
             self.pools.take(row["key"], json.loads(row["uses"]))
+        for request, holds in select_open_requests(connection).items():
+            self.pools.take(request, holds)
         self._schedule.add(
             [row["id"] for row in connection.execute("SELECT id FROM subjects WHERE ended = 0 ORDER BY id")]
         )
@@ -90,8 +93,8 @@ class Memory:
             areas = frozenset(
                 key.removeprefix(f"{LIMIT}/") for key in places if key.startswith(f"{LIMIT}/{AREA}")
             )
-            offers = frozenset(key for key in places if key.startswith(f"{OFFERS}/"))
-            self.waiting.add(Waiter(candidate, offers, areas))
+            pools = frozenset(key for key in places if key.startswith(_POOLS))
+            self.waiting.add(Waiter(candidate, pools, areas))
 
     def park(self, subject: str, until: float) -> None:
         """Leave a subject alone until a time, whatever happens to it."""

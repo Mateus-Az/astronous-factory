@@ -57,6 +57,17 @@ class ScheduleTest(unittest.TestCase):
         self.schedule.taken({"machine:machine-a": 1})
         self.assertEqual(self.schedule.due(0, 500), ())
 
+    def test_open_request_that_ended_and_a_raised_limit_wake_the_first_new_one(self) -> None:
+        limit = "limit/open_requests:web-shop"
+        for wake in (
+            lambda: self.schedule.freed({"open_requests:web-shop": 1}),
+            lambda: self.schedule.changed([limit]),
+        ):
+            for number in range(25):
+                self.schedule.wait(*wait_for(number, "offers/builder/web-shop/ui", limit))
+            wake()
+            self.assertEqual(self.schedule.due(0, 500)[0], "request/r-00000")
+
     def test_clock_set_back_wakes_who_waits_for_a_time(self) -> None:
         self.schedule.due(1000, 500)
         self.schedule.wait(*wait_for(1, check_at=1030))

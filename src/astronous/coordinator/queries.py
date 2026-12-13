@@ -10,7 +10,7 @@ from astronous.coordinator.errors import not_found
 from astronous.coordinator.held_groups import held_reasons
 from astronous.coordinator.jobs import UNTIL_A_PERSON
 from astronous.coordinator.rows import BATCH, REQUEST, SubjectRow
-from astronous.engine.situation import AREA, UNDECLARED
+from astronous.engine.situation import AREA, OPEN_REQUESTS, UNDECLARED
 from astronous.routing.usage import AccountForecast
 
 PAGE = 100
@@ -36,7 +36,19 @@ def list_requests(connection: sqlite3.Connection, project: str, stage: str, afte
 
 def _reasons(connection: sqlite3.Connection, rows: list[SubjectRow]) -> dict[str, str]:
     """Return what keeps requests waiting that their stored reason does not say."""
-    return {**_area_waits(connection, rows), **held_reasons(connection, rows)}
+    return {
+        **_open_request_waits(connection, rows),
+        **_area_waits(connection, rows),
+        **held_reasons(connection, rows),
+    }
+
+
+def _open_request_waits(connection: sqlite3.Connection, rows: list[SubjectRow]) -> dict[str, str]:
+    """Return the last answer to the requests that their project may not open yet."""
+    reasons = {row.id: (row.project, _last_reason(connection, row.id)) for row in rows if not row.commit}
+    return {
+        name: reason for name, (project, reason) in reasons.items() if f"{OPEN_REQUESTS}{project} " in reason
+    }
 
 
 def _area_waits(connection: sqlite3.Connection, rows: list[SubjectRow]) -> dict[str, str]:

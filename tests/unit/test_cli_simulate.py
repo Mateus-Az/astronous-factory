@@ -28,6 +28,26 @@ class SimulateTest(CommandTest):
                 expected = ["tests", "evidence", "approval", "merge", "main"]
                 self.assertEqual(self.path_of(answer, "batch/b-1"), expected)
 
+    def test_next_request_starts_only_when_an_open_one_reached_main(self) -> None:
+        text = example("library").replace(
+            "    limits: {agents: 4} # also", "    limits: {agents: 4, open_requests: 1} # also"
+        )
+        make_home(self.home, text)
+        answer = self.simulate("date-library", "--requests", "2")
+        steps = [
+            (item["subject"], item["to"]) for item in answer["decisions"] if item["to"] in ("build", "main")
+        ]
+        requests = [step for step in steps if step[0].startswith("request/")]
+        self.assertEqual(
+            requests,
+            [
+                ("request/r-1", "build"),
+                ("request/r-1", "main"),
+                ("request/r-2", "build"),
+                ("request/r-2", "main"),
+            ],
+        )
+
     def test_step_after_the_merge_shows_in_the_path_of_the_batch(self) -> None:
         text = example("library").replace("gates: {gate: check,", "gates: {gate: check, after: check,")
         make_home(self.home, text)

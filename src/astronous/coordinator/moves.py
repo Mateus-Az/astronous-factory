@@ -132,6 +132,7 @@ def _store(
     change.due.add(row.id)
     if ended:
         change.facts.add(f"{row.id}/ended")
+        change.released.append(row.id)
 
 
 def _store_record(change: Change, row: SubjectRow, commit: str, record: Mapping[str, Any]) -> None:

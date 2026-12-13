@@ -79,7 +79,8 @@ def describe(size: Size, start: list[str], repository: str, environment: dict[st
                 "repository": repository.format(project=name),
                 "flow": "quick",
                 "gates": {"gate": "check", "tests": "check", "evidence": "pictures"},
-                "limits": {"agents": -(-places // size.projects)},
+                # What is measured is many agents at once, so nothing else may hold a start back.
+                "limits": {"agents": -(-places // size.projects), "open_requests": size.requests},
             }
             for name in names("project", size.projects)
         },

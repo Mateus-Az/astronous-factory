@@ -9,7 +9,8 @@ from typing import Any
 from astronous.engine.actions import ActionKind
 from astronous.engine.facts import Fact, FactStatus
 from astronous.engine.flow import WATCHING
-from astronous.engine.subjects import Subject, Work, WorkStatus
+from astronous.engine.situation import OPEN_REQUESTS
+from astronous.engine.subjects import BUILDER_SLOT, Subject, Work, WorkStatus
 
 REQUEST = "request"
 NUMBER = "number"
@@ -27,6 +28,10 @@ _NOT_THE_PLACE = frozenset({"stopped", "invalid_output", "silence", "timeout"})
 the engine prefers an offer that was not tried."""
 _NOT_STARTED = "launch"
 """Cause of a job that its machine could not start."""
+_KEEPS_OPEN = (
+    f"slot = '{BUILDER_SLOT}' AND (status IN {OPEN} OR (started_at > 0 AND cause <> '{_NOT_STARTED}'))"
+)
+"""Jobs that make their request count as open: an ordered builder too, or its place would be given away."""
 _STATUS = {
     "queued": WorkStatus.OPEN,
     "leased": WorkStatus.OPEN,
@@ -180,6 +185,21 @@ def select_jobs(connection: sqlite3.Connection, subjects: Sequence[str]) -> dict
     for row in select_in(connection, query, subjects):
         found[row["subject"]].append(row)
     return found
+
+
+def is_open(connection: sqlite3.Connection, request: str) -> bool:
+    query = f"SELECT 1 FROM jobs WHERE subject = ? AND {_KEEPS_OPEN}"
+    return connection.execute(query, (request,)).fetchone() is not None
+
+
+def select_open_requests(connection: sqlite3.Connection) -> dict[str, dict[str, int]]:
+    """Return each request that started and did not end, with the place it holds."""
+    query = (
+        "SELECT id, project FROM subjects WHERE ended = 0 AND kind = ? AND EXISTS "
+        f"(SELECT 1 FROM jobs WHERE subject = subjects.id AND {_KEEPS_OPEN})"
+    )
+    rows = connection.execute(query, (REQUEST,))
+    return {row["id"]: {f"{OPEN_REQUESTS}{row['project']}": 1} for row in rows}
 
 
 def select_facts(connection: sqlite3.Connection, keys: Sequence[str]) -> dict[str, Fact]:

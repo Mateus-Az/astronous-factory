@@ -59,6 +59,16 @@ class WaitingListTest(unittest.TestCase):
         waiting.reopen()
         self.assertIn("project-0/0000", waiting.take(100, {}, make_places(1)))
 
+    def test_queue_that_also_needs_a_limit_is_asked_only_when_both_have_room(self) -> None:
+        pools = frozenset({"offers/builder/web-shop", "limit/open_requests:web-shop"})
+        for in_use, expected in ((1, []), (0, ["r-0", "r-1"])):
+            waiting = WaitingList()
+            for number in range(9):
+                waiting.add(Waiter(Candidate(f"r-{number}", "web-shop", float(number)), pools))
+            waiting.reopen()
+            places = make_places(1, {"open_requests:web-shop": in_use})
+            self.assertEqual(waiting.take(100, {}, places), expected)
+
     def test_subject_that_waits_again_is_asked_once(self) -> None:
         waiting = make_list(1, 1)
         candidate = Candidate("project-0/0000", "project-0", 0.0)

@@ -23,6 +23,8 @@ from astronous.engine.subjects import Subject
 
 AREA = "area:"
 UNDECLARED = "undeclared"
+OPEN_REQUESTS = "open_requests:"
+"""Requests of a project that started and did not end. Each keeps its place between two agents."""
 
 
 @dataclass

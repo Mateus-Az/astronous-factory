@@ -401,6 +401,47 @@ class CapacityTest(unittest.TestCase):
         self.assertEqual(decide_queue(queued(1), failed, reserved=one_place)[0].subject, "request/r-1")
 
 
+class OpenRequestsTest(unittest.TestCase):
+    LIMIT = "limit/open_requests:web-shop"
+
+    def starts(self, *items: Subject, limit: int = 1, **state: Any) -> tuple[list[str], list[Action]]:
+        places = {name: Fact(9, observed_at=NOW) for name in PLACES if name.startswith("limit/")}
+        facts = {**places, self.LIMIT: Fact(limit, observed_at=NOW)}
+        actions = decide_queue(*items, facts=facts, **state)
+        waits = [action for action in actions if action.kind is ActionKind.WAIT]
+        return [action.subject for action in actions if action not in waits], waits
+
+    def test_one_decision_opens_no_more_than_the_limit(self) -> None:
+        started, waits = self.starts(*(queued(number) for number in range(1, 5)), limit=2)
+        self.assertEqual(started, ["request/r-1", "request/r-2"])
+        self.assertIn("open_requests:web-shop is full (2)", waits[0].reason)
+        self.assertIn(self.LIMIT, waits[0].wake_on)
+
+    def test_open_requests_of_before_are_counted(self) -> None:
+        self.assertEqual(self.starts(queued(1), reserved={"open_requests:web-shop": 1})[0], [])
+
+    def test_started_request_is_never_blocked_and_takes_no_place(self) -> None:
+        items = (queued(1), returned(2), returned(3))
+        started, _ = self.starts(*items, reserved={"open_requests:web-shop": 5})
+        self.assertEqual(started, ["request/r-2", "request/r-3"])
+        self.assertEqual(self.starts(queued(1), returned(2))[0], ["request/r-2", "request/r-1"])
+
+    def test_start_that_never_ran_still_needs_a_place(self) -> None:
+        failed = returned(1, has_started=False, reason="launch")
+        self.assertEqual(self.starts(failed, reserved={"open_requests:web-shop": 1})[0], [])
+
+    def test_without_the_limit_a_recorded_decision_is_the_same_as_before(self) -> None:
+        (action,) = decide_queue(queued(1))
+        self.assertNotIn("holds", action.arguments)
+
+    def test_reviewer_needs_no_place_among_the_open_requests(self) -> None:
+        facts = PLACES | {self.LIMIT: Fact(0, observed_at=NOW)}
+        item = subject("review")
+        known = facts | facts_about(item, gate_result="passed", review_missing=["code"])
+        (action,) = decide(FLOW, State((item,)), known, NOW)
+        self.assertEqual(action.arguments["job"], "reviewer")
+
+
 class FailureEventTest(unittest.TestCase):
     def test_incomplete_evidence_is_taken_again_and_never_shown_for_approval(self) -> None:
         # The job reports no result when a declared variant is missing, so the fact stays absent.

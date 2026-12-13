@@ -19,9 +19,9 @@ class Change:
     connection: sqlite3.Connection
     now: float
     taken: dict[str, Mapping[str, int]] = field(default_factory=dict)
-    """Job to what it uses from now on."""
+    """Job or request to what it uses from now on."""
     released: list[str] = field(default_factory=list)
-    """Jobs that ended and gave back what they used."""
+    """Jobs and requests that ended, or never started, and gave back what they used."""
     facts: set[str] = field(default_factory=set)
     """Keys of the facts that changed; whoever waits for them is looked at again."""
     due: set[str] = field(default_factory=set)

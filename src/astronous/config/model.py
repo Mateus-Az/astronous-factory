@@ -111,6 +111,8 @@ class Project:
     """Flow job (`gate`, `tests`, `evidence`) to the name of its gate."""
     weight: int
     agents: int
+    open_requests: int
+    """Requests that may have started and not ended."""
     reviewers: tuple[str, ...] = ()
     profiles: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     """Profile to the file areas it covers."""

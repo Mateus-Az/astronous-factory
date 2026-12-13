@@ -1,6 +1,7 @@
 """How much of each resource may be in use, and how much is. Reads no table and chooses nothing.
 
-Resources are names: `factory`, `project:<id>`, `provider:<id>`, `account:<id>` and `machine:<id>/<resource>`.
+Resources are names: `factory`, `project:<id>`, `open_requests:<project>`, `provider:<id>`, `account:<id>` and
+`machine:<id>/<resource>`.
 """
 
 from collections import Counter
@@ -9,6 +10,7 @@ from dataclasses import dataclass, field
 from threading import Lock
 
 from astronous.config.model import HOLD_ALL, Configuration, Machine
+from astronous.engine.situation import OPEN_REQUESTS
 from astronous.routing.usage import AccountForecast
 
 READINGS_BEFORE_DOUBT = 3
@@ -18,7 +20,7 @@ FACTORY = "factory"
 
 
 class Pools:
-    """What the open jobs use. Kept by job, so that taking or releasing twice changes nothing."""
+    """What the open jobs and requests use. Kept by the key of each, so that taking or releasing twice changes nothing."""
 
     def __init__(self) -> None:
         self._lock = Lock()
@@ -138,6 +140,7 @@ def all_limits(fleet: Fleet) -> dict[str, Limit]:
         pause = fleet.paused_projects.get(project.name)
         closed = f"paused: {pause}" if pause else "" if project.enabled else "it is not enabled"
         limits[f"project:{project.name}"] = Limit(0 if closed else project.agents, closed)
+        limits[f"{OPEN_REQUESTS}{project.name}"] = Limit(project.open_requests)
     for provider in configuration.providers.values():
         limits[f"provider:{provider.name}"] = Limit(provider.agents)
     for account in configuration.accounts.values():
