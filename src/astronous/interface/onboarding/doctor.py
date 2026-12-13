@@ -3,14 +3,18 @@
 It never reads a credential: a login is "the account's folder exists and is not empty", nothing more.
 """
 
+import shlex
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
+from astronous.adapters import allows
 from astronous.common.errors import ConfigError
 from astronous.common.files import read_yaml
+from astronous.common.paths import own_command
 from astronous.interface.onboarding.host import Host
+from astronous.knowledge.rulebook import agent_command
 
 Status = Literal["ok", "warn", "fail"]
 MIN_PYTHON = (3, 11)
@@ -39,6 +43,7 @@ class Setup:
     account_homes: tuple[tuple[str, Path], ...] = ()
     port: int = DEFAULT_PORT
     present: bool = False
+    allow_lists: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
 
 def read_setup(config: Path) -> Setup:
@@ -57,6 +62,7 @@ def read_setup(config: Path) -> Setup:
         account_homes=_homes(raw.get("accounts")),
         port=_listen_port(raw.get("factory")),
         present=True,
+        allow_lists=_allow_lists(raw.get("adapters")),
     )
 
 
@@ -68,6 +74,17 @@ def _programs(adapters: Any) -> tuple[str, ...]:
         for spec in adapters.values()
         if isinstance(spec, dict) and isinstance(spec.get("start"), list) and spec["start"]
     }
+    return tuple(sorted(found))
+
+
+def _allow_lists(adapters: Any) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    if not isinstance(adapters, dict):
+        return ()
+    found = [
+        (str(name), tuple(str(entry).strip() for entry in spec["allowed_commands"]))
+        for name, spec in adapters.items()
+        if isinstance(spec, dict) and isinstance(spec.get("allowed_commands"), list)
+    ]
     return tuple(sorted(found))
 
 
@@ -98,6 +115,7 @@ def run_doctor(host: Host, home: Path, config: Path, known_programs: tuple[str, 
         _git(host),
         *_agent_programs(host, setup, known_programs),
         *_logins(host, setup),
+        *(_read_commands(name, entries, home) for name, entries in setup.allow_lists),
         _disk(host, home),
         _clock(host, home),
         _port(host, setup),
@@ -183,6 +201,25 @@ def _login(host: Host, name: str, path: Path) -> Check:
         "fail",
         f"{path} {reason}, so account {name} is not logged in",
         f"log in with the agent program using home {path}, or set enabled: false",
+    )
+
+
+def _read_commands(adapter: str, entries: tuple[str, ...], home: Path) -> Check:
+    needed = (
+        shlex.join((*agent_command(home), "read")),
+        shlex.join((*own_command("knowledge.messaging"), "--root")),
+    )
+    missing = [command for command in needed if not allows(entries, command)]
+    label = f"commands:{adapter}"
+    if not missing:
+        return Check(label, "ok", "its agents may read skills and messages")
+    return Check(
+        label,
+        "warn",
+        "allowed_commands blocks the read commands, so skills and messages reach its agents as plain files, "
+        "without skill scripts or read receipts",
+        f"allow in the agent program and add to adapters.{adapter}.allowed_commands: "
+        + " AND ".join(f"`{command}`" for command in missing),
     )
 
 

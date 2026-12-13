@@ -3,19 +3,22 @@
 import json
 import logging
 import os
+import shlex
 import shutil
 import subprocess
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from astronous.adapters import Assignment, Cause, InputMode, Observation
+from astronous.adapters import Assignment, Cause, InputMode, Observation, allows
 from astronous.common.errors import AdapterError, AstronousError
-from astronous.knowledge.rulebook import Request
+from astronous.common.paths import own_command
+from astronous.knowledge.rulebook import Request, agent_command
 from astronous.quality.roles import Expectations, validate_output
 from astronous.worker.context import JobContext, run
 from astronous.worker.copies import Place
 from astronous.worker.isolation import Enforced, Grants, own_program, read_enforced, sandboxed
+from astronous.worker.mailbox import open_plain
 from astronous.worker.model import Outcome, answered, failed
 from astronous.worker.pack import pack_for
 from astronous.worker.prompt import (
@@ -99,7 +102,7 @@ def _prepare(context: JobContext) -> Assignment:
     if context.settings.sandbox:
         environment |= context.repository.identity()
     grants = _grants(context, account_home, place, tuple(environment))
-    material = Material(context.path, reads_messages=_reads_messages(context, tree.resolve(), grants))
+    material = _channels(context, tree.resolve(), grants)
     return Assignment(
         directory=tree.resolve(),
         input=_prompt(context, tree, material, has_conversation=bool(session)) + _not_prepared(place),
@@ -111,6 +114,21 @@ def _prepare(context: JobContext) -> Assignment:
         wrap=(*context.settings.wrap, *_sandbox(context, grants, _REPORT)),
         environment=environment,
     )
+
+
+def _channels(context: JobContext, tree: Path, grants: Grants) -> Material:
+    """Say how this agent reads messages and skills: with a command, or as files when its program refuses that."""
+    skills = not _may_run(context, (*agent_command(context.tools.home), "read"))
+    if _may_run(context, (*own_command("knowledge.messaging"), "--root")):
+        return Material(
+            context.path, reads_messages=_reads_messages(context, tree, grants), skill_files=skills
+        )
+    plain = str(open_plain(context.path / MESSAGES))
+    return Material(context.path, reads_messages=False, message_files=plain, skill_files=skills)
+
+
+def _may_run(context: JobContext, command: tuple[str, ...]) -> bool:
+    return allows(context.settings.adapters[context.job.adapter].allowed_commands, shlex.join(command))
 
 
 def _reads_messages(context: JobContext, tree: Path, grants: Grants) -> bool:
@@ -143,7 +161,7 @@ def _prompt(context: JobContext, tree: Path, material: Material, *, has_conversa
     material = replace(
         material,
         pack=pack_for(context, tree.resolve() if reads_tree else None),
-        orders=_owner_rules(context, tree),
+        orders=_owner_rules(context, tree, skill_files=material.skill_files),
     )
     if _is_reviewer(context) and job.place.expected_base:
         material = _with_diff(context, material)
@@ -189,7 +207,7 @@ def _sandbox(context: JobContext, grants: Grants, report: str) -> tuple[str, ...
     return sandboxed(context, role, context.path / report, grants)
 
 
-def _owner_rules(context: JobContext, tree: Path) -> str:
+def _owner_rules(context: JobContext, tree: Path, *, skill_files: bool) -> str:
     """Return the rules and skills a person wrote for this work. They are orders, so they are not quoted as data."""
     job = context.job
     request = Request(
@@ -199,7 +217,11 @@ def _owner_rules(context: JobContext, tree: Path) -> str:
         paths=tuple(str(area) for area in job.input.get("areas") or ()),
         provider=job.provider,
     )
-    text = context.tools.owner.text_for(request, tree.resolve())
+    owner, into = context.tools.owner, (context.path / OUTBOX / "skills").resolve()
+    if skill_files:
+        text = owner.text_with_files(request, tree.resolve(), into)
+    else:
+        text = owner.text_for(request, tree.resolve())
     return f"\n{text}" if text else ""
 
 

@@ -5,6 +5,7 @@ The only file here that knows `guard`, `secrets_gate` and `precheck`. Everything
 
 import os
 import shlex
+import shutil
 import sys
 from collections.abc import Mapping
 from dataclasses import replace
@@ -15,12 +16,12 @@ from typing import Any
 
 from astronous.common.clock import Clock, system_clock
 from astronous.common.errors import ConfigError
-from astronous.common.files import read_yaml
+from astronous.common.files import read_yaml, write_text
 from astronous.common.paths import config_path
 from astronous.knowledge.rulebook.change import MAX_FILE_BYTES, Change, read_content
 from astronous.knowledge.rulebook.enforce import Report, Runner, check_change
 from astronous.knowledge.rulebook.library import Rulebook
-from astronous.knowledge.rulebook.model import Book, Problem
+from astronous.knowledge.rulebook.model import Book, Problem, Skill
 from astronous.knowledge.rulebook.render import Rendering, render
 from astronous.knowledge.rulebook.select import Request, Selection, select
 from astronous.knowledge.rulebook.service import with_project_rules
@@ -139,6 +140,28 @@ class OwnerRules:
     def text_for(self, request: Request, folder: Path | None = None) -> str:
         """Return the rules and skills to put in the prompt of an agent; empty when there are none for it."""
         return self.explain(request, folder)[2].text
+
+    def text_with_files(self, request: Request, folder: Path | None, into: Path) -> str:
+        """Like `text_for`, for an agent that may run no command: the skills it names become files below `into`.
+
+        Whatever was at `into` is removed first.
+        """
+        book = self.book(request.project, folder)
+        rendering = render(
+            select(book, request), book, self.settings.max_bytes, self._command, skill_folder=str(into)
+        )
+        # An earlier agent could write here, and a link would send these files somewhere else.
+        if into.is_symlink():
+            into.unlink()
+        shutil.rmtree(into, ignore_errors=True)
+        for placed in rendering.items:
+            skill = placed.chosen.item
+            if not placed.fits or not isinstance(skill, Skill) or skill.origin:
+                continue
+            for path, content in self.rulebook.files(skill).items():
+                text = content.decode("utf-8", errors="replace")
+                write_text(into / skill.name / path.removeprefix(f"{skill.key}/"), text)
+        return rendering.text
 
     def judge(self, project: str, change: Change) -> Report:
         """Judge a change by the enforced rules of the person."""

@@ -37,16 +37,19 @@ class Rendering:
         return tuple(placed.chosen.item for placed in self.items if not placed.fits)
 
 
-def render(selection: Selection, book: Book, max_bytes: int, command: Sequence[str]) -> Rendering:
+def render(
+    selection: Selection, book: Book, max_bytes: int, command: Sequence[str], skill_folder: str = ""
+) -> Rendering:
     """Write the selection in at most `max_bytes`, keeping its order and naming what did not fit.
 
     Args:
         command: How an agent reaches this module, such as `python -P -m astronous.knowledge.rulebook`.
+        skill_folder: Where the skills are written as files, for an agent that may not run `command`.
     """
     has_skills = any(isinstance(one.item, Skill) for one in selection.chosen)
     titles = _size(_RULES_TITLE) + (_size(_SKILLS_TITLE) + 1) * has_skills
     reserve = int(max_bytes * _OMITTED_SHARE)
-    written = [_write(one.item, book, command) for one in selection.chosen]
+    written = [_write(one.item, book, command, skill_folder) for one in selection.chosen]
     if titles + sum(map(_size, written)) <= max_bytes:
         reserve = 0
     room = max_bytes - titles - reserve
@@ -67,8 +70,10 @@ def render(selection: Selection, book: Book, max_bytes: int, command: Sequence[s
     return Rendering(text, _size(text), max_bytes, tuple(placed))
 
 
-def _write(item: Item, book: Book, command: Sequence[str]) -> str:
+def _write(item: Item, book: Book, command: Sequence[str], skill_folder: str) -> str:
     if isinstance(item, Skill):
+        if skill_folder and not item.origin:
+            return _write_filed_skill(item, skill_folder)
         return _write_skill(item, book, command)
     marks = "[checked] " if item.check else ""
     marks += f"[from the project {item.origin}] " if item.origin else ""
@@ -85,6 +90,15 @@ def _write_skill(skill: Skill, book: Book, command: Sequence[str]) -> str:
         lines += f"  Scripts: {', '.join(skill.scripts)}. Run one: {run} SCRIPT [ARGUMENTS]\n"
     elif skill.scripts:
         lines += "  Its scripts are not allowed to run; do those steps by hand.\n"
+    return lines
+
+
+def _write_filed_skill(skill: Skill, folder: str) -> str:
+    lines = f"- {skill.name}: {skill.description} Read the file {folder}/{skill.name}/SKILL.md\n"
+    if others := sorted(set(skill.files) - {"SKILL.md"}):
+        lines += f"  Other files in that folder: {', '.join(others)}\n"
+    if skill.scripts:
+        lines += "  You may not run its scripts; do those steps by hand.\n"
     return lines
 
 

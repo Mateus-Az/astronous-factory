@@ -12,7 +12,7 @@ from typing import Any
 import astronous
 from astronous.adapters import Cause, Observation
 from astronous.common.files import read_json
-from astronous.common.paths import config_path
+from astronous.common.paths import config_path, own_command
 from astronous.safety.sandbox import Level, parse_level
 from astronous.worker.context import JobContext
 
@@ -53,14 +53,6 @@ def sandboxed(context: JobContext, role: str, report: Path | str, grants: Grants
             command += [option, str(value)]
     # `env` ends with 127 when the program does not exist inside; the sandbox alone ends like a failed check.
     return (*command, "--evidence", str(report), "--", "env", "--")
-
-
-def own_command(module: str) -> tuple[str, ...]:
-    """Return how to run a module of this installation from any environment, also from a checkout nobody installed.
-
-    `-P` keeps the folder where it starts out of the module path, where a project could hide another package.
-    """
-    return ("env", f"PYTHONPATH={_PACKAGES}", sys.executable, "-P", "-m", f"astronous.{module}")
 
 
 def own_program() -> tuple[Path, ...]:

@@ -64,6 +64,10 @@ Sent when they change: `project/<project>/base.commit`, with `base.files` when i
 prompt tells the agent how to read them, and the receipt goes back. The command names this installation itself, so it needs no variable of
 the agent and works from a checkout too. The worker tries it first, in the same sandbox; where it fails the prompt leaves it out.
 
+For an adapter whose [`allowed_commands`](adapters.md) does not cover those commands, the files replace them. The chosen skills are written
+under `outbox/skills/NAME/` of the job and each message as `outbox/messages/plain/ID.txt`, and the prompt names the paths. A conversation
+that goes on gets the rules and skills again, because the paths are new.
+
 The quota of each account goes with the heartbeat, from the program that its adapter declares (`quota.py`, at most once per `every` and
 account) and from what the agents say. Every machine of an account asks for itself.
 
@@ -74,6 +78,8 @@ Under `$ASTRONOUS_HOME/worker/<machine>/`: `work/` (one folder per job), `spool/
 
 ## Limits
 
+- A message read as a file sends no receipt, so the coordinator keeps it as unread. An agent that reads skills as files cannot run
+  their scripts.
 - If the worker dies and is not started again, its agents outlive the lease. Their results are refused, and they cannot write a branch of
   another attempt, but they spend quota. Run the worker under a service manager that restarts it.
 - `memory` is inferred: a SIGKILL the worker did not send, on a machine whose `wrap` limits memory.

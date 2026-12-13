@@ -29,6 +29,19 @@ adapters:
     quota: {exit: [75], error_output: "usage limit reached", pause: 1h}
 ```
 
+### Agents that may run only some commands
+
+Optional. `allowed_commands` mirrors the allow-list or sandbox of the agent program: the command prefixes it lets an agent run, `[]` for
+none. Without the key, an agent may run any command.
+
+```yaml
+    allowed_commands: [git, npm run]
+```
+
+The factory changes nothing in the program; it reads this to know what reaches the agent. An entry covers a command that is equal to it or
+goes on after a space. When no entry covers the command that reads skills, or the one that reads messages, the
+[worker](worker.md) delivers those as plain files, and `astronous doctor` names the exact entries to add.
+
 ### Reading the quota
 
 Optional. It says how much of an account is used *before* the provider refuses; the coordinator chooses the account with it.

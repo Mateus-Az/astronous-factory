@@ -18,7 +18,7 @@ _PLACEHOLDER = re.compile(r"\{([A-Za-z_]+)\}")
 """A single word in braces, so an argument may still hold a piece of JSON."""
 _KEYS = frozenset(
     {"start", "resume", "input", "environment", "events", "session", "ended", "quota", "login", "usage"}
-    | {"silence", "quota_reading"}
+    | {"silence", "quota_reading", "allowed_commands"}
 )
 _SIGNAL_KEYS = {"event", "reset_field", "exit", "error_output", "pause"}
 _READING_KEYS = {"command", "every", "windows"}
@@ -85,6 +85,8 @@ class AdapterDefinition:
     usage_event: Match | None = None
     usage_field: str = ""
     silence_s: float | None = None
+    allowed_commands: tuple[str, ...] | None = None
+    """The command prefixes the program's own allow-list or sandbox lets an agent run; None when it may run any."""
 
 
 @dataclass(frozen=True)
@@ -112,6 +114,13 @@ class Assignment:
     environment: Mapping[str, str] = field(default_factory=dict)
 
 
+def allows(allowed_commands: Sequence[str] | None, command: str) -> bool:
+    """Tell whether an allow-list of command prefixes lets a command line run; None limits nothing."""
+    return allowed_commands is None or any(
+        f"{command} ".startswith(f"{entry} ") for entry in allowed_commands
+    )
+
+
 def parse_definition(name: str, settings: Mapping[str, Any]) -> AdapterDefinition:
     """Read one entry of `adapters`.
 
@@ -134,6 +143,7 @@ def parse_definition(name: str, settings: Mapping[str, Any]) -> AdapterDefinitio
         usage_event=reader.read("usage", lambda value: _match(_usage(value)["event"]), None),
         usage_field=reader.read("usage", lambda value: str(_usage(value)["field"]), ""),
         silence_s=reader.read("silence", parse_duration, None),
+        allowed_commands=reader.read("allowed_commands", _prefixes, None),
     )
     problems = [*reader.problems, *_contradictions(definition)]
     if problems:
@@ -182,6 +192,14 @@ def _command(value: Any) -> tuple[str, ...]:
         raise ConfigError("must be a list of arguments, such as [agent-cli, run]; no shell reads it")
     _require_known_placeholders(value)
     return tuple(value)
+
+
+def _prefixes(value: Any) -> tuple[str, ...]:
+    if not isinstance(value, list) or not all(isinstance(item, str) and item.strip() for item in value):
+        raise ConfigError(
+            "must be a list of command prefixes, such as [git, npm run]; [] when it may run none"
+        )
+    return tuple(item.strip() for item in value)
 
 
 def _texts_by_name(value: Any) -> dict[str, str]:
