@@ -12,7 +12,7 @@ the processes and asks the coordinator over HTTP. It takes no decision about a r
 | `simulate PROJECT [--requests N] [--fail JOB]` | Shows each decision for pretend requests |
 | `start` | Runs the coordinator until it is interrupted |
 | `worker MACHINE [--url URL] [--secret FILE]` | Runs the worker of one machine; it needs no `astronous.yaml` |
-| `submit PROJECT TITLE --done-when TEXT` | Sends a request; give `--done-when` once per criterion. Also `--text` (`-` reads standard input), `--area`, `--after`, `--priority`, `--risk`, `--id`, `--attach FILE` (repeatable, up to 10 MiB each and 20 files) |
+| `submit PROJECT TITLE --done-when TEXT` | Sends a request; give `--done-when` once per criterion. Also `--text` (`-` reads standard input), `--area`, `--after`, `--priority`, `--risk`, `--id` |
 | `edit REQUEST` | Changes a queued request before any of its work was ordered: `--text` (`-` reads standard input), `--done-when`, `--area`, `--after`, `--risk`, `--by`. A repeatable option replaces the whole list; `--area ""` or `--after ""` empties it |
 | `cancel REQUEST --reason TEXT` | Gives up on it; its agents are stopped |
 | `status [REQUEST]`, `status --project P --stage S` | The factory, one request, or a list |
@@ -40,6 +40,8 @@ Commands of a module, with its own options, help and exit codes; `cli/forwarded.
 
 - **`submit` twice is safe.** Each request carries a key. When the answer is lost, the error shows the `--id` that repeats it without a
   second request.
+- **`submit --attach FILE`** sends a file with the request, such as a screenshot or a log; its agents get a copy. Repeatable, up to
+  20 files of 10 MiB each.
 - **An answer is about what was shown.** `questions` prints the `--basis`, usually a commit. If the work changed, the coordinator refuses.
 - **`status`, `pause` and the others read only the `factory` section**, so they work while the rest of the file is being edited.
 

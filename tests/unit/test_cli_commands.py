@@ -114,27 +114,6 @@ class SubmitTest(RemoteCommandTest):
         secret = (self.home / "secrets" / "operator").read_text().strip()
         self.assertEqual(seen, ("POST", "/v1/requests", body, f"Bearer {secret}"))
 
-    def test_attached_files_are_sent_first_and_named_in_the_request(self) -> None:
-        shot = self.home / "shot.png"
-        shot.write_bytes(b"picture")
-        sha256 = hashlib.sha256(b"picture").hexdigest()
-        _, (_, _, body, _) = self.ask(
-            {}, "submit", "web-shop", "t", "--done-when", "y", "--attach", str(shot)
-        )
-        self.assertEqual(body["attachments"], [{"name": "shot.png", "sha256": sha256}])
-        self.assertEqual(self.server.seen[0][:3], ("PUT", f"/v1/attachments/{sha256}", b"picture"))
-
-    def test_attachment_over_the_limit_is_refused_before_anything_is_sent(self) -> None:
-        shot = self.home / "shot.png"
-        shot.write_bytes(b"picture")
-        with mock.patch.object(remote, "MAX_ATTACHMENT_BYTES", 4):
-            code, _, errors = self.run_command(
-                "submit", "web-shop", "t", "--done-when", "y", "--attach", str(shot)
-            )
-        self.assertNotEqual(code, 0)
-        self.assertIn("up to 4 bytes", errors)
-        self.assertEqual(self.server.seen, [])
-
     def test_lost_answer_tells_how_to_send_again_without_a_second_request(self) -> None:
         with socket.socket() as unused:
             unused.bind(("127.0.0.1", 0))
@@ -159,6 +138,26 @@ class SubmitTest(RemoteCommandTest):
             code, _, errors = self.run_command("status")
             self.assertEqual(code, 1)
             self.assertIn("not", errors)
+
+    def test_attached_files_are_sent_first_and_named_in_the_request(self) -> None:
+        shot = self.home / "shot.png"
+        shot.write_bytes(b"picture")
+        sha256 = hashlib.sha256(b"picture").hexdigest()
+        arguments = ("submit", "web-shop", "t", "--done-when", "y", "--area", "src", "--attach", str(shot))
+        _, (_, _, body, _) = self.ask({}, *arguments)
+        self.assertEqual(body["attachments"], [{"name": "shot.png", "sha256": sha256}])
+        self.assertEqual(self.server.seen[0][:3], ("PUT", f"/v1/attachments/{sha256}", b"picture"))
+
+    def test_attachment_over_the_limit_is_refused_before_anything_is_sent(self) -> None:
+        shot = self.home / "shot.png"
+        shot.write_bytes(b"picture")
+        with mock.patch.object(remote, "MAX_ATTACHMENT_BYTES", 4):
+            code, _, errors = self.run_command(
+                "submit", "web-shop", "t", "--done-when", "y", "--attach", str(shot)
+            )
+        self.assertNotEqual(code, 0)
+        self.assertIn("up to 4 bytes", errors)
+        self.assertEqual(self.server.seen, [])
 
 
 class LookTest(RemoteCommandTest):
