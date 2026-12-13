@@ -4,10 +4,11 @@ import io
 import json
 import random
 import tempfile
+import threading
 import unittest
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from dataclasses import replace
 from pathlib import Path
 
@@ -20,7 +21,7 @@ from astronous.knowledge.lessons.intake import parse_submission
 from astronous.knowledge.lessons.model import Lesson, LessonError
 from astronous.knowledge.lessons.search import Query, search
 from astronous.knowledge.lessons.settings import load_settings
-from astronous.knowledge.lessons.store import Store
+from astronous.knowledge.lessons.store import Store, Transaction
 
 NOW = 1_000_000.0
 DAY = 86_400
@@ -719,6 +720,113 @@ class CommandLineTest(StoreCase):
         obsolete = json.loads(output)["obsolete"]
         self.assertEqual(sorted(obsolete), sorted([outside, absolute]))
         self.assertNotIn(inside, obsolete)
+
+
+class ReviewDefectsTest(StoreCase):
+    def test_concurrent_extract_does_not_falsely_report_source_shrank(self) -> None:
+        source = self.root / "records.jsonl"
+        first_batch = [json.dumps({"source_id": "r1", "text": "no space left"}) + "\n"]
+        source.write_text("".join(first_batch), encoding="utf-8")
+        entered_first = threading.Event()
+        release_first = threading.Event()
+        second_can_enter = threading.Event()
+
+        class StagedStore(Store):
+            def __init__(self, directory: Path) -> None:
+                super().__init__(directory)
+                self.calls = 0
+
+            @contextmanager
+            def transaction(self) -> Iterator[Transaction]:
+                self.calls += 1
+                call = self.calls
+                if call == 1:
+                    entered_first.set()
+                    release_first.wait(timeout=2.0)
+                else:
+                    second_can_enter.wait(timeout=2.0)
+                with super().transaction() as tx:
+                    yield tx
+
+        store = StagedStore(self.root / "race-store")
+        errors: list[Exception] = []
+
+        def run_first() -> None:
+            try:
+                service.extract(store, [source], SETTINGS, NOW)
+            except Exception as error:
+                errors.append(error)
+
+        t1 = threading.Thread(target=run_first)
+        t1.start()
+        self.assertTrue(entered_first.wait(timeout=2.0))
+        with source.open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps({"source_id": "r2", "text": "no space left"}) + "\n")
+        second_can_enter.set()
+        service.extract(store, [source], SETTINGS, NOW + 1)
+        release_first.set()
+        t1.join(timeout=2.0)
+        self.assertEqual(errors, [])
+
+    def test_per_target_extract_with_long_cause_name_keeps_distinct_targets_separate(self) -> None:
+        config_path = self.root / "lessons.yaml"
+        config_path.write_text(
+            json.dumps(
+                {
+                    "causes": [
+                        {
+                            "name": "integration-pipeline-failure",
+                            "pattern": "pipeline failed",
+                            "rule": "Run the integration suite before pushing.",
+                            "per_target": True,
+                        }
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        custom = load_settings(config_path)
+        source = self.root / "records.jsonl"
+        lines = [
+            {
+                "source_id": f"r{n}",
+                "text": "pipeline failed",
+                "target": "tests/unit/test_payment_gateway_settlement_" + suffix,
+            }
+            for n, suffix in enumerate(("alpha", "beta"))
+        ]
+        source.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+        report = service.extract(self.store, [source], custom, NOW)
+        self.assertEqual(report.created, 2)
+
+    def test_retired_or_promoted_lesson_is_no_longer_reported_ineffective(self) -> None:
+        for final_state in ("promoted", "archived", "ignored"):
+            store = Store(self.root / f"state-{final_state}")
+            lesson_id = service.register(store, raw(), SETTINGS, NOW).lesson_id
+            store.add_events(
+                [
+                    {"type": "injected", "lesson_id": lesson_id, "job_id": "j1", "at": NOW + 1},
+                    {
+                        "type": "outcome",
+                        "job_id": "j1",
+                        "passed": False,
+                        "repeated": [lesson_id],
+                        "at": NOW + 2,
+                    },
+                    {"type": "injected", "lesson_id": lesson_id, "job_id": "j2", "at": NOW + 3},
+                    {
+                        "type": "outcome",
+                        "job_id": "j2",
+                        "passed": False,
+                        "repeated": [lesson_id],
+                        "at": NOW + 4,
+                    },
+                ]
+            )
+            self.assertEqual(service.audit_store(store, SETTINGS, NOW + 5).ineffective, (lesson_id,))
+            service.mark(store, lesson_id, final_state, NOW + 6, "ref", "done")
+            with self.subTest(state=final_state):
+                self.assertEqual(service.audit_store(store, SETTINGS, NOW + 7).ineffective, ())
 
 
 if __name__ == "__main__":

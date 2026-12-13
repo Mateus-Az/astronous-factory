@@ -84,8 +84,8 @@ def extract(store: Store, sources: Sequence[Path], settings: Settings, now: floa
     Raises:
         LessonError: A source that was read before has vanished or shrunk; the store is left as it was.
     """
-    texts = {str(path.resolve()): _read_lines(path) for path in sources}
     with store.transaction() as transaction:
+        texts = {str(path.resolve()): _read_lines(path) for path in sources}
         sizes = {name: None if lines is None else len(lines) for name, lines in texts.items()}
         missing = extraction.inspect_sources(transaction.marks, sizes)
         counts: Counter[str] = Counter()

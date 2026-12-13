@@ -9,6 +9,7 @@ from astronous.knowledge.lessons.model import LEVELS, LessonError
 from astronous.knowledge.lessons.text import clean, fold
 
 ENTRY_STATES = ("active", "proposal")
+MAX_ID_CHARS = 60
 _BROAD_GLOBS = ("*", "**", "/", ".")
 
 
@@ -39,7 +40,7 @@ def parse_submission(raw: Mapping[str, Any], max_rule_chars: int) -> Submission:
         LessonError: Evidence or scope is missing, or a field is out of range. Nothing is stored.
     """
     submission = Submission(
-        id=clean(raw.get("id"), 60),
+        id=clean(raw.get("id"), MAX_ID_CHARS),
         title=clean(raw.get("title"), 120),
         symptom=clean(raw.get("symptom"), 400),
         rule=clean(raw.get("rule"), 10_000),

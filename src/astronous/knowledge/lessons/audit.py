@@ -51,7 +51,7 @@ def audit(
         pending=_ids(_pending(lessons)),
         obsolete=_ids(_obsolete(active, settings, now, path_exists)),
         stalled=_ids(_stalled(proposals, settings, now)),
-        ineffective=tuple(sorted(i for i, e in effects.items() if e.repeated >= settings.ineffective_after)),
+        ineffective=_ineffective(active, effects, settings),
         integrity=_integrity(lessons),
         triage=len(proposals) > settings.triage_above,
         summary={
@@ -157,3 +157,16 @@ def _integrity(lessons: Sequence[Lesson]) -> tuple[str, ...]:
         if lesson.state != "replaced" and lesson.replaced_by:
             problems.add(f"{lesson.id}: names a replacement but is not replaced")
     return tuple(sorted(problems))
+
+
+def _ineffective(
+    active: Sequence[Lesson], effects: Mapping[str, Effect], settings: AuditSettings
+) -> tuple[str, ...]:
+    """The active lessons whose failures keep coming back; a retired or promoted one is judged no more."""
+    return tuple(
+        sorted(
+            lesson.id
+            for lesson in active
+            if lesson.id in effects and effects[lesson.id].repeated >= settings.ineffective_after
+        )
+    )

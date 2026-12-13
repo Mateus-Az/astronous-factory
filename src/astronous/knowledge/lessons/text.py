@@ -27,22 +27,19 @@ def words(text: str) -> frozenset[str]:
     return frozenset(re.findall(r"\w{3,}", fold(text)))
 
 
-def stable_slug(text: str) -> str:
+def stable_slug(text: str, limit: int = _SLUG_CHARS) -> str:
     """Return an identifier that tells two different texts apart, and the same text always gives the same one.
 
     Plain Latin text becomes words joined by dashes. Text in other scripts, or longer than a short identifier,
-    gets a digest of the whole text, so two different targets never share one lesson.
+    gets a digest of the whole text, so two different targets never share one lesson. The result has at most
+    `limit` characters, the digest included.
     """
     folded = fold(text)
     base = "-".join(re.findall(r"[a-z0-9]+", folded))
-    if (
-        base
-        and len(base) <= _SLUG_CHARS
-        and not any(char.isalnum() and not char.isascii() for char in folded)
-    ):
+    if base and len(base) <= limit and not any(char.isalnum() and not char.isascii() for char in folded):
         return base
     digest = hashlib.sha256(text.encode()).hexdigest()[:_DIGEST_CHARS]
-    return f"{base[: _SLUG_CHARS - _DIGEST_CHARS - 1].strip('-')}-{digest}".lstrip("-")
+    return f"{base[: max(limit - _DIGEST_CHARS - 1, 0)].strip('-')}-{digest}".lstrip("-")
 
 
 def slugify(text: str, taken: Collection[str]) -> str:

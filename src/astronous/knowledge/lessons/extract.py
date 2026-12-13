@@ -10,6 +10,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from astronous.knowledge.lessons.intake import MAX_ID_CHARS
 from astronous.knowledge.lessons.model import LessonError
 from astronous.knowledge.lessons.settings import Cause
 from astronous.knowledge.lessons.text import clean, stable_slug
@@ -65,9 +66,14 @@ def to_raw_submission(record: FailureRecord, causes: Sequence[Cause]) -> dict[st
     cause = _find_cause(record, causes)
     if cause is None:
         return None
-    suffix = f"-{stable_slug(record.target)}" if cause.per_target and record.target else ""
+    prefix = f"auto-{cause.name}"
+    suffix = (
+        f"-{stable_slug(record.target, MAX_ID_CHARS - len(prefix) - 1)}"
+        if cause.per_target and record.target
+        else ""
+    )
     return {
-        "id": f"auto-{cause.name}{suffix}",
+        "id": f"{prefix}{suffix}",
         "title": f"{cause.name}: {record.target or 'see evidence'}",
         "symptom": record.text,
         "rule": cause.rule,
