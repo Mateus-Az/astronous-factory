@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import TextIO
 
 from astronous.common.clock import Clock, system_clock
-from astronous.common.errors import AstronousError
+from astronous.common.errors import AstronousError, ConfigError
 from astronous.planning.decomposer.model import REFUSED, QueueTask
 from astronous.planning.decomposer.planner import decompose
 from astronous.planning.decomposer.request import parse_request
@@ -33,11 +33,7 @@ def main(
         queue = read_queue(settings.queue_file)
         if args.command == "continue":
             return _continue(args, settings, queue, out)
-        text = (
-            (stdin or sys.stdin).read()
-            if args.source == "-"
-            else Path(args.source).read_text(encoding="utf-8")
-        )
+        text = (stdin or sys.stdin).read() if args.source == "-" else _read_text(args.source, "request file")
         decision = decompose(parse_request(text), queue, settings, clock())
         if decision.outcome != REFUSED and args.command == "save":
             save_decision(decision, settings)
@@ -55,7 +51,7 @@ def _continue(args: argparse.Namespace, settings: Settings, queue: list[QueueTas
     task = next((entry for entry in queue if entry.id == args.task_id), None)
     if task is None:
         raise ContinuationError(f"task {args.task_id} is not in the queue")
-    report = Path(args.report).read_text(encoding="utf-8")
+    report = _read_text(args.report, "delivery report")
     draft = draft_continuation(task, report, {entry.id for entry in queue}, settings)
     print(json.dumps(draft, ensure_ascii=False, indent=2), file=out)
     return EXIT_OK
@@ -79,3 +75,15 @@ def _parser() -> argparse.ArgumentParser:
     draft.add_argument("task_id", help="queued task whose report is read")
     draft.add_argument("--report", required=True, help="delivery report with a '## Remaining' section")
     return parser
+
+
+def _read_text(path_text: str, kind: str) -> str:
+    path = Path(path_text)
+    if not path.is_file():
+        hint = (
+            "pass a YAML or JSON file, or '-' for standard input"
+            if kind == "request file"
+            else "check the --report path"
+        )
+        raise ConfigError(f"{kind} {path} does not exist; {hint}")
+    return path.read_text(encoding="utf-8")

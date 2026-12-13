@@ -37,10 +37,14 @@ queue_file: ~/.astronous/queue.yaml   # {tasks: [{id, areas, state, items, risk,
 ## Use
 
 ```sh
-python3 -m astronous.planning.decomposer evaluate request.yaml   # prints the decision, saves nothing
-python3 -m astronous.planning.decomposer save request.yaml       # also writes <plans_dir>/<id>.yaml
-python3 -m astronous.planning.decomposer continue task-id --report report.md   # draft from "## Remaining"
+python3 -m astronous.planning.decomposer [--config FILE] evaluate request.yaml   # prints the decision, saves nothing
+python3 -m astronous.planning.decomposer [--config FILE] save request.yaml       # also writes <plans_dir>/<id>.yaml
+python3 -m astronous.planning.decomposer [--config FILE] continue task-id --report report.md   # draft from "## Remaining"
 ```
+
+A request file (or `-` for standard input) is a YAML or JSON mapping with `request` (the summary text) and `slices`. A slice has
+`key`, `title`, `text`, `areas`, `risk`, `surfaces`, `estimate_minutes`, `expected_files` (an integer) and `criteria`, and may
+have `after` and `items`.
 
 Exit codes: 0 accepted or split, 1 refused by a rule, 2 unreadable input or disk error. In code:
 `decompose(parse_request(text), queue, load_settings(), now)` returns a `Decision` whose `outcome` is `accepted` (one slice),

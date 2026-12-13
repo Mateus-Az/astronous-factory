@@ -81,9 +81,11 @@ def build_settings(
 def load_settings(path: Path | None = None, environ: Mapping[str, str] = os.environ) -> Settings:
     """Read the user's file (`path`, or the module's default location) over the shipped defaults."""
     user_file = path or config_path("decomposer", environ)
-    overrides = read_yaml(user_file, default={} if path is None else None)
-    if overrides is None:
+    if path is not None and not path.exists():
         raise ConfigError(f"{user_file} does not exist; create it or drop the --config option")
+    overrides = read_yaml(user_file, default={})
+    if overrides is None:
+        overrides = {}
     if not isinstance(overrides, Mapping):
         raise ConfigError(f"{user_file} must be a mapping of settings")
     return build_settings(overrides, environ)

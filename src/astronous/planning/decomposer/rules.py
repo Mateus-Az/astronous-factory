@@ -108,9 +108,9 @@ def _size_errors(raw: Mapping[str, Any], settings: Settings) -> list[str]:
         )
     files = raw.get("expected_files")
     if files is not None and (
-        isinstance(files, bool) or not isinstance(files, int) or files > settings.max_files
+        isinstance(files, bool) or not isinstance(files, int) or not 0 <= files <= settings.max_files
     ):
-        errors.append(f"expected_files {files!r} is over {settings.max_files}; split the slice")
+        errors.append(f"expected_files {files!r} must be from 0 to {settings.max_files}; split the slice")
     return errors
 
 

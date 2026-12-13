@@ -123,7 +123,7 @@ def _declares_dependency(line: str, names: Collection[str], settings: Settings) 
     if not match:
         return False
     rest = match["rest"].lstrip()
-    return rest.startswith(":") or any(re.match(rf"{re.escape(name)}(?!\w)", rest) for name in names)
+    return rest.startswith(":") or any(re.match(rf"{re.escape(name)}(?![\w-])", rest) for name in names)
 
 
 def _owners_of_items(queue: Sequence[QueueTask]) -> dict[str, list[str]]:

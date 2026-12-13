@@ -5,12 +5,12 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from astronous.common.errors import StateError
-from astronous.planning.decomposer import QueueTask, build_settings, decompose, parse_request
+from astronous.common.errors import ConfigError, StateError
+from astronous.planning.decomposer import QueueTask, build_settings, decompose, load_settings, parse_request
 from astronous.planning.decomposer import store as store_module
 from astronous.planning.decomposer.model import MalformedRequestError
 from astronous.planning.decomposer.resume import draft_continuation
-from astronous.planning.decomposer.store import save_decision
+from astronous.planning.decomposer.store import read_queue, save_decision
 from tests.unit import test_decomposer as base
 
 
@@ -148,6 +148,79 @@ class ScaleTest(unittest.TestCase):
         elapsed = time.perf_counter() - started
         self.assertEqual(decision.outcome, "split", decision.errors[:3])
         self.assertLess(elapsed, 0.4)
+
+
+class ReviewDefectsTest(unittest.TestCase):
+    def test_save_decision_refuses_refused_plans_and_path_escape_and_double_split_parent(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            settings = build_settings(
+                {"plans_dir": str(root / "plans"), "registry_file": str(root / "parents.json")}
+            )
+            escaped = decompose(
+                base.make_request([base.make_slice("a", id="../../escaped", criteria=[])]),
+                [],
+                settings,
+                base.NOW,
+            )
+            with self.assertRaises(StateError):
+                save_decision(escaped, settings)
+            self.assertFalse((root / "escaped.yaml").exists())
+
+            queue = [QueueTask(id="parent-1", state="queued")]
+            first = decompose(
+                base.make_request([base.make_slice("a")], parent="parent-1"), queue, settings, base.NOW
+            )
+            second = decompose(
+                base.make_request([base.make_slice("b")], parent="parent-1"), queue, settings, base.NOW + 1
+            )
+            save_decision(first, settings)
+            with self.assertRaises(StateError):
+                save_decision(second, settings)
+            self.assertEqual(len(list((root / "plans").glob("*.yaml"))), 1)
+
+    def test_non_latin_titles_do_not_collide_on_the_same_fallback_id(self) -> None:
+        slices = [
+            base.make_slice("a", title="データベース追加"),
+            base.make_slice("b", title="ログイン修正"),
+        ]
+        decision = base.run(slices)
+        self.assertEqual(decision.outcome, "split", decision.errors)
+        self.assertEqual(len(set(decision.order)), 2)
+
+    def test_empty_or_comment_only_config_file_uses_defaults(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = root / "config" / "decomposer.yaml"
+            config.parent.mkdir(parents=True)
+            config.write_text("# comment only\n", encoding="utf-8")
+            settings = load_settings(environ={"ASTRONOUS_HOME": str(root)})
+            self.assertEqual(settings.max_minutes, 40)
+            explicit = load_settings(config, environ={"ASTRONOUS_HOME": str(root)})
+            self.assertEqual(explicit.max_minutes, 40)
+
+    def test_read_queue_rejects_scalar_string_areas_instead_of_splitting_characters(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "queue.yaml"
+            path.write_text("tasks:\n  - id: t1\n    areas: src/auth\n", encoding="utf-8")
+            with self.assertRaises(ConfigError):
+                read_queue(path)
+
+    def test_negative_expected_files_is_refused_and_hyphenated_prose_is_preserved(self) -> None:
+        decision = base.run([base.make_slice("a", expected_files=-5)])
+        self.assertEqual(decision.outcome, "refused")
+        self.assertTrue(any("expected_files" in error for error in decision.errors), decision.errors)
+
+        slices = [
+            base.make_slice("step-1"),
+            base.make_slice(
+                "step-2",
+                after=["step-1"],
+                text="Do the work.\nAfter step-1-cleanup, update the config.",
+            ),
+        ]
+        task = base.run(slices).tasks[1]
+        self.assertIn("After step-1-cleanup, update the config.", task.text)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 """The only module that touches disk: reads the queue snapshot, saves plans. Decides nothing."""
 
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -7,7 +8,7 @@ import yaml
 
 from astronous.common.errors import ConfigError, StateError
 from astronous.common.files import exclusive_lock, read_json, read_yaml, write_json, write_text
-from astronous.planning.decomposer.model import Decision, QueueTask
+from astronous.planning.decomposer.model import REFUSED, Decision, QueueTask
 from astronous.planning.decomposer.settings import Settings
 
 
@@ -33,41 +34,70 @@ def _queue_task(entry: Any, path: Path) -> QueueTask:
         raise ConfigError(f"{path}: every queue entry needs an id")
     return QueueTask(
         id=str(entry["id"]),
-        areas=tuple(map(str, entry.get("areas") or ())),
+        areas=_strings(entry, "areas", path),
         state=str(entry.get("state", "queued")),
-        items=tuple(map(str, entry.get("items") or ())),
+        items=_strings(entry, "items", path),
         risk=str(entry.get("risk", "medium")),
-        surfaces=tuple(map(str, entry.get("surfaces") or ())),
+        surfaces=_strings(entry, "surfaces", path),
     )
+
+
+def _strings(entry: dict[str, Any], key: str, path: Path) -> tuple[str, ...]:
+    value = entry.get(key) or []
+    if not isinstance(value, list):
+        raise ConfigError(
+            f"{path}: `{key}` of {entry['id']} must be a list, not text; write `[{value}]` for one entry"
+        )
+    return tuple(map(str, value))
 
 
 def save_decision(decision: Decision, settings: Settings) -> Path:
     """Write the plan, then record that the parent was replaced. Each file is replaced in one step.
 
     Raises:
-        StateError: A plan with this id exists, or the registry is corrupt or could not be written.
+        StateError: The decision was refused, a plan with this id exists, the parent was already split, or the
+            registry is corrupt or could not be written.
     """
+    if decision.outcome == REFUSED:
+        raise StateError(f"plan {decision.id} was refused and is not saved; fix the errors it lists")
+    registry = settings.registry_file
+    with exclusive_lock(registry.with_name(registry.name + ".lock")) if decision.parent else nullcontext():
+        entries = _read_registry(registry) if decision.parent else {}
+        if decision.parent in entries:
+            raise StateError(
+                f"parent {decision.parent} was already split by plan {entries[decision.parent]['plan']}"
+            )
+        plan_path = _write_plan(decision, settings)
+        if decision.parent:
+            _record_parent(registry, entries, decision.parent, decision, plan_path)
+    return plan_path
+
+
+def _write_plan(decision: Decision, settings: Settings) -> Path:
     plan_path = settings.plans_dir / f"{decision.id}.yaml"
     with exclusive_lock(settings.plans_dir.with_name(settings.plans_dir.name + ".lock")):
         if plan_path.exists():
             raise StateError(f"{plan_path} already exists; wait a second and run again")
         write_text(plan_path, yaml.safe_dump(decision.to_dict(), allow_unicode=True, sort_keys=False))
-    if decision.parent:
-        _record_parent(settings.registry_file, decision, plan_path)
     return plan_path
 
 
-def _record_parent(registry: Path, decision: Decision, plan_path: Path) -> None:
-    with exclusive_lock(registry.with_name(registry.name + ".lock")):
-        entries = read_json(registry, default={})
-        entries[decision.parent] = {
-            "replaced_by": list(decision.order),
-            "at": decision.created_at,
-            "plan": decision.id,
-        }
-        try:
-            write_json(registry, entries)
-        except OSError as error:
-            raise StateError(
-                f"plan saved at {plan_path} but the registry {registry} failed: {error}"
-            ) from error
+def _read_registry(registry: Path) -> dict[str, Any]:
+    entries = read_json(registry, default={})
+    if not isinstance(entries, dict):
+        raise StateError(f"the registry {registry} is damaged; it must hold a JSON object")
+    return entries
+
+
+def _record_parent(
+    registry: Path, entries: dict[str, Any], parent: str, decision: Decision, plan_path: Path
+) -> None:
+    entries[parent] = {
+        "replaced_by": list(decision.order),
+        "at": decision.created_at,
+        "plan": decision.id,
+    }
+    try:
+        write_json(registry, entries)
+    except OSError as error:
+        raise StateError(f"plan saved at {plan_path} but the registry {registry} failed: {error}") from error

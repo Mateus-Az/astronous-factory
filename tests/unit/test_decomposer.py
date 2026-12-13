@@ -1,3 +1,4 @@
+import contextlib
 import io
 import json
 import random
@@ -429,6 +430,16 @@ class CommandLineTest(unittest.TestCase):
         code, output = self.run_command("continue", "parent", "--report", str(report))
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(output)["slices"][0]["id"], "parent-c1")
+
+    def test_missing_request_file_names_path_and_what_to_do(self) -> None:
+        missing = str(self.directory / "nope.yaml")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code, _ = self.run_command("evaluate", missing)
+        self.assertEqual(code, 2)
+        self.assertIn(missing, err.getvalue())
+        self.assertIn("does not exist", err.getvalue())
+        self.assertNotIn("[Errno 2]", err.getvalue())
 
     def test_continue_without_remaining_work_exits_one(self) -> None:
         report = self.directory / "report.md"
