@@ -29,6 +29,11 @@ JAVA_GRADLE = {
     "gradlew": "#!/bin/sh\n",
     "src/main/java/App.java": "class App {}\n",
 }
+JAVA_MAVEN = {
+    "pom.xml": "<project/>\n",
+    "mvnw": "#!/bin/sh\n",
+    "src/main/java/App.java": "class App {}\n",
+}
 GO = {"go.mod": "module example\n", "main.go": "package main\n"}
 RUST = {"Cargo.toml": '[package]\nname = "x"\n', "src/main.rs": "fn main() {}\n"}
 CPP = {"CMakeLists.txt": "enable_testing()\nadd_test(a a)\n", "src/a.cpp": "int main() {}\n"}
