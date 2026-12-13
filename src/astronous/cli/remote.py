@@ -21,6 +21,12 @@ _ROUTES = {
 }
 
 
+_NO_AREA = (
+    "warning: no --area: it is built one at a time with the others without areas, "
+    "gets no lessons and gets every path-scoped rule and skill"
+)
+
+
 def submit(context: Context) -> Answer:
     options = context.options
     key = options.id or f"r-{secrets.token_hex(5)}"
@@ -41,6 +47,8 @@ def submit(context: Context) -> Answer:
         raise CoordinatorError(
             f"{error}\nto send it again without making a second request, add: --id {key}"
         ) from error
+    if not options.area:
+        print(_NO_AREA, file=sys.stderr)
     return Answer(sent, f"{sent.get('id', '-')} is in {sent.get('stage', '-')}")
 
 

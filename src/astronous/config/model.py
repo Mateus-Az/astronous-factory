@@ -115,6 +115,8 @@ class Project:
     workspace: Mapping[str, Any] | None = None
     """Settings of its copies in the pool, as written; without them each job makes a checkout of its own."""
     enabled: bool = True
+    areas: str = "optional"
+    """`required` refuses a request that a person sends without areas."""
 
 
 @dataclass(frozen=True)

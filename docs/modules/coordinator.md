@@ -25,6 +25,9 @@ it, and Git, builds and captures are jobs.
    runs of it in a row end with the same cause (`exit`, `crash`, `invalid_output`, `launch`), each in under `limits.fast_failure`
    (60 s). One question of `enable_account` is opened, and those runs no longer count as tries, so the requests are placed elsewhere.
    A success, a slower or a different failure starts the count again, and so does a resume. A person resumes the account.
+   **Requests without areas** share one area with a limit of 1. While one is refused it, `status <id>` and `why` name the request that
+   holds it. A project with `areas: required` refuses a submit or edit by a person that names none; issues and signals cannot name
+   areas and are still taken.
 7. **People.** An answer counts only from a name in `people`, and only for the commit that was shown.
 8. **What must survive a power cut** (a new request, an answer, the decision to merge) waits until it is on the disk. After an unclean end
    nothing is granted until every machine that may still run something has joined or its lease has passed.

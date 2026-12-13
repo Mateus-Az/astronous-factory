@@ -10,6 +10,7 @@ from astronous.coordinator.errors import not_found
 from astronous.coordinator.held_groups import held_reasons
 from astronous.coordinator.jobs import UNTIL_A_PERSON
 from astronous.coordinator.rows import BATCH, REQUEST, SubjectRow
+from astronous.engine.situation import AREA, UNDECLARED
 from astronous.routing.usage import AccountForecast
 
 PAGE = 100
@@ -28,9 +29,42 @@ def list_requests(connection: sqlite3.Connection, project: str, stage: str, afte
             values.append(value)
     query = f"SELECT * FROM subjects WHERE {' AND '.join(conditions)} ORDER BY id LIMIT {PAGE}"
     rows = [SubjectRow.read(row) for row in connection.execute(query, values)]
-    held = held_reasons(connection, rows)
+    held = _reasons(connection, rows)
     items = [summarize(row, held) for row in rows]
     return {"items": items, "next": items[-1]["id"] if len(items) == PAGE else None}
+
+
+def _reasons(connection: sqlite3.Connection, rows: list[SubjectRow]) -> dict[str, str]:
+    """Return what keeps requests waiting that their stored reason does not say."""
+    return {**_area_waits(connection, rows), **held_reasons(connection, rows)}
+
+
+def _area_waits(connection: sqlite3.Connection, rows: list[SubjectRow]) -> dict[str, str]:
+    """Name who is ahead of the requests without areas that were last refused their shared area."""
+    areas = {row.id: f"{AREA}{row.project}/{UNDECLARED}" for row in rows if not row.state["areas"]}
+    if not areas:
+        return {}
+    # Two queries, so that each uses the partial index of its status.
+    jobs = connection.execute(
+        "SELECT subject, uses FROM jobs WHERE status = 'queued' "
+        "UNION ALL SELECT subject, uses FROM jobs WHERE status = 'leased'"
+    )
+    holders = {area: job["subject"] for job in jobs for area in json.loads(job["uses"])}
+    waits = {}
+    for name, area in areas.items():
+        holder = holders.get(area)
+        if holder and holder != name and area in _last_reason(connection, name):
+            waits[name] = (
+                f"waits for another request without areas: {_short(holder)} holds the shared area `{UNDECLARED}`"
+            )
+    return waits
+
+
+def _last_reason(connection: sqlite3.Connection, subject: str) -> str:
+    found = connection.execute(
+        "SELECT reason FROM decisions WHERE subject = ? ORDER BY journal_id DESC LIMIT 1", (subject,)
+    ).fetchone()
+    return str(found["reason"]) if found else ""
 
 
 def show_request(connection: sqlite3.Connection, name: str) -> dict[str, Any]:
@@ -47,7 +81,7 @@ def show_request(connection: sqlite3.Connection, name: str) -> dict[str, Any]:
         (row.id, row.batch),
     ).fetchall()
     return {
-        **summarize(row, held_reasons(connection, [row])),
+        **summarize(row, _reasons(connection, [row])),
         "version": row.version,
         "commit": row.commit,
         "batch": row.batch,
@@ -75,7 +109,7 @@ def explain(connection: sqlite3.Connection, name: str) -> dict[str, Any]:
     return {
         "items": _decisions(connection, row.id),
         "batches": [item for items in found for item in items],
-        "held": held_reasons(connection, [row]).get(row.id, ""),
+        "held": _reasons(connection, [row]).get(row.id, ""),
     }
 
 
@@ -189,15 +223,12 @@ def _oldest_wait(connection: sqlite3.Connection) -> dict[str, Any] | None:
     ).fetchone()
     if not row:
         return None
-    reason = connection.execute(
-        "SELECT reason FROM decisions WHERE subject = ? ORDER BY journal_id DESC LIMIT 1", (row["id"],)
-    ).fetchone()
-    held = held_reasons(connection, [SubjectRow.read(row)]).get(row["id"], "").partition("\n")[0]
+    held = _reasons(connection, [SubjectRow.read(row)]).get(row["id"], "").partition("\n")[0]
     return {
         "id": _short(row["id"]),
         "stage": row["stage"],
         "since": row["since"],
-        "reason": held or (reason["reason"] if reason else ""),
+        "reason": held or _last_reason(connection, row["id"]),
     }
 
 

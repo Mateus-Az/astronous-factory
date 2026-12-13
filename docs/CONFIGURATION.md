@@ -165,6 +165,7 @@ The keys of a flow are in [engine](modules/engine.md). Moves that the request st
 | `reviewers` | `[code]` | Roles that must approve. A role that judges pictures is refused: a request has none before its batch |
 | `profiles` | | Kind of work to the files it covers: `{ui: {areas: ["src/ui/**"]}}` |
 | `enabled` | `true` | |
+| `areas` | `optional` | `required` refuses a request that a person sends or edits without areas. Issues and signals name none and are still taken |
 | `extends` | | Another project to start from |
 
 **A step after the merge.** `gates: {..., after: publish}` runs the gate `publish` once for each merged batch, at exactly the merged commit:
