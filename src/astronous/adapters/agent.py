@@ -23,6 +23,10 @@ class AgentAdapter:
     def silence_s(self) -> float | None:
         return self._definition.silence_s
 
+    @property
+    def first_output_s(self) -> float | None:
+        return self._definition.first_output_s
+
     def start(self, assignment: Assignment, folder: Path) -> Handle:
         input_file = folder / "input.txt"
         values = _values(assignment) | {"input_file": str(input_file)}

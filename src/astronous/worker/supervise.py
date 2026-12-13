@@ -71,6 +71,8 @@ class Limits:
     """On the clock given to `supervise`, so that a worker restart does not give more time."""
     silence_s: float | None
     memory_is_limited: bool
+    first_output_s: float | None = None
+    """Applies only while nothing at all was written."""
 
 
 @dataclass(frozen=True)
@@ -93,7 +95,8 @@ def supervise(adapter: Adapter, handle: Handle, watch: Watch) -> Observation:
     Raises:
         AbandonedError: The worker is closing; the work was left running.
     """
-    last_change, activity, session = watch.clock(), -1, ""
+    began = watch.clock()
+    progress, session = _Progress(began, began, -1), ""
     quota: Mapping[str, WindowReading] = {}
     while True:
         seen = adapter.observe(handle)
@@ -106,31 +109,48 @@ def supervise(adapter: Adapter, handle: Handle, watch: Watch) -> Observation:
         if not seen.running:
             return _explained(seen, watch.limits)
         now = watch.clock()
-        if seen.activity != activity:
-            last_change, activity = now, seen.activity
-        cause = _reason_to_end(watch, now, last_change)
-        if cause:
+        if seen.activity != progress.activity:
+            progress = replace(progress, changed=now, activity=seen.activity)
+        end = _reason_to_end(watch, now, progress)
+        if end:
             adapter.stop(handle)
-            return _ended_by_worker(adapter.observe(handle), cause)
+            return _ended_by_worker(adapter.observe(handle), end)
         handle.process.wait(min(watch.poll_s, watch.limits.deadline - now), watch.stop.descriptor)
 
 
-def _reason_to_end(watch: Watch, now: float, last_change: float) -> Cause | None:
+@dataclass(frozen=True)
+class _Progress:
+    # LIMIT: a worker that attaches again counts from then; keep the start of the process when that matters.
+    began: float
+    changed: float
+    activity: int
+
+
+@dataclass(frozen=True)
+class _End:
+    cause: Cause
+    reason: str = ""
+
+
+def _reason_to_end(watch: Watch, now: float, progress: _Progress) -> _End | None:
     if watch.stop.is_set():
-        return Cause.STOPPED
+        return _End(Cause.STOPPED)
     if now >= watch.limits.deadline:
-        return Cause.TIMEOUT
+        return _End(Cause.TIMEOUT)
+    first_s = watch.limits.first_output_s
+    if first_s is not None and progress.activity == 0 and now - progress.began >= first_s:
+        return _End(Cause.SILENCE, f"the agent never wrote anything in {first_s:g} s after it started")
     silence_s = watch.limits.silence_s
-    if silence_s is not None and now - last_change >= silence_s:
-        return Cause.SILENCE
+    if silence_s is not None and now - progress.changed >= silence_s:
+        return _End(Cause.SILENCE)
     return None
 
 
-def _ended_by_worker(seen: Observation, cause: Cause) -> Observation:
+def _ended_by_worker(seen: Observation, end: _End) -> Observation:
     # A program that waits for its quota looks silent; the limit it declared is the real cause.
-    if seen.pause and cause is not Cause.STOPPED:
+    if seen.pause and end.cause is not Cause.STOPPED:
         return replace(seen, cause=seen.pause.cause)
-    return replace(seen, cause=cause)
+    return replace(seen, cause=end.cause, reason=end.reason)
 
 
 def _explained(seen: Observation, limits: Limits) -> Observation:

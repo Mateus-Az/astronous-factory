@@ -21,13 +21,19 @@ adapters:
     quota: {event: {type: error, code: usage_limit}, reset_field: resets_at, pause: 1h}
     login: {event: {type: error, code: unauthorized}}     # no pause: lasts until a person resumes the account
     usage: {event: {type: result}, field: usage}
-    silence: 20m
+    silence: 20m                                          # ended when it writes nothing for this long
+    first_output: 3m                                      # optional; ended when it has written nothing since it started
   agent-text:
     start: [other-agent, --prompt-file, "{input_file}"]
     input: file
     events: none
     quota: {exit: [75], error_output: "usage limit reached", pause: 1h}
 ```
+
+`silence` has to be long, because a working agent may wait a long time for one command. `first_output` catches a program that hangs while
+it starts: it applies only until the first byte on standard output or standard error, and from then on only `silence` counts. Either way
+the cause is `silence`; the reason of a `first_output` end says that nothing was ever written. A message that the program or the `wrap` of
+the machine prints while starting is a first byte too. After a worker restart, both limits count again from the moment it attaches.
 
 ### Agents that may run only some commands
 

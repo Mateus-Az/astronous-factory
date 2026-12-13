@@ -18,7 +18,7 @@ _PLACEHOLDER = re.compile(r"\{([A-Za-z_]+)\}")
 """A single word in braces, so an argument may still hold a piece of JSON."""
 _KEYS = frozenset(
     {"start", "resume", "input", "environment", "events", "session", "ended", "quota", "login", "usage"}
-    | {"silence", "quota_reading", "allowed_commands"}
+    | {"silence", "first_output", "quota_reading", "allowed_commands"}
 )
 _SIGNAL_KEYS = {"event", "reset_field", "exit", "error_output", "pause"}
 _READING_KEYS = {"command", "every", "windows"}
@@ -85,6 +85,8 @@ class AdapterDefinition:
     usage_event: Match | None = None
     usage_field: str = ""
     silence_s: float | None = None
+    first_output_s: float | None = None
+    """How long it may take to write its first byte; None leaves that to `silence_s`."""
     allowed_commands: tuple[str, ...] | None = None
     """The command prefixes the program's own allow-list or sandbox lets an agent run; None when it may run any."""
 
@@ -143,6 +145,7 @@ def parse_definition(name: str, settings: Mapping[str, Any]) -> AdapterDefinitio
         usage_event=reader.read("usage", lambda value: _match(_usage(value)["event"]), None),
         usage_field=reader.read("usage", lambda value: str(_usage(value)["field"]), ""),
         silence_s=reader.read("silence", parse_duration, None),
+        first_output_s=reader.read("first_output", parse_duration, None),
         allowed_commands=reader.read("allowed_commands", _prefixes, None),
     )
     problems = [*reader.problems, *_contradictions(definition)]

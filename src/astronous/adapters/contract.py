@@ -43,6 +43,8 @@ class Observation:
     quota: Mapping[str, WindowReading] = field(default_factory=dict)
     """What the work said about the quota of its account, by window."""
     steps: tuple[StepResult, ...] = ()
+    reason: str = ""
+    """Why the worker ended it, when the cause alone does not say."""
 
 
 @dataclass
@@ -60,6 +62,10 @@ class Adapter(Protocol):
     @property
     def silence_s(self) -> float | None:
         """How long the work may write nothing; None when silence is normal."""
+
+    @property
+    def first_output_s(self) -> float | None:
+        """How long the work may take to write its first byte; None when that has no limit of its own."""
 
     def start(self, assignment: Assignment, folder: Path) -> Handle:
         """Start the work once; `folder` must exist and remembers it.

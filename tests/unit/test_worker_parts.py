@@ -309,6 +309,15 @@ class SuperviseTest(unittest.TestCase):
         self.assertIs(self.end([0, 0, 1, 1, *[2] * 99], silence_s=30.0).cause, Cause.SILENCE)
         self.assertEqual(len(self.looks), 7)
 
+    def test_work_that_never_wrote_ends_after_the_first_output_limit(self) -> None:
+        seen = self.end(itertools.repeat(0), first_output_s=30.0, silence_s=500.0)
+        self.assertEqual((seen.cause, len(self.looks)), (Cause.SILENCE, 3))
+        self.assertIn("never wrote anything", seen.reason)
+
+    def test_after_the_first_byte_only_silence_counts(self) -> None:
+        seen = self.end([0, 1, *[1] * 99], first_output_s=20.0, silence_s=60.0)
+        self.assertEqual((seen.cause, seen.reason, len(self.looks)), (Cause.SILENCE, "", 7))
+
     def test_the_deadline_ends_work_that_is_still_talking(self) -> None:
         self.assertIs(self.end(itertools.count(), deadline=50.0, silence_s=30.0).cause, Cause.TIMEOUT)
 

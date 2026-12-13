@@ -225,6 +225,17 @@ class AgentJobTest(JobCase):
         account, readings, _ = add.call_args.args
         self.assertEqual((account, readings["week"].used_percent), ("account-a", 47.0))
 
+    def test_an_agent_that_never_writes_is_ended_after_first_output(self) -> None:
+        with mock.patch.dict(AGENT, {"first_output": "1s"}):
+            outcome = self.build("exec sleep 30", timeout_s=20)
+        self.assertEqual((outcome.finished, outcome.cause), (False, Cause.SILENCE))
+        self.assertIn("never wrote anything", outcome.output["reason"])
+
+    def test_an_agent_that_wrote_once_is_not_ended_by_first_output(self) -> None:
+        with mock.patch.dict(AGENT, {"first_output": "1s"}):
+            outcome = self.build("echo starting >&2; sleep 3; exit 7", timeout_s=20)
+        self.assertEqual((outcome.cause, outcome.exit_code), (Cause.EXIT, 7))
+
     def test_a_session_of_another_account_is_not_resumed(self) -> None:
         first = self.build('echo \'{"session":"s-1"}\'; echo draft >draft; exit 1')
         second = self.build("test -e draft || exit 7", session=first.session, account="account-b")

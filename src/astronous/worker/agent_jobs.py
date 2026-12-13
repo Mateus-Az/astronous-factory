@@ -347,7 +347,7 @@ def _judge_build(
 
 def _unfinished(context: JobContext, seen: Observation, values: dict[str, Any]) -> Outcome:
     """Keep what a builder committed before it ended, so that another machine can go on from there."""
-    reason = context.stop.reason or f"the agent ended with {seen.cause.value}"
+    reason = context.stop.reason or seen.reason or f"the agent ended with {seen.cause.value}"
     if not _is_builder(context):
         return failed(seen.cause, reason, **values)
     try:
