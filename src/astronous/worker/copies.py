@@ -99,8 +99,7 @@ class Copies:
         """
         if not self.shares(wanted.project):
             # A link here too, because tools take the name of the folder they run in as an identity.
-            place = hashlib.sha256(str(wanted.tree.absolute()).encode()).hexdigest()[:8]
-            own = wanted.tree.with_name(f"{wanted.project}-{place}")
+            own = plain_copy(wanted.project, wanted.tree)
             repository.check_out(wanted.commit, own)
             _link(wanted.tree, own)
             return Place()
@@ -161,6 +160,12 @@ class Copies:
     def _pool(self) -> Pool:
         # The disk is its only memory, so a new one knows the same.
         return Pool(self._root, self._settings, Ports(run_command))
+
+
+def plain_copy(project: str, tree: Path) -> Path:
+    """Return where the plain checkout behind `tree` is."""
+    place = hashlib.sha256(str(tree.absolute()).encode()).hexdigest()[:8]
+    return tree.with_name(f"{project}-{place}")
 
 
 def _link(place: Path, target: Path) -> None:

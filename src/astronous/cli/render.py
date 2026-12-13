@@ -135,6 +135,11 @@ def questions(found: Json, now: float) -> str:
     return "\n".join(blocks) or "nobody is waiting for an answer"
 
 
+def sizes(parts: Mapping[str, int]) -> str:
+    rows = [(name, str(size)) for name, size in parts.items()]
+    return table(("part", "bytes"), [*rows, ("total", str(sum(parts.values())))])
+
+
 def changes(found: Json) -> str:
     lines = [str(change) for change in found.get("changes") or ()]
     lines += [f"warning: {warning}" for warning in found.get("warnings") or ()]

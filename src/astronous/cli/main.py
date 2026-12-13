@@ -25,6 +25,7 @@ COMMANDS: Mapping[str, Command] = {
     "init": local.init,
     "note": remote.note,
     "pause": remote.pause,
+    "prompt": remote.prompt,
     "questions": remote.questions,
     "reload": remote.reload,
     "replay": remote.replay,

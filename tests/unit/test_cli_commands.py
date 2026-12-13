@@ -66,6 +66,17 @@ class RemoteCommandTest(CommandTest):
         return text, self.server.seen[-1]
 
 
+class PromptTest(RemoteCommandTest):
+    def test_the_prompt_is_printed_as_it_is_and_sizes_add_up(self) -> None:
+        found = {"job": {}, "machine": "machine-a", "settings": {}}
+        with mock.patch("astronous.worker.preview.preview_prompt", return_value="# Role\n"):
+            text, sent = self.ask(found, "prompt", "cart", "--role", "builder")
+            table, _ = self.ask(found, "prompt", "cart", "--role", "builder", "--sizes")
+        self.assertEqual(text, "# Role\n")
+        self.assertEqual(sent[:2], ("GET", "/v1/requests/cart/prompt?role=builder&provider="))
+        self.assertEqual(table.split()[-2:], ["total", "7"])
+
+
 class SubmitTest(RemoteCommandTest):
     def test_request_arrives_exactly_as_it_was_written(self) -> None:
         title, text = "-; $(touch x) `id`\n../..", "{model} ☃"

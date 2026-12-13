@@ -108,6 +108,20 @@ def replay(context: Context) -> Answer:
     return Answer(found, render.replay(found))
 
 
+def prompt(context: Context) -> Answer:
+    """Write the prompt here, with the rules and roles of this home, from what the coordinator would order."""
+    from astronous.worker.preview import measure, preview_prompt
+
+    options = context.options
+    client = _client(context)
+    found = client.get("requests", options.request, "prompt", role=options.role, provider=options.provider)
+    text = preview_prompt(found, context.home)
+    sizes = measure(text)
+    data = {"machine": found["machine"], "prompt": text, "sizes": sizes, "total": sum(sizes.values())}
+    # `print` ends the line, so that what is redirected to a file is the prompt and nothing more.
+    return Answer(data, render.sizes(sizes) if options.sizes else text.removesuffix("\n"))
+
+
 def questions(context: Context) -> Answer:
     found = _client(context).get("questions")
     return Answer(found, render.questions(found, context.clock()))

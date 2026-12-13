@@ -67,7 +67,7 @@ def run(settings: WorkerSettings, stop: threading.Event) -> None:
         MachineLostError: The coordinator gave this machine to another worker, or does not know it.
         AstronousError: Another worker of this machine is running here.
     """
-    root = settings.home / "worker" / _folder_name(settings.machine)
+    root = settings.home / "worker" / folder_name(settings.machine)
     address, secret = Address.parse(settings.url), _read_secret(settings.secret_file)
     with _only_worker(root / "worker.lock"):
         machine, parts = build(root)
@@ -215,7 +215,7 @@ def _loop_guard(root: Path) -> LoopGuard:
     return LoopGuard(StateStore(root / "loop_guard", system_clock), load_loop_guard())
 
 
-def _folder_name(machine: str) -> str:
+def folder_name(machine: str) -> str:
     if not machine or machine.startswith(".") or "/" in machine:
         raise ConfigError(f"{machine!r} cannot be the name of a machine")
     return machine

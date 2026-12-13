@@ -29,7 +29,7 @@ from astronous.coordinator.orders import (
     insert_job,
     read_base,
 )
-from astronous.coordinator.rows import dump, select_subjects
+from astronous.coordinator.rows import SubjectRow, dump, select_subjects
 from astronous.coordinator.slices import PLANNER, describe_limits
 from astronous.coordinator.snapshot import read_fleet
 from astronous.coordinator.specs import Assignment, build_spec
@@ -147,11 +147,10 @@ class Ledger:
         session = find_session(connection, action, self.configuration.adapters)
         switch = describe_switch(connection, action)
         briefing = read_briefing(connection, action, order.row, goes_on=bool(session))
-        if messages := self._messages_for(order):
+        flow = self.flows[order.project]
+        if messages := factory_messages(connection, self.configuration, flow, action, order.row):
             briefing["messages"] = messages
-        assignment = Assignment(
-            action, order.row, project, self.flows[order.project], base, session, briefing
-        )
+        assignment = Assignment(action, order.row, project, flow, base, session, briefing)
         spec = build_spec(self.configuration, assignment)
         adapter = self.configuration.adapters.get(str(spec.get("adapter", "")))
         command = describe_command(offer, spec, adapter)
@@ -163,15 +162,6 @@ class Ledger:
         order.change.has_held_jobs |= is_merge
         order.change.due.add(action.subject)
         return f"queued on {machine}{switch}{command}"
-
-    def _messages_for(self, order: Order) -> list[str]:
-        """Return what the factory itself has to say to an agent; a reviewer judges the change and nothing else."""
-        action = order.action
-        if action.kind is not ActionKind.START_AGENT or not order.row or action.arguments.get("item"):
-            return []
-        if action.arguments["job"] == PLANNER:
-            return [describe_limits(self.configuration.rules.get("decomposer"))]
-        return find_near(order.change.connection, order.row, self.flows[order.project])
 
     def _close_work(self, order: Order) -> str:
         """Give up on work whose machine is gone, unless it came back since the decision."""
@@ -196,6 +186,21 @@ class Ledger:
 
     def _notify(self, order: Order) -> str:
         return f"sent {people.notify(order.change, order.action)} message(s)"
+
+
+def factory_messages(
+    connection: sqlite3.Connection,
+    configuration: Configuration,
+    flow: Flow,
+    action: Action,
+    row: SubjectRow | None,
+) -> list[str]:
+    """Return what the factory itself has to say to an agent; a reviewer judges the change and nothing else."""
+    if action.kind is not ActionKind.START_AGENT or not row or action.arguments.get("item"):
+        return []
+    if action.arguments["job"] == PLANNER:
+        return [describe_limits(configuration.rules.get("decomposer"))]
+    return find_near(connection, row, flow)
 
 
 def _stop_work(order: Order) -> str:
