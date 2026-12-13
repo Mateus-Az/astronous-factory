@@ -30,6 +30,9 @@ Commands of a module, with its own options, help and exit codes; `cli/forwarded.
 | `add PATH`, `check PATH`, `doctor` | [onboarding](onboarding.md): propose and prove the configuration of a project, check the installation |
 | `panel` | [panel](panel.md): the local web page |
 | `findings`, `evaluation`, `sandbox`, `workspaces` | [findings](findings.md), [evaluation](evaluation.md), [sandbox](sandbox.md), [workspaces](workspaces.md) |
+| `usage`, `metrics`, `lessons` | [usage](usage.md), [metrics](metrics.md), [lessons](lessons.md): what work costs, where time goes, what past failures teach |
+| `precheck`, `mutation`, `collision` | [precheck](precheck.md), [mutation](mutation.md), [collision](collision.md): checks of a change |
+| `cleanup` | [cleanup](cleanup.md): what is left over |
 | `host`, `notices`, `signals` | [host](host.md), [notices](notices.md), [signals](signals.md) |
 
 `--json` prints the answer as data. Exit codes: 0 done, 1 refused with the reason on standard error, 2 wrong usage, 130 interrupted.

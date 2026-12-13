@@ -6,14 +6,16 @@ from typing import Any
 from astronous.coordinator import jobs, leases
 from astronous.coordinator.api import Call, Reply, Role, Route, read_number, read_text
 from astronous.coordinator.errors import RefusalError, invalid
-from astronous.coordinator.rows import BATCH, REQUEST
+from astronous.coordinator.rows import BATCH, REQUEST, dump
 from astronous.coordinator.runtime import Runtime
-from astronous.coordinator.sync import apply_heartbeat, parse_amounts, parse_heartbeat
+from astronous.coordinator.sync import apply_heartbeat, parse_amounts, parse_heartbeat, parse_holds
 
 LONGEST_WAIT_S = 20.0
 _UNPROVED_MERGES = (
-    "SELECT DISTINCT subjects.project FROM subjects JOIN jobs ON jobs.subject = subjects.id WHERE jobs.machine = ? "
-    "AND jobs.kind = 'merge' AND jobs.status = 'finished' AND subjects.kind = ? AND subjects.ended = 0"
+    "SELECT DISTINCT subjects.project FROM json_each(?) AS projects "
+    "JOIN subjects ON subjects.project = projects.value AND subjects.kind = ? AND subjects.ended = 0 "
+    "JOIN jobs ON jobs.subject = subjects.id "
+    "WHERE jobs.machine = ? AND jobs.kind = 'merge' AND jobs.status = 'finished'"
 )
 
 
@@ -35,6 +37,7 @@ class WorkerRoutes:
         request = {
             "boot_id": read_text(call.body, "boot_id"),
             "measured": parse_amounts(call.body.get("measured")),
+            "holds": parse_holds(call.body.get("holds")),
             "holding": _read_holding(call.body.get("holding")),
         }
         joined = runtime.store.change(
@@ -61,14 +64,17 @@ class WorkerRoutes:
         worker_session = read_text(call.body, "worker_session")
         free = parse_amounts(call.body.get("free"))
         deadline = time.monotonic() + read_number(call.body, "wait_s", LONGEST_WAIT_S)
-        bell = self._runtime.bells.of(machine)
+        bells = self._runtime.bells
+        bell, freed = bells.of(machine), bells.freed[machine]
         while True:
             # Cleared before looking, so that work which arrives in between rings it again.
             bell.clear()
             is_ready = self._has_work(machine, worker_session)
             grants = self._grant(machine, worker_session, free) if is_ready else []
             remaining = deadline - time.monotonic()
-            if grants or remaining <= 0 or self._runtime.stopping.is_set():
+            # Work that only fits since a job ended: the worker has to ask again and say what is free now.
+            is_outdated = is_ready and freed != bells.freed[machine]
+            if grants or is_outdated or remaining <= 0 or self._runtime.stopping.is_set():
                 return Reply(200, {"jobs": [vars(grant) for grant in grants]})
             bell.wait(remaining)
 
@@ -80,6 +86,9 @@ class WorkerRoutes:
         answer = runtime.store.change(
             lambda change: apply_heartbeat(change, terms, flows, configuration.machines[machine], heartbeat)
         )
+        if heartbeat.results:
+            runtime.bells.freed[machine] += 1
+            runtime.bells.ring([machine])
         return Reply(
             200,
             {
@@ -137,7 +146,10 @@ class WorkerRoutes:
                 return []
             projects = sorted(active.configuration.projects)
             # Whoever just moved a target branch looks too, so that the merge is proved now and not at the next round.
-            merged = {row["project"] for row in connection.execute(_UNPROVED_MERGES, (machine, BATCH))}
+            merged = {
+                row["project"]
+                for row in connection.execute(_UNPROVED_MERGES, (dump(projects), BATCH, machine))
+            }
             mine = [
                 name
                 for place, name in enumerate(projects)

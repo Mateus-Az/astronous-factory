@@ -3,6 +3,7 @@
 import json
 import sqlite3
 from collections.abc import Iterable, Mapping
+from typing import Any
 
 from astronous.config.model import Configuration
 from astronous.coordinator.capacity import AccountStatus, Fleet, MachineStatus
@@ -10,6 +11,7 @@ from astronous.coordinator.placement import Recent, Task
 from astronous.coordinator.rows import SubjectRow
 
 _PLACE_FAILURES = frozenset({"crash", "launch"})
+REMEMBERED_S = 5.0
 FAILURES_BEFORE_LEAVING = 2
 """Failures in a row after which a task no longer insists on its account."""
 
@@ -21,6 +23,19 @@ def read_fleet(connection: sqlite3.Connection, configuration: Configuration, now
         for row in connection.execute("SELECT * FROM accounts")
     }
     return Fleet(configuration, machines, accounts, now)
+
+
+class RecentWork:
+    """Remembers `read_recent` for a moment: it only ranks accounts, by minutes, and reads the work of an hour."""
+
+    def __init__(self) -> None:
+        self._read_at = -REMEMBERED_S
+        self._found: Recent = {}
+
+    def read(self, connection: sqlite3.Connection, now: float, minutes: float) -> Recent:
+        if not 0 <= now - self._read_at < REMEMBERED_S:
+            self._found, self._read_at = read_recent(connection, now, minutes), now
+        return self._found
 
 
 def read_recent(connection: sqlite3.Connection, now: float, minutes: float) -> Recent:
@@ -55,6 +70,9 @@ def describe_task(row: SubjectRow, role: str, jobs: Iterable[sqlite3.Row]) -> Ta
 
 
 def _read_machine(row: sqlite3.Row) -> MachineStatus:
-    measured: Mapping[str, Mapping[str, float]] = json.loads(row["measured"])
+    measured: Mapping[str, Mapping[str, Any]] = json.loads(row["measured"])
     held = {name: int(count) for name, count in measured.get("held", {}).items()}
-    return MachineStatus(row["state"], row["lease_until"], row["seen_at"], measured.get("free", {}), held)
+    holds = {name: str(reason) for name, reason in measured.get("holds", {}).items()}
+    return MachineStatus(
+        row["state"], row["lease_until"], row["seen_at"], measured.get("free", {}), held, holds
+    )

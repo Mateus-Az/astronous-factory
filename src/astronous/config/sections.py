@@ -1,16 +1,19 @@
 """Turns each resolved section into its values. What several sections must agree on is in `checks`."""
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
+from typing import Any
 
 from astronous.common.errors import ConfigError
-from astronous.config.model import Account, Adapter, Factory, Gate, Machine, Project, Provider, Step
+from astronous.config.model import HOLD_ALL, Account, Adapter, Factory, Gate, Machine, Project, Provider, Step
 from astronous.config.reader import Reader
+from astronous.safety.sandbox import Level
 
 LOOPBACK = ("127.0.0.1", "localhost")
 ANY_ADDRESS = "0.0.0.0"
 BUILT_IN_ADAPTER = "command"
+_SANDBOX_LEVELS = tuple(level.label for level in Level)
 
 Names = Iterable[str]
 
@@ -128,13 +131,27 @@ def parse_machines(section: Reader) -> dict[str, Machine]:
             capacity=entry.resources("capacity"),
             keep_free=entry.resources("keep_free"),
             wrap=entry.command("wrap", ("memory",), ()),
+            sandbox=entry.text("sandbox", ""),
+            workspaces=_parse_workspaces(entry),
+            hold=_parse_hold(entry),
             reference=entry.flag("reference", False),
             paid=entry.flag("paid", False),
         )
+        if machines[name].sandbox:
+            entry.check_choice("sandbox", machines[name].sandbox, "level", _SANDBOX_LEVELS)
+        if machines[name].sandbox and machines[name].wrap:
+            entry.refuse("wrap", "and `sandbox` both limit what runs; keep one")
         if not machines[name].capacity:
             entry.refuse("capacity", "is required, such as {agent: 4, cpu: 8, memory: 16GB}")
         entry.close()
     return machines
+
+
+def _parse_hold(entry: Reader) -> Mapping[str, tuple[str, ...]]:
+    section, known = entry.child("hold"), (HOLD_ALL, *entry.child("capacity").chosen_names())
+    for name in section.chosen_names():
+        section.check_choice(name, name, "resource", known)
+    return {name: section.command(name, ()) for name in section.chosen_names()}
 
 
 def parse_gates(section: Reader) -> dict[str, Gate]:
@@ -181,6 +198,7 @@ def _parse_project(name: str, entry: Reader, flows: Names, gates: Names) -> Proj
         agents=limits.whole("agents", 10),
         reviewers=entry.names("reviewers", ("code",)),
         profiles=_parse_profiles(profiles),
+        workspace=_parse_workspace(name, entry),
         enabled=entry.flag("enabled", True),
     )
     for key in ("repository", "base"):
@@ -191,6 +209,37 @@ def _parse_project(name: str, entry: Reader, flows: Names, gates: Names) -> Proj
         chosen.check_choice(job, gate, "gate", gates)
     _close(entry, limits)
     return project
+
+
+def _parse_workspace(name: str, entry: Reader) -> Mapping[str, Any] | None:
+    """Let the pool judge the settings of its copies; where they come from is already said by the project."""
+    from astronous.execution.workspaces import parse_project
+
+    if not entry.has("workspace"):
+        return None
+    settings = entry.child("workspace").plain()
+    for key in ("repository", "base"):
+        if key in settings:
+            entry.refuse("workspace", f"`{key}` is already a key of the project")
+    _judge(entry, "workspace", lambda: parse_project(name, {**settings, "repository": "/", "base": "main"}))
+    return settings
+
+
+def _parse_workspaces(entry: Reader) -> Mapping[str, Any]:
+    from astronous.execution.workspaces import parse_settings
+
+    settings = entry.child("workspaces").plain()
+    if "projects" in settings:
+        entry.refuse("workspaces", "a project says this itself, with `workspace`")
+    _judge(entry, "workspaces", lambda: parse_settings(settings))
+    return settings
+
+
+def _judge(entry: Reader, key: str, parse: Callable[[], object]) -> None:
+    try:
+        parse()
+    except ConfigError as error:
+        entry.refuse(key, str(error))
 
 
 def _parse_profiles(section: Reader) -> Mapping[str, tuple[str, ...]]:

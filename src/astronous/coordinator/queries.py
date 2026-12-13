@@ -11,7 +11,7 @@ from astronous.coordinator.jobs import UNTIL_A_PERSON
 from astronous.coordinator.rows import BATCH, REQUEST, SubjectRow
 
 PAGE = 100
-_OPEN_QUESTIONS = (
+OPEN_QUESTIONS = (
     "FROM questions LEFT JOIN subjects ON subjects.id = questions.subject WHERE answer IS NULL "
     "AND (subjects.id IS NULL OR subjects.entry = questions.entry)"
 )
@@ -32,7 +32,8 @@ def list_requests(connection: sqlite3.Connection, project: str, stage: str, afte
 def show_request(connection: sqlite3.Connection, name: str) -> dict[str, Any]:
     row = _find(connection, name)
     jobs = connection.execute(
-        "SELECT key, kind, slot, machine, account, status, cause, reason, created_at, started_at, ended_at "
+        "SELECT key, kind, slot, machine, account, status, cause, reason, created_at, started_at, ended_at, "
+        "coalesce(json_extract(nullif(result, ''), '$.output.sandbox.level'), '') AS sandbox "
         "FROM jobs WHERE subject = ? ORDER BY created_at, key",
         (row.id,),
     ).fetchall()
@@ -93,7 +94,7 @@ def list_events(connection: sqlite3.Connection, after: int) -> dict[str, Any]:
 
 
 def list_questions(connection: sqlite3.Connection) -> dict[str, Any]:
-    rows = connection.execute(f"SELECT questions.* {_OPEN_QUESTIONS} ORDER BY asked_at, questions.id")
+    rows = connection.execute(f"SELECT questions.* {OPEN_QUESTIONS} ORDER BY asked_at, questions.id")
     items = [
         {
             **{name: row[name] for name in ("id", "purpose", "subject", "basis", "text", "asked_at")},
@@ -111,7 +112,7 @@ def show_status(
     stages = connection.execute(
         "SELECT stage, count(*) AS total FROM subjects WHERE kind = ? GROUP BY stage", (REQUEST,)
     )
-    waiting = connection.execute(f"SELECT count(*) {_OPEN_QUESTIONS}").fetchone()[0]
+    waiting = connection.execute(f"SELECT count(*) {OPEN_QUESTIONS}").fetchone()[0]
     pools = [
         {"name": name, "used": used.get(name, 0), "limit": limit.value, "reason": limit.reason}
         for name, limit in sorted(limits.items())
@@ -131,11 +132,16 @@ def show_status(
 def _describe_machine(fleet: Fleet, name: str) -> dict[str, Any]:
     status = fleet.machines.get(name, MachineStatus())
     is_lost = status.lease_until <= fleet.now
+    kept = [
+        f"no new work for {resource}: {reason}"
+        for resource in fleet.configuration.machines[name].capacity
+        if (reason := fleet.hold_reason(name, resource))
+    ]
     return {
         "id": name,
         "state": "lost" if is_lost else status.state,
         "seen_at": status.seen_at,
-        "reason": fleet.machine_obstacle(name),
+        "reason": fleet.machine_obstacle(name) or "; ".join(kept),
         "free": dict(status.free),
     }
 

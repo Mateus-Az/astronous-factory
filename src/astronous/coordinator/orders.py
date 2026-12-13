@@ -1,10 +1,11 @@
 """The rows of `jobs`, as they are written when the engine orders something. `jobs` ends them."""
 
 import sqlite3
-from collections.abc import Container, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from astronous.common.errors import StateError
+from astronous.coordinator.capacity import Fleet
 from astronous.coordinator.rows import SubjectRow, dump, select_facts
 from astronous.coordinator.store import Change
 from astronous.engine.actions import Action, ActionKind
@@ -24,8 +25,11 @@ class Order:
     row: SubjectRow | None = None
 
 
-def choose_machine(order: Order, configured: Container[str]) -> str:
-    """Pick where a job without an offer runs: where its subject is, or where the work was done last."""
+def choose_machine(order: Order, fleet: Fleet) -> str:
+    """Pick where a job without an offer runs: where its subject is, or where the work was done last.
+
+    A machine that takes no new work is the last choice, since the job would wait there.
+    """
     kind, _, name = order.action.subject.partition("/")
     if kind == "machine":
         return name
@@ -37,10 +41,11 @@ def choose_machine(order: Order, configured: Container[str]) -> str:
         "WHERE machines.lease_until > ? GROUP BY machines.id ORDER BY max(jobs.created_at) DESC, machines.id"
     )
     rows = order.change.connection.execute(query, (order.action.subject, order.change.now))
-    live = [row["id"] for row in rows if row["id"] in configured]
+    live = [row["id"] for row in rows if row["id"] in fleet.configuration.machines]
     if not live:
         raise StateError("no machine is connected")
-    return next((machine for machine in named if machine in live), live[0])
+    willing = [machine for machine in live if not fleet.machine_obstacle(machine)]
+    return next((machine for machine in named if machine in live), (willing or live)[0])
 
 
 def release_held(change: Change) -> None:

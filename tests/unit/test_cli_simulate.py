@@ -28,6 +28,12 @@ class SimulateTest(CommandTest):
                 expected = ["tests", "evidence", "approval", "merge", "main"]
                 self.assertEqual(self.path_of(answer, "batch/b-1"), expected)
 
+    def test_step_after_the_merge_shows_in_the_path_of_the_batch(self) -> None:
+        text = example("library").replace("gates: {gate: check,", "gates: {gate: check, after: check,")
+        make_home(self.home, text)
+        answer = self.simulate("date-library", "--requests", "1")
+        self.assertEqual(self.path_of(answer, "batch/b-1")[-3:], ["merge", "after", "main"])
+
     def test_bad_result_goes_to_rework_and_comes_back(self) -> None:
         make_home(self.home, example("web-site"))
         for job in ("gate", "reviewer"):

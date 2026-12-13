@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from astronous.coordinator.errors import RefusalError, invalid, not_found
 from astronous.coordinator.rows import SubjectRow, dump, select_subjects, store_fact
 from astronous.coordinator.store import Change
-from astronous.engine.actions import Action
+from astronous.engine.actions import Action, ActionKind
 from astronous.engine.facts import Binding, Fact
 from astronous.engine.flow import Flow
 
@@ -38,6 +38,9 @@ def ask(change: Change, flow: Flow, action: Action, row: SubjectRow | None) -> N
     fact = action.facts[0] if action.facts else ""
     definition = flow.facts.get(fact.removeprefix(f"{action.subject}/"))
     has_answer_fact = definition is not None and definition.collector == ANSWERS
+    # A question about a commit shows its evidence; one about a stay has to say how the batch came to be there.
+    is_stuck = definition is not None and definition.bound is Binding.ENTRY and row and row.members
+    why = f": {_last_move(change, action.subject)}" if is_stuck else ""
     change.connection.execute(
         "INSERT OR IGNORE INTO questions (id, purpose, subject, fact, entry, basis, text, options, evidence, asked_at) "
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -48,7 +51,7 @@ def ask(change: Change, flow: Flow, action: Action, row: SubjectRow | None) -> N
             fact if has_answer_fact else "",
             action.entry,
             _basis(flow, fact.removeprefix(f"{action.subject}/"), row) if has_answer_fact else "",
-            _describe(action, row),
+            _describe(action, row) + why,
             dump(arguments.get("choices", []) if has_answer_fact else []),
             dump(_evidence(change, action.subject)),
             change.now,
@@ -159,9 +162,19 @@ def _describe(action: Action, row: SubjectRow | None) -> str:
     return f"{row.state.get('title') or row.id}: {row.state.get('reason') or action.reason}"
 
 
+def _last_move(change: Change, subject: str) -> str:
+    """Return why a subject is where it is. A request keeps this in its own record; a batch does not."""
+    query = (
+        "SELECT reason FROM decisions WHERE subject = ? AND outcome = 'done' AND action_key LIKE ? "
+        "ORDER BY journal_id DESC LIMIT 1"
+    )
+    row = change.connection.execute(query, (subject, f"{subject}/{ActionKind.MOVE}:%")).fetchone()
+    return str(row["reason"]) if row else ""
+
+
 def _evidence(change: Change, subject: str) -> list[dict[str, object]]:
     rows = change.connection.execute(
-        "SELECT evidence.name, variant, sha256, media_type FROM evidence JOIN jobs ON jobs.key = job_key "
+        "SELECT evidence.name, variant, sha256, size, media_type FROM evidence JOIN jobs ON jobs.key = job_key "
         "WHERE jobs.subject = ? ORDER BY jobs.created_at DESC, evidence.name, variant LIMIT 100",
         (subject,),
     )

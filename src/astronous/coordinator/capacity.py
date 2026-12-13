@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from threading import Lock
 
-from astronous.config.model import Configuration, Machine
+from astronous.config.model import HOLD_ALL, Configuration, Machine
 
 READINGS_BEFORE_DOUBT = 3
 """Heartbeats without a reading after which nothing new goes to a machine."""
@@ -54,6 +54,8 @@ class MachineStatus:
     """What the machine measured as free."""
     held: Mapping[str, int] = field(default_factory=dict)
     """What the jobs that were running at that moment had reserved; the measure already counts their use."""
+    holds: Mapping[str, str] = field(default_factory=dict)
+    """What its owner answered for each resource with a `hold`: why it is kept, or an empty text."""
 
 
 @dataclass(frozen=True)
@@ -96,9 +98,19 @@ class Fleet:
             return "its worker is not connected"
         if self.now - status.seen_at > READINGS_BEFORE_DOUBT * self.configuration.factory.heartbeat:
             return "there is no recent reading"
+        if reason := self.hold_reason(name, HOLD_ALL):
+            return reason
         keep_free = self.configuration.machines[name].keep_free
         low = [item for item, floor in keep_free.items() if status.free.get(item, floor) < floor]
         return f"less free {', '.join(sorted(low))} than `keep_free` asks" if low else ""
+
+    def hold_reason(self, name: str, resource: str) -> str:
+        """Say why the owner of a machine keeps a resource, or `all`; empty when new work may take it."""
+        if resource not in self.configuration.machines[name].hold:
+            return ""
+        answers = self.machines.get(name, MachineStatus()).holds
+        reason = answers.get(resource, "its owner was not asked yet")
+        return f"on hold: {reason}" if reason else ""
 
 
 def all_limits(fleet: Fleet) -> dict[str, Limit]:
@@ -121,10 +133,11 @@ def all_limits(fleet: Fleet) -> dict[str, Limit]:
 
 
 def _machine_limits(fleet: Fleet, machine: Machine) -> dict[str, Limit]:
-    obstacle = fleet.machine_obstacle(machine.name)
+    closed = fleet.machine_obstacle(machine.name)
     status = fleet.machines.get(machine.name, MachineStatus())
     limits = {}
     for resource, declared in machine.capacity.items():
+        obstacle = closed or fleet.hold_reason(machine.name, resource)
         limit = Limit(0, obstacle) if obstacle else _measured_limit(machine, status, resource, declared)
         limits[f"machine:{machine.name}/{resource}"] = limit
     return limits

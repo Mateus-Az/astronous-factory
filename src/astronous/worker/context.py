@@ -19,6 +19,7 @@ from astronous.observability.output_digest import Settings as DigestSettings
 from astronous.quality.findings import Settler
 from astronous.quality.roles import RolesConfig
 from astronous.safety.secrets_gate import Gate
+from astronous.worker.copies import Copies, Place, Wanted
 from astronous.worker.folders import JobFolder, JobFolders, SessionTrees
 from astronous.worker.model import Job, MachineSettings
 from astronous.worker.supervise import Limits, StopSignal, Watch, supervise
@@ -33,8 +34,10 @@ class StoppedError(AdapterError):
 class Tools:
     """What all jobs of this machine share."""
 
+    home: Path
     repositories: Repositories
     folders: JobFolders
+    copies: Copies
     sessions: SessionTrees
     roles: RolesConfig
     gate: Gate
@@ -63,6 +66,12 @@ class JobContext:
     @property
     def repository(self) -> Repository:
         return self.tools.repositories.get(self.job.place.repository)
+
+    def check_out(self, commit: str, tree: Path, *, has_work: bool = False) -> Place:
+        """Put the project at `commit` in `tree`, which is inside the folder of this job."""
+        job = self.job
+        wanted = Wanted(job.project, commit, job.place.expected_base, self.path, tree, has_work)
+        return self.tools.copies.check_out(wanted, self.repository, self.stop.wait)
 
     def require_lease(self) -> None:
         """Make sure, right before an effect, that the job still belongs to this machine."""

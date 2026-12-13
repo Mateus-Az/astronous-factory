@@ -16,6 +16,7 @@ from astronous.common.errors import AdapterError, AstronousError
 from astronous.common.files import read_json, write_json
 from astronous.knowledge.messaging import MessageError
 from astronous.worker.client import Connection, RefusedError, UnreachableError
+from astronous.worker.hold import Holds
 from astronous.worker.holding import Ended, HeldJobs
 from astronous.worker.lease import Lease, load_lease, save_lease
 from astronous.worker.model import MachineSettings, failed
@@ -49,6 +50,7 @@ class Machine:
         self._settings_hash = ""
         self._pauses = Pauses()
         self._settings = MachineSettings.from_dict(read_json(root / "settings.json", {}))
+        self._use_copies()
         self.spool = parts.spool
         self.heartbeat_s = _DEFAULT_HEARTBEAT_S
         self.watch: list[Mapping[str, Any]] = []
@@ -57,6 +59,8 @@ class Machine:
         """Set when there is something to say before the next heartbeat."""
         self.room = threading.Event()
         """Set when this machine may be able to take work that it could not take before."""
+        self.holds = Holds()
+        self.holds.use(self._settings.hold)
         self.jobs = HeldJobs(parts.tools, parts.spool, self._holds_lease, self._job_ended)
 
     @property
@@ -121,7 +125,15 @@ class Machine:
         settings, measured = self._settings, self._parts.sensors.measure()
         if is_below_reserve(measured, settings.keep_free):
             return {}
-        return free_capacity(settings.capacity, self.jobs.uses(), measured, settings.keep_free)
+        return self.holds.limit(
+            free_capacity(settings.capacity, self.jobs.uses(), measured, settings.keep_free)
+        )
+
+    def ask_owner(self) -> None:
+        """Find out what the owner of this machine keeps, and say at once what changed."""
+        if self.holds.look():
+            self.wake.set()
+            self.room.set()
 
     def seconds_to_next_beat(self) -> float:
         return self.heartbeat_s if self.is_joined else RETRY_S
@@ -135,6 +147,7 @@ class Machine:
             "boot_id": boot_id(),
             "worker_version": installed_version(),
             "measured": self._parts.sensors.measure(),
+            "holds": dict(self.holds.answers),
             # Accepted results too: after a power cut the coordinator may know neither the result nor the job.
             "holding": self.jobs.holding() + self.spool.known(),
         }
@@ -162,6 +175,7 @@ class Machine:
             {
                 "worker_session": self._session,
                 "measured": parts.sensors.measure(),
+                "holds": dict(self.holds.answers),
                 "holding": sorted(set(tokens)),
                 "results": results,
                 "facts": [fact.to_dict(sent_at - seen_at) for fact, seen_at in facts],
@@ -231,9 +245,14 @@ class Machine:
 
     def _use(self, settings: Mapping[str, Any], settings_hash: str) -> None:
         self._settings = MachineSettings.from_dict(settings)
+        self._use_copies()
         self._settings_hash = settings_hash
+        self.holds.use(self._settings.hold)
         # A restarted worker needs them to understand agents that run before it can join.
         write_json(self._root / "settings.json", settings)
+
+    def _use_copies(self) -> None:
+        self._parts.tools.copies.use(self._settings.workspaces, self._settings.projects)
 
     def _renew(self, sent_at: float, answer: Mapping[str, Any]) -> None:
         self._lease = self._lease.renewed(sent_at, float(answer["lease_s"]))

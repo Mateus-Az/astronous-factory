@@ -12,14 +12,16 @@ from astronous.quality.roles.request import PreviousRound
 from astronous.worker.mailbox import READER
 from astronous.worker.model import Job
 
-OUTPUT_FILE = "output.json"
-MESSAGES = "messages"
+OUTBOX = "outbox"
+"""The only folder of a job, besides its tree, that its agent may write."""
+OUTPUT_FILE = f"{OUTBOX}/output.json"
+MESSAGES = f"{OUTBOX}/messages"
 
 
 def build_prompt(job: Job, config: RolesConfig, folder: Path, diff: str) -> str:
     """Write what the agent reads. `diff` is what a reviewer judges; a builder starts with none."""
     role = config.role(job.role)
-    diff_file = folder / "change.diff"
+    diff_file = folder / OUTBOX / "change.diff"
     if diff:
         diff_file.write_text(diff, encoding="utf-8")
     given = job.input

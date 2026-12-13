@@ -21,9 +21,10 @@ def ready_batch(
     connection: sqlite3.Connection, project: str, flow: Flow, settings: Settings, now: float
 ) -> Fact:
     """Return the members of the next batch as a fact; an empty list when there is none, with the reason."""
-    open_batches = connection.execute(
-        "SELECT count(*) FROM subjects WHERE project = ? AND kind = ? AND ended = 0", (project, BATCH)
-    ).fetchone()[0]
+    rows = connection.execute(
+        "SELECT stage FROM subjects WHERE project = ? AND kind = ? AND ended = 0", (project, BATCH)
+    )
+    open_batches = sum(not flow.subjects[BATCH].stages[row["stage"]].landed for row in rows)
     if open_batches >= settings.max_lanes:
         return Fact([], observed_at=now, reason=f"{open_batches} batch(es) are already open")
     base_key = f"project/{project}/base.commit"

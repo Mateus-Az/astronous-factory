@@ -49,7 +49,7 @@ $ astronous init
 created /your/home/.astronous/secrets/worker
 created /your/home/.astronous/secrets/operator
 created /your/home/.astronous/astronous.yaml
-next: edit /your/home/.astronous/astronous.yaml, then run `astronous validate`
+next: run `astronous add PROJECT_FOLDER`, then `astronous validate`
 $ cat > ~/.astronous/astronous.yaml <<EOF
 version: 1
 people: {approve_batch: [owner], answer_request: [owner], enable_account: [owner], spend: [owner]}
@@ -96,18 +96,18 @@ stack and collects the evidence. Then it stops, because only a person may go on:
 $ until astronous questions | grep -q approve_batch; do sleep 1; done
 $ astronous status r-contact
 r-contact  Add a contact page
-stage    approval, for 1s
+stage    approval, for 0s
 project  web-shop
 reason   evidence.result is passed
 
-kind         status    cause  machine    account
-start_agent  finished  ok     machine-a  account-a
-run          finished  ok     machine-a  -
-start_agent  finished  ok     machine-a  account-a
+kind         status    cause  machine    account    sandbox
+start_agent  finished  ok     machine-a  account-a  none
+run          finished  ok     machine-a  -          none
+start_agent  finished  ok     machine-a  account-a  none
 $ astronous questions
-batch/b-1/ask_person:approve_batch/e4/8ac748e077b71539a4eb73f7e690c64655f6b88d/a1  approve_batch for batch/b-1, asked 1s ago
+batch/b-1/ask_person:approve_batch/e4/5f64e1619556a02b469bb66338452bbcbdda48c6/a1  approve_batch for batch/b-1, asked 0s ago
     batch/b-1: 1 request(s): request/r-contact
-    astronous answer batch/b-1/ask_person:approve_batch/e4/8ac748e077b71539a4eb73f7e690c64655f6b88d/a1 approve|reject --basis=8ac748e077b71539a4eb73f7e690c64655f6b88d
+    astronous answer batch/b-1/ask_person:approve_batch/e4/5f64e1619556a02b469bb66338452bbcbdda48c6/a1 approve|reject --basis=5f64e1619556a02b469bb66338452bbcbdda48c6
 ```
 
 `main` has not moved:
@@ -123,8 +123,8 @@ Copy the command that `questions` printed, choose `approve` and say who you are.
 the meantime, the answer is refused.
 
 ```console
-$ astronous answer batch/b-1/ask_person:approve_batch/e4/8ac748e077b71539a4eb73f7e690c64655f6b88d/a1 approve --basis=8ac748e077b71539a4eb73f7e690c64655f6b88d --by owner
-batch/b-1/ask_person:approve_batch/e4/8ac748e077b71539a4eb73f7e690c64655f6b88d/a1: approve, by owner
+$ astronous answer batch/b-1/ask_person:approve_batch/e4/5f64e1619556a02b469bb66338452bbcbdda48c6/a1 approve --basis=5f64e1619556a02b469bb66338452bbcbdda48c6 --by owner
+batch/b-1/ask_person:approve_batch/e4/5f64e1619556a02b469bb66338452bbcbdda48c6/a1: approve, by owner
 $ until astronous status r-contact | grep -q '^stage *main'; do sleep 1; done
 $ git -C ~/demo/site.git log --format=%s main
 Merge request/r-contact (batch 1)
@@ -140,32 +140,32 @@ Each decision was made by a rule and is recorded with its reason. `why` shows al
 
 ```console
 $ astronous why r-contact | grep -A1 'done'
-2026-12-13 00:09:05  R7  move:gate [done]
+2026-12-13 01:00:58  R7  move:gate [done]
     because delivery.status is delivered
 --
-2026-12-13 00:09:05  R15  move:review [done]
+2026-12-13 01:00:58  R15  move:review [done]
     because gate.result is passed
 --
-2026-12-13 00:09:05  R20  move:batch [done]
+2026-12-13 01:00:59  R20  move:batch [done]
     because review.result is approve
 --
-2026-12-13 00:09:05  B4  batch/b-1  move:tests [done]
+2026-12-13 01:00:59  B4  batch/b-1  move:tests [done]
     because assembly.result is passed
 --
-2026-12-13 00:09:05  B7  batch/b-1  move:evidence [done]
+2026-12-13 01:00:59  B7  batch/b-1  move:evidence [done]
     because tests.result is passed
 --
-2026-12-13 00:09:05  B10  batch/b-1  move:approval [done]
+2026-12-13 01:00:59  B10  batch/b-1  move:approval [done]
     because evidence.result is passed
 --
-2026-12-13 00:09:07  B16  batch/b-1  move:merge [done]
+2026-12-13 01:01:00  B16  batch/b-1  move:merge [done]
     because approval.answer is approve (owner answered approve); base.current is True
 --
-2026-12-13 00:09:07  R2  move:main [done]
-    because git.merged is True (compared with 8ac748e077b71539a4eb73f7e690c64655f6b88d)
+2026-12-13 01:01:00  R2  move:main [done]
+    because git.merged is True (compared with 5f64e1619556a02b469bb66338452bbcbdda48c6)
 --
-2026-12-13 00:09:07  B2  batch/b-1  move:main [done]
-    because git.merged is True (compared with 8ac748e077b71539a4eb73f7e690c64655f6b88d)
+2026-12-13 01:01:00  B2  batch/b-1  move:main [done]
+    because git.merged is True (compared with 5f64e1619556a02b469bb66338452bbcbdda48c6)
 ```
 
 The rules are in [`default.yaml`](../src/astronous/engine/flows/default.yaml), and you can change them: [engine](modules/engine.md).

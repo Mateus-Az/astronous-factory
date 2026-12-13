@@ -10,7 +10,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from astronous.adapters import Cause, parse_definition
+from astronous.adapters import AdapterDefinition, Cause, parse_definition
 from astronous.knowledge.rulebook import OwnerRules
 from astronous.observability.output_digest import load_settings as load_digest_settings
 from astronous.quality.findings import Settler, build_settings
@@ -18,6 +18,7 @@ from astronous.quality.roles import load_config
 from astronous.safety.secrets_gate import Gate
 from astronous.safety.secrets_gate import load_settings as load_secret_rules
 from astronous.worker.context import JobContext, StoppedError, Tools
+from astronous.worker.copies import Copies
 from astronous.worker.folders import JobFolders, SessionTrees
 from astronous.worker.jobs import perform
 from astronous.worker.lease import boot_clock
@@ -49,6 +50,8 @@ def git(folder: Path, *arguments: str) -> str:
 
 
 class JobCase(unittest.TestCase):
+    sandbox = ""
+
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -61,9 +64,13 @@ class JobCase(unittest.TestCase):
         git(self.source, "init", "--quiet", "--initial-branch=main")
         git(self.source, "remote", "add", "origin", str(self.remote))
         self.base = self.commit("main", {"a.txt": "a\n"}, None)
+        repositories = Repositories(self.root / "repositories")
+        self.copies = Copies(self.root / "pool", self.root / "work", repositories)
         self.tools = Tools(
-            repositories=Repositories(self.root / "repositories"),
-            folders=JobFolders(self.root / "work"),
+            home=self.root / "home",
+            repositories=repositories,
+            folders=JobFolders(self.root / "work", self.copies.give_back),
+            copies=self.copies,
             sessions=SessionTrees(self.root / "sessions"),
             roles=ROLES,
             gate=GATE,
@@ -97,15 +104,17 @@ class JobCase(unittest.TestCase):
             "spec": {**body, "workspace": workspace},
         }
 
+    def agent(self, script: str) -> AdapterDefinition:
+        source = self.root / f"script-{self.count}"
+        source.write_text(script)
+        return parse_definition("agent", {**AGENT, "environment": {"SCRIPT": str(source)}})
+
     def context(self, claimed: dict[str, Any], script: str = "") -> JobContext:
         def await_lease(stop: StopSignal) -> None:
             if stop.is_set():
                 raise StoppedError(stop.reason)
 
-        source = self.root / f"script-{self.count}"
-        source.write_text(script)
-        agent = parse_definition("agent", {**AGENT, "environment": {"SCRIPT": str(source)}})
-        settings = MachineSettings({}, {}, (), {"agent": agent}, {})
+        settings = MachineSettings({}, {}, (), self.sandbox, {"agent": self.agent(script)}, {})
         folder = self.tools.folders.create(claimed)
         return JobContext(Job.from_dict(claimed), folder, settings, self.tools, self.stop, await_lease)
 

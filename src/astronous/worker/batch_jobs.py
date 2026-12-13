@@ -84,7 +84,7 @@ def _stack(context: JobContext) -> Batch:
     job, tree = context.job, context.path / "stack"
     base = job.place.start_commit
     context.repository.require([base, *(member.commit for member in job.members)])
-    context.repository.check_out(base, tree)
+    context.check_out(base, tree)
     git(tree, "update-ref", "refs/merge-train/target", base)
     git(tree, "config", "user.name", "astronous")
     git(tree, "config", "user.email", "worker@localhost")

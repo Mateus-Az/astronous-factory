@@ -13,7 +13,8 @@ it, and Git, builds and captures are jobs.
 3. **Lease per machine.** One row renews every job of a machine, so a heartbeat is one write. A result needs the token of its job; a late
    or unknown one changes no row, and the same one twice has one effect. Lost work is released after the lease and the flow's `lease_grace`.
 4. **Limits.** `factory`, `project:`, `provider:`, `account:` and `machine:<id>/<resource>`. An agent uses all of them, a command only its
-   machine. A machine takes nothing while its worker is silent for three heartbeats, or below `keep_free`.
+   machine. A machine takes nothing while its worker is silent for three heartbeats, or below `keep_free`. What its owner keeps with
+   `hold` has a limit of 0 until the worker reports that it is free, and the reason is in `status`.
 5. **Fair order.** Work in progress first, then the project with the least in use for its weight; inside it returned work, then waiting
    time, with one point of priority worth 30 minutes. A freed place wakes a few candidates, not the whole queue.
 6. **Accounts.** `model_policy` chooses. A task keeps its account and its conversation; new tasks go to the lowest projected use. A switch
@@ -60,6 +61,8 @@ person activates it, also across a restart.
 
 ## Limits
 
+- A job that was already queued on a machine when its owner took it back waits there; it does not move to another machine.
+- The step after a merge runs at least once: when its machine disappears before reporting, it runs again elsewhere.
 - The role of a reviewer does not reach `model_policy`: all reviewers of a project share one choice of model.
 - `model_policy` gets no measured history yet, so its default matrix and rules decide. Accounts have no ceiling or reserve for urgent work.
 - Not produced yet: `collision.open`, a deadline for messages. The observe mode of the engine is not wired.

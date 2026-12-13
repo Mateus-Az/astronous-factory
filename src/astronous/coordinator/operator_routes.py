@@ -14,6 +14,7 @@ from astronous.coordinator.errors import RefusalError, invalid, not_found
 from astronous.coordinator.jobs import UNTIL_A_PERSON
 from astronous.coordinator.people import Answer, answer
 from astronous.coordinator.replay import replay
+from astronous.coordinator.reports import read_report
 from astronous.coordinator.runtime import Runtime
 from astronous.coordinator.snapshot import read_fleet
 from astronous.coordinator.store import Change
@@ -44,6 +45,7 @@ class OperatorRoutes:
             ("POST", "/v1/flows/{flow_hash}/activate", self.activate_flow),
             ("GET", "/v1/evidence/{sha256}", self.show_evidence),
             ("GET", "/v1/status", self.show_status),
+            ("GET", "/v1/reports/{name}", self.show_report),
             ("GET", "/v1/events", self.list_events),
         ]
         return [Route(method, path, Role.OPERATOR, operation) for method, path, operation in found]
@@ -156,6 +158,9 @@ class OperatorRoutes:
             fleet = read_fleet(connection, runtime.active.configuration, runtime.store.clock())
             used = runtime.memory.pools.used()
             return Reply(200, queries.show_status(connection, fleet, all_limits(fleet), used))
+
+    def show_report(self, call: Call, name: str) -> Reply:
+        return Reply(200, self._read(read_report, self._runtime.home, name))
 
     def list_events(self, call: Call) -> Reply:
         """Return the decisions after `after`, waiting for the first one if there is none yet."""

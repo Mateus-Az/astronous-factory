@@ -102,22 +102,6 @@ class Offers:
     def has_room(self, uses: Mapping[str, int], used: Mapping[str, int]) -> bool:
         return all(used.get(name, 0) + count <= self.limits.get(name, 0) for name, count in uses.items())
 
-    def count_places(self, offers: Fact, used: Mapping[str, int]) -> int:
-        """Estimate how many jobs the offers could still take; never too low."""
-        places: dict[str, int] = {}
-        shared = None
-        for offer in offers.value if isinstance(offers.value, list) else ():
-            rooms = {
-                name: (self.limits.get(name, 0) - used.get(name, 0)) // count
-                for name, count in offer["uses"].items()
-                if count
-            }
-            common = [room for name, room in rooms.items() if name == FACTORY or name.startswith("project:")]
-            shared = min(common) if common else None
-            places[offer["machine"]] = max(places.get(offer["machine"], 0), min(rooms.values(), default=1))
-        total = sum(places.values())
-        return max(min(total, shared) if shared is not None else total, 0)
-
     def _fact(self, offers: Iterable[Offer], used: Mapping[str, int], reason: str) -> Fact:
         """Keep the best offers, the ones with room first; the rest would only make the journal large."""
         open_offers: list[Offer] = []

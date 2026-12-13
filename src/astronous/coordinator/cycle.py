@@ -13,15 +13,15 @@ from astronous.coordinator.capacity import all_limits
 from astronous.coordinator.errors import StorageError
 from astronous.coordinator.facts import FactReader
 from astronous.coordinator.fairness import Candidate, Share
+from astronous.coordinator.free_places import FreePlaces
 from astronous.coordinator.ledger import Cycle
 from astronous.coordinator.memory import Memory
 from astronous.coordinator.orders import release_held
 from astronous.coordinator.placement import Offers, Task
 from astronous.coordinator.planning import Decision, Due, decide_in_order, in_turn, is_news
 from astronous.coordinator.rows import SubjectRow, select_facts, select_jobs, select_subjects, watched_subject
-from astronous.coordinator.snapshot import describe_task, read_fleet, read_recent
+from astronous.coordinator.snapshot import describe_task, read_fleet
 from astronous.coordinator.store import Change, Store
-from astronous.coordinator.waiting import Waiter
 from astronous.engine.actions import ActionKind
 from astronous.engine.facts import LIMIT, Fact
 from astronous.engine.flow import Flow
@@ -50,7 +50,7 @@ class Cycles:
         due = self._memory.take_due(now, limit)
         with self._store.database.read() as connection:
             prepared = _Preparation(connection, active, self._memory, now)
-            due += self._memory.waiting.take(CANDIDATES, prepared.shares(), prepared.can_place)
+            due += self._memory.waiting.take(CANDIDATES, prepared.shares(), prepared.places())
             if not due:
                 return 0
             decisions = self._decide(prepared, due)
@@ -121,9 +121,8 @@ class _Preparation:
             fleet,
             {name: limit.value for name, limit in limits.items()},
             active.policy,
-            read_recent(connection, now, active.policy.cache_ttl_minutes),
+            memory.recent.read(connection, now, active.policy.cache_ttl_minutes),
         )
-        self._places: dict[str, int] = {}
         bases = select_facts(connection, [f"project/{name}/base.commit" for name in self._projects()])
         self._bases = {key.split("/")[1] for key in bases}
 
@@ -171,21 +170,8 @@ class _Preparation:
             for name, project in self._projects().items()
         }
 
-    def can_place(self, waiter: Waiter) -> bool:
-        """Tell whether it is worth asking a waiting subject: its areas are free and its offers have room.
-
-        Counts down, so that one free place wakes two subjects and not everybody who could use it.
-        """
-        if any(self._used.get(area, 0) for area in waiter.areas):
-            return False
-        for pool in waiter.pools:
-            if pool not in self._places:
-                offers = self._group_offer(pool)
-                self._places[pool] = 2 * self._offers.count_places(offers, self._used)
-            if self._places[pool] > 0:
-                self._places[pool] -= 1
-                return True
-        return False
+    def places(self) -> FreePlaces:
+        return FreePlaces(self._used, self._group_offer, self._offers.has_room)
 
     def _projects(self) -> Mapping[str, Project]:
         return self._active.configuration.projects

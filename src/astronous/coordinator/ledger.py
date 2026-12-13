@@ -27,6 +27,7 @@ from astronous.coordinator.orders import (
     read_base,
 )
 from astronous.coordinator.rows import dump, select_subjects
+from astronous.coordinator.snapshot import read_fleet
 from astronous.coordinator.specs import Assignment, build_spec
 from astronous.coordinator.store import Change
 from astronous.engine.actions import Action, ActionKind
@@ -132,7 +133,7 @@ class Ledger:
         machine = (
             str(offer["machine"])
             if isinstance(offer, Mapping)
-            else choose_machine(order, self.configuration.machines)
+            else choose_machine(order, read_fleet(connection, self.configuration, order.change.now))
         )
         if action.to:
             self._move(order)

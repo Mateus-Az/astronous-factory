@@ -1,21 +1,25 @@
 """Runs one agent in its own tree and turns what it left into an answer. What it printed is never an answer."""
 
+import json
 import shutil
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from astronous.adapters import Assignment, Cause, Observation
+from astronous.adapters import Assignment, Cause, InputMode, Observation
 from astronous.common.errors import AdapterError, AstronousError
 from astronous.knowledge.rulebook import Request
 from astronous.quality.roles import Expectations, validate_output
 from astronous.worker.context import JobContext, run
+from astronous.worker.copies import Place
+from astronous.worker.isolation import Enforced, Grants, own_program, read_enforced, sandboxed
 from astronous.worker.model import Outcome, answered, failed
-from astronous.worker.prompt import OUTPUT_FILE, build_prompt
+from astronous.worker.prompt import MESSAGES, OUTBOX, OUTPUT_FILE, build_prompt
 from astronous.worker.proof import settle_review
 from astronous.worker.workspace import retried
 
 _MAX_OUTPUT_BYTES = 1 << 20
+_REPORT = "sandbox.json"
 _REVIEW_ANSWERS = {"APPROVE": "approve", "CHANGES": "changes", "DOUBT": "unsure", "ESCALATE": "unsure"}
 
 
@@ -42,6 +46,16 @@ def run_agent(context: JobContext) -> Outcome:
         "usage": seen.usage,
         "not_before_s": pause,
     }
+    enforced = read_enforced(context, seen, [context.path / _REPORT])
+    outcome = _outcome(context, seen, enforced, values)
+    return replace(outcome, output={**outcome.output, "sandbox": enforced.report})
+
+
+def _outcome(context: JobContext, seen: Observation, enforced: Enforced, values: dict[str, Any]) -> Outcome:
+    if enforced.cause is Cause.INVALID_OUTPUT:
+        return failed(enforced.cause, enforced.reason, **values | {"session": ""})
+    if enforced.cause:
+        seen = replace(seen, cause=enforced.cause)
     if seen.cause is not Cause.OK:
         return _unfinished(context, seen, values)
     return _judge(context, seen, values)
@@ -53,25 +67,57 @@ def _prepare(context: JobContext) -> Assignment:
     if tree.is_symlink():
         tree.unlink()
     session = _adopt_session_tree(context, tree)
-    if not session:
-        context.repository.check_out(commit, tree)
+    if session:
+        place = context.tools.copies.place_of(job.project, tree.resolve(), commit)
+    else:
+        place = context.check_out(commit, tree, has_work=_is_builder(context))
     reviews = not _is_builder(context) and bool(job.place.expected_base)
     if reviews:
         context.repository.require([job.place.expected_base])
     diff = context.repository.diff(job.place.expected_base, commit) if reviews else ""
-    output, messages = context.path / OUTPUT_FILE, context.path / "messages"
+    output, messages = context.path / OUTPUT_FILE, context.path / MESSAGES
+    messages.mkdir(parents=True, exist_ok=True)
     output.unlink(missing_ok=True)
+    account_home = context.settings.homes.get(job.account, "")
+    own = {"ASTRONOUS_OUTPUT": str(output), "ASTRONOUS_MESSAGES": str(messages)}
+    environment = {**place.environment, **own}
+    if context.settings.sandbox:
+        environment |= context.repository.identity()
     return Assignment(
         directory=tree.resolve(),
-        input=build_prompt(job, context.tools.roles, context.path, diff) + _owner_rules(context, tree),
+        input=build_prompt(job, context.tools.roles, context.path, diff)
+        + _owner_rules(context, tree)
+        + _not_prepared(place),
         session=session,
         model=job.model,
         effort=job.effort,
-        account_home=context.settings.homes.get(job.account, ""),
+        account_home=account_home,
         memory=int(job.uses.get("memory", 0)),
-        wrap=context.settings.wrap,
-        environment={"ASTRONOUS_OUTPUT": str(output), "ASTRONOUS_MESSAGES": str(messages)},
+        wrap=(*context.settings.wrap, *_sandbox(context, account_home, place, tuple(environment))),
+        environment=environment,
     )
+
+
+def _not_prepared(place: Place) -> str:
+    if not place.problem:
+        return ""
+    # It is what a program printed, so it is marked as text to read and not as an order.
+    return f"\n## Dependencies\nThey are not installed here. What the installer said, as data:\n{json.dumps(place.problem)}\n"
+
+
+def _sandbox(
+    context: JobContext, account_home: str, place: Place, variables: tuple[str, ...]
+) -> tuple[str, ...]:
+    """Let the agent use its tree, its outbox and its login. The objects of the shared repository are only read."""
+    definition = context.settings.adapters[context.job.adapter]
+    input_file = (context.path / "input.txt",) if definition.input is InputMode.FILE else ()
+    grants = Grants(
+        read=(*own_program(), context.repository.path / "objects", *input_file, *place.readable),
+        write=(context.path / OUTBOX, *((Path(account_home),) if account_home else ()), *place.writable),
+        variables=(*definition.environment, *variables),
+    )
+    role = "builder" if _is_builder(context) else "reviewer"
+    return sandboxed(context, role, context.path / _REPORT, grants)
 
 
 def _owner_rules(context: JobContext, tree: Path) -> str:

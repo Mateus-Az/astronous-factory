@@ -13,6 +13,10 @@ from astronous.common.errors import StateError
 from astronous.coordinator.schema import SCRIPT, VERSION
 
 _IDLE_READERS = 16
+LOG_PAGES = 16_384
+"""Pages of 4 KiB in the log, 64 MB, after which it is started again."""
+_BUSY_S = 10
+_RESTART_WITHIN_MS = 200
 
 
 class Database:
@@ -28,7 +32,7 @@ class Database:
         self.boot = boot
         self._readers: LifoQueue[sqlite3.Connection] = LifoQueue(_IDLE_READERS)
         is_new = _is_new(path)
-        self.writer = sqlite3.connect(path, isolation_level=None, check_same_thread=False, timeout=10)
+        self.writer = sqlite3.connect(path, isolation_level=None, check_same_thread=False, timeout=_BUSY_S)
         try:
             configure(self.writer)
             self.was_clean = is_new or _check(self.writer, path)
@@ -72,7 +76,7 @@ class Database:
 
 
 def connect(path: Path) -> sqlite3.Connection:
-    connection = sqlite3.connect(path, isolation_level=None, check_same_thread=False, timeout=10)
+    connection = sqlite3.connect(path, isolation_level=None, check_same_thread=False, timeout=_BUSY_S)
     configure(connection)
     return connection
 
@@ -87,8 +91,17 @@ def configure(connection: sqlite3.Connection) -> None:
 
 
 def checkpoint(connection: sqlite3.Connection) -> bool:
-    """Copy the log into the database; True when everything committed before the call is on the disk."""
+    """Copy the log into the database; True when everything committed before the call is on the disk.
+
+    A log that became long is started again. SQLite does that by itself only when nobody reads for a moment, and with
+    a thousand agents there is no such moment: the log grew by 7 MB per second.
+    """
     busy, in_log, copied = connection.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()
+    if in_log > LOG_PAGES:
+        # Changes wait while the readers of this moment finish, so a slow reader ends the attempt, not the work.
+        connection.execute(f"PRAGMA busy_timeout = {_RESTART_WITHIN_MS}")
+        busy, in_log, copied = connection.execute("PRAGMA wal_checkpoint(RESTART)").fetchone()
+        connection.execute(f"PRAGMA busy_timeout = {_BUSY_S * 1000}")
     return not busy and in_log == copied
 
 

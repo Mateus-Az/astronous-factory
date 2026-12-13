@@ -178,9 +178,17 @@ class MachineSettings:
     capacity: Mapping[str, float]
     keep_free: Mapping[str, float]
     wrap: tuple[str, ...]
+    sandbox: str
+    """Least level of `sandbox` for everything a job runs; empty when the machine does not use it."""
     adapters: Mapping[str, AdapterDefinition]
     homes: Mapping[str, str]
     """Account to the folder where its agent keeps its login."""
+    workspaces: Mapping[str, Any] = field(default_factory=dict)
+    """Limits of the pool of copies, as written."""
+    projects: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    """Projects with copies from the pool: `repository`, `base` and `workspace`."""
+    hold: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    """Resource, or `all`, to the program that says whether the owner of the machine needs it."""
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "MachineSettings":
@@ -190,6 +198,7 @@ class MachineSettings:
             capacity=dict(machine.get("capacity") or {}),
             keep_free=dict(machine.get("keep_free") or {}),
             wrap=tuple(machine.get("wrap") or ()),
+            sandbox=str(machine.get("sandbox") or ""),
             adapters={
                 name: parse_definition(name, body) for name, body in (data.get("adapters") or {}).items()
             },
@@ -198,6 +207,9 @@ class MachineSettings:
                 for name, body in accounts.items()
                 if body.get("home")
             },
+            workspaces=dict(machine.get("workspaces") or {}),
+            projects=dict(data.get("projects") or {}),
+            hold={name: tuple(command) for name, command in (machine.get("hold") or {}).items()},
         )
 
 

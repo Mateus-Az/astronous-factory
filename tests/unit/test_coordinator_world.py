@@ -179,6 +179,8 @@ class Worker:
         self.machine = machine
         self.joined = joined
         self.held: dict[str, dict[str, Any]] = {}
+        self.holds: dict[str, str] = {}
+        """Answers of the owner of its machine."""
 
     def claim(self, **free: float) -> list[dict[str, Any]]:
         body = {"worker_session": self.joined["worker_session"], "free": free, "wait_s": 0}
@@ -192,6 +194,7 @@ class Worker:
             "worker_session": self.joined["worker_session"],
             "measured": {},
             "holding": list(self.held),
+            "holds": self.holds,
             **body,
         }
         return self.world.call(Role.WORKER, "POST", f"machines/{self.machine}/sync", values)

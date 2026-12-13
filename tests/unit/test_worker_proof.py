@@ -2,6 +2,7 @@
 
 import json
 import os
+import shlex
 from dataclasses import replace
 from typing import Any
 
@@ -40,10 +41,9 @@ class SettleReviewTest(jobs.JobCase):
     def review(self, *findings: dict[str, Any]) -> Outcome:
         tip = self.commit("work", {"week.py": FILE}, self.base)
         verdict = {"verdict": "CHANGES", "summary": "wrong", "reviewed_sha": tip, "findings": list(findings)}
-        (self.root / "verdict.json").write_text(json.dumps(verdict))
         return self.perform(
             "agent",
-            f'cp "{self.root}/verdict.json" "$ASTRONOUS_OUTPUT"',
+            f'printf %s {shlex.quote(json.dumps(verdict))} >"$ASTRONOUS_OUTPUT"',
             adapter="agent",
             role="code",
             access="read",

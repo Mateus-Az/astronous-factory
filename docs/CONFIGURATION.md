@@ -73,8 +73,24 @@ provider.
 | `capacity`* | | Free names and amounts, such as `{agent: 4, cpu: 8, memory: 16GB, gpu: 1}`. Jobs ask for them in `uses` |
 | `keep_free` | `{}` | `memory` and `disk` that the factory never takes |
 | `wrap` | `[]` | Command prefix that limits an agent, with `{memory}`; without it a runaway agent is not contained |
+| `sandbox` | | `isolated` or `strict`: every agent and check runs in the [sandbox](modules/sandbox.md), or not at all. Not together with `wrap` |
+| `workspaces` | | Limits of its [pool of copies](modules/workspaces.md): `{limits: {copies: 200, disk: 100GB, keep_free: 10GB}, lease: 1d}` |
+| `hold` | `{}` | What its owner may need at any time, to the program that says so: `{gpu: [command, argument], all: [command]}`. See below |
 | `reference` | `false` | Only these machines run the `tests` that count, so a green run elsewhere is never proof |
 | `paid` | `false` | Used after the others, and reported when idle |
+
+**A machine shared with a person.** Each entry of `hold` names a resource of `capacity`, or `all` for the whole machine:
+
+```yaml
+machines:
+  machine-a:
+    capacity: {agent: 4, cpu: 8, gpu: 1}
+    hold: {gpu: [owner-needs-gpu]}   # builds go on; whatever takes `gpu` waits
+```
+
+The worker runs the program every 15 seconds, without a shell and with 5 seconds to answer. Exit code 0 means that the owner needs it, so no
+new work takes it; any other code means that it is free. A program that is late or cannot start holds too. Work that already runs goes on,
+and `astronous status` shows the reason. A job is kept back only if it says what it takes: give the gate `uses: {gpu: 1}`.
 
 ### `gates`
 
@@ -104,15 +120,28 @@ The keys of a flow are in [engine](modules/engine.md). Moves that the request st
 | Key | Default | Meaning |
 |---|---|---|
 | `repository`* | | Address that Git on the machines can fetch and push |
-| `gates`* | | A gate for each job of the flow; the packaged one runs `gate`, `tests` and `evidence` |
+| `gates`* | | A gate for each job of the flow; the packaged one runs `gate`, `tests` and `evidence`, and `after` if you name one |
 | `base` | `origin/main` | Branch that receives the work |
 | `flow` | `standard` | |
 | `weight` | `1` | Share of the places when projects compete |
+| `workspace` | | Every job gets a copy from the [pool](modules/workspaces.md) instead of a checkout of its own. `{}` is enough; `prepare` and `key_files` install dependencies once. For large projects |
 | `limits.agents` | `10` | Agents on this project at the same time |
 | `reviewers` | `[code]` | Roles that must approve. A role that judges pictures is refused: a request has none before its batch |
 | `profiles` | | Kind of work to the files it covers: `{ui: {areas: ["src/ui/**"]}}` |
 | `enabled` | `true` | |
 | `extends` | | Another project to start from |
+
+**A step after the merge.** `gates: {..., after: publish}` runs the gate `publish` once for each merged batch, at exactly the merged commit:
+to make a build available, deploy to a development channel or warm a cache. The requests are in main before it starts and stay there. A
+failure is tried again like any other job (3 times in the packaged flow); then `astronous questions` asks a person: `retry` runs it
+again, `accept` or `cancel` goes on without it. Good to know:
+
+- If a machine disappears in the middle, the step starts again on another one. Make the command safe to repeat.
+- The next batch does not wait for it, so a late try may follow the step of a newer batch. A command that must never go back has to compare
+  commits itself.
+- A factory that ran before this step existed keeps its flow until a person runs `astronous activate standard`.
+- On a machine with `sandbox` it has no network and no login, like every check. To choose its machine, give one a capacity of its own, such
+  as `publish: 1`, and the gate `uses: {publish: 1}`.
 
 ### `rules`
 

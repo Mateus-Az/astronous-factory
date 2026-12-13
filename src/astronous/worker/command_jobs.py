@@ -4,13 +4,15 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from astronous.adapters import Assignment, Cause, Observation, StepResult
+from astronous.adapters import Assignment, Cause, Observation, Step, StepResult
 from astronous.common.errors import AdapterError
 from astronous.knowledge.rulebook import change_since
 from astronous.observability.output_digest import Request as DigestRequest
 from astronous.observability.output_digest import digest
 from astronous.worker.context import JobContext, run
+from astronous.worker.copies import Place
 from astronous.worker.evidence import Found, Request, collect
+from astronous.worker.isolation import Grants, read_enforced, sandboxed
 from astronous.worker.model import Outcome, answered, failed
 
 _MAX_STEP_BYTES = 16 << 20
@@ -75,10 +77,15 @@ def run_check(context: JobContext, folder: Path, commit: str) -> Check:
 
     def prepare() -> Assignment:
         folder.mkdir(exist_ok=True)
-        context.repository.check_out(commit, tree)
+        place = context.check_out(commit, tree)
         return Assignment(
-            directory=tree,
-            steps=job.steps,
+            # Resolved, because a copy of the pool is behind a link.
+            directory=tree.resolve(),
+            environment=place.environment,
+            steps=tuple(
+                _guarded(context, _report(folder, number), place, step)
+                for number, step in enumerate(job.steps)
+            ),
             variants=job.variants,
             memory=int(job.uses.get("memory", 0)),
             wrap=context.settings.wrap,
@@ -87,11 +94,30 @@ def run_check(context: JobContext, folder: Path, commit: str) -> Check:
     seen = run(context, folder, prepare)
     found = collect(Request(tree, job.files, job.variants, folder / "started"))
     steps = [_describe(context, folder, step) for step in seen.steps]
-    output: dict[str, Any] = {"steps": steps, "missing": list(found.missing)}
+    started = {step.name for step in seen.steps if step.status != "skipped"}
+    reports = [_report(folder, number) for number, step in enumerate(job.steps) if step.name in started]
+    enforced = read_enforced(context, seen, reports)
+    output: dict[str, Any] = {"steps": steps, "missing": list(found.missing), "sandbox": enforced.report}
     cause, reason = _judge(seen, found)
+    if enforced.cause:
+        cause, reason = enforced.cause, enforced.reason
     if reason:
         output["reason"] = "\n".join([reason, *_last_words(steps)])
     return Check(cause, seen.exit_code, output, found)
+
+
+def _guarded(context: JobContext, report: Path, place: Place, step: Step) -> Step:
+    """Put each step in a sandbox of its own, so that the runner outside writes results no step can change."""
+    grants = Grants(
+        read=(context.repository.path / "objects", *place.readable),
+        write=place.writable,
+        variables=tuple(place.environment),
+    )
+    return replace(step, command=(*sandboxed(context, "tester", report, grants), *step.command))
+
+
+def _report(folder: Path, number: int) -> Path:
+    return folder / f"sandbox-{number}.json"
 
 
 def _judge(seen: Observation, found: Found) -> tuple[Cause, str]:

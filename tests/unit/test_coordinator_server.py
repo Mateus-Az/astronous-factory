@@ -145,6 +145,37 @@ class ServerTest(WorldTest):
             self.worker.call("POST", "/v1/machines/machine-a/sync", sync)[1]["accepted"], [job["key"]]
         )
 
+    def test_waiting_claim_ends_when_a_finished_job_made_room(self) -> None:
+        worker_session = self.join()
+        path, body = (
+            "/v1/machines/machine-a/claim",
+            {"worker_session": worker_session, "free": {}, "wait_s": 10},
+        )
+        self.operator.call("POST", "/v1/requests", REQUEST)
+        job = self.worker.call("POST", path, body)[1]["jobs"][0]
+        self.operator.call("POST", "/v1/requests", {**REQUEST, "request_id": "other"})
+        answers: list[Any] = []
+        full = {**body, "free": {"agent": 0}}
+        claim = threading.Thread(target=lambda: answers.append(self.open("worker").call("POST", path, full)))
+        claim.start()
+        claim.join(0.3)
+        self.assertEqual(answers, [])
+        started = time.monotonic()
+        result = make_result(job, "exit")
+        sync = {
+            "worker_session": worker_session,
+            "measured": {},
+            "holding": [job["token"]],
+            "results": [result],
+        }
+        self.worker.call("POST", "/v1/machines/machine-a/sync", sync)
+        claim.join()
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual(answers[0][1]["jobs"], [])
+        self.assertEqual(
+            self.worker.call("POST", path, body)[1]["jobs"][0]["spec"]["subject"], "request/other"
+        )
+
     def test_repeated_request_id_makes_one_request(self) -> None:
         self.assertEqual(self.operator.call("POST", "/v1/requests", REQUEST)[0], 201)
         self.assertEqual(self.operator.call("POST", "/v1/requests", REQUEST)[0], 200)

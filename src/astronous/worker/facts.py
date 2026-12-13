@@ -110,7 +110,13 @@ class RepositoryWatch:
         }
         facts = [Fact(f"project/{project}/base.commit", base)]
         facts += [
-            Fact(f"{subject}/git.merged", merged, basis=commit, reason=f"compared with {base}")
+            # Without the base while it is not merged: every merge of another request would tell it again about all.
+            Fact(
+                f"{subject}/git.merged",
+                merged,
+                basis=commit,
+                reason=f"compared with {base}" if merged else "",
+            )
             for (subject, commit), merged in seen.answered.items()
         ]
         return facts

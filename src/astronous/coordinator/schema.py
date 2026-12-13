@@ -35,6 +35,8 @@ CREATE INDEX jobs_queued ON jobs (machine, rank) WHERE status = 'queued';
 CREATE INDEX jobs_leased ON jobs (machine) WHERE status = 'leased';
 CREATE UNIQUE INDEX jobs_token ON jobs (token) WHERE token IS NOT NULL;
 CREATE INDEX jobs_subject ON jobs (subject);
+CREATE INDEX jobs_recent ON jobs (created_at, account, project, slot) WHERE account <> '';
+CREATE INDEX jobs_ended ON jobs (machine, ended_at);
 
 CREATE TABLE machines (
   id TEXT PRIMARY KEY, boot_id TEXT NOT NULL DEFAULT '', worker_session TEXT NOT NULL DEFAULT '',

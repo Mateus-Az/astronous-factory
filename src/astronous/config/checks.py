@@ -7,6 +7,7 @@ from astronous.common.errors import AstronousError
 from astronous.config.model import Account, Gate, Machine, Project, Provider, Resources
 from astronous.config.reader import Reader
 from astronous.engine.actions import ActionKind
+from astronous.engine.facts import declared_job
 from astronous.engine.flow import Flow
 from astronous.quality.roles import load_config
 
@@ -100,7 +101,8 @@ def _check_project_gates(projects: Reader, parts: Parts) -> None:
             continue
         entry = projects.child(project.name)
         needed = _gate_jobs(flow)
-        if missing := sorted(needed - set(project.gates)):
+        optional = {declared_job(name) for name in flow.facts}
+        if missing := sorted(needed - optional - set(project.gates)):
             entry.refuse("gates", f"flow {project.flow} runs {', '.join(missing)}; name a gate for each")
         for job in sorted(set(project.gates) - needed):
             entry.child("gates").refuse(

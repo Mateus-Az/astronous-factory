@@ -19,6 +19,7 @@ import yaml
 
 from astronous.config import load
 from astronous.coordinator.service import Coordinator
+from astronous.execution.workspaces import Pool, Ports, Start, parse_settings, run_command
 from astronous.worker.service import WorkerSettings, run
 from tests.unit.test_cli_home import CommandTest, example, make_home
 
@@ -56,10 +57,23 @@ class ExampleJourneyTest(CommandTest):
     def test_request_goes_from_the_command_line_to_main_in_the_game_example(self) -> None:
         self.journey("game")
 
-    def journey(self, name: str) -> None:
+    def test_every_job_takes_its_copy_from_the_pool_and_gives_it_back(self) -> None:
+        self.journey("library", pooled=True)
+        pool = Pool(self.home / "workspaces", parse_settings({}), Ports(run_command))
+        self.assertEqual(len(pool.store.templates()), 1)
+        starts = pool.savings.read()["date-library"]
+        self.assertNotIn(Start.ALONE, starts)
+        self.assertGreaterEqual(sum(item.starts for item in starts.values()), 5)
+        self.assertEqual([copy for copy in pool.store.copies() if copy.holder], [])
+
+    def journey(self, name: str, pooled: bool = False) -> None:
         configuration = yaml.safe_load(example(name))
         remote, variants = self.prepare(configuration)
         project = next(iter(configuration["projects"]))
+        if pooled:
+            configuration["projects"][project]["workspace"] = {"ready": 1}
+            for machine in configuration["machines"].values():
+                machine["workspaces"] = {"limits": {"keep_free": "1MB"}}
         with self.factory(configuration):
             self.ask("submit", project, TITLE, "--id", "r-1", "--done-when", "it says hello")
             question = self.until(lambda: self.ask("questions")["items"], "a question to a person")[0]

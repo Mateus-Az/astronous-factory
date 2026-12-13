@@ -11,7 +11,7 @@ from astronous.cli.simulation.population import Population
 from astronous.config.model import Configuration, Project
 from astronous.coordinator.capacity import Pools
 from astronous.engine.actions import Action, ActionKind
-from astronous.engine.facts import LIMIT, Fact, FactStatus, JsonValue, shared_key
+from astronous.engine.facts import LIMIT, Fact, FactStatus, JsonValue, declared_job, shared_key
 from astronous.engine.subjects import State, Subject
 
 MINUTES: Mapping[str, float] = {"builder": 40, "reviewer": 10, "assemble": 2, "isolate": 15, "person": 20}
@@ -130,6 +130,8 @@ class World:
             # By commit: the same request with new work is another batch, and the engine orders one per basis.
             basis = "+".join(self._population[f"request/{name}"].commit for name in ready)
             return Fact(list(ready), basis=basis)
+        if job := declared_job(name):
+            return Fact(job in self._gates)
         if name in _QUIET:
             return Fact(_QUIET[name], basis=subject.commit)
         return Fact(status=FactStatus.ABSENT)

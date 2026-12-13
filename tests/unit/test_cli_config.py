@@ -190,6 +190,22 @@ REFUSALS = (
         "projects.puzzle-game.gates.lint: flow careful never runs this job",
     ),
     (
+        "paid: true}",
+        "paid: true, hold: {gppu: [ask-owner]}}",
+        'machines.machine-b.hold.gppu: unknown resource "gppu"; did you mean "gpu"?',
+    ),
+    (
+        "paid: true}",
+        "paid: true, hold: {gpu: ask-owner --gpu}}",
+        "machines.machine-b.hold.gpu: must be a list of arguments",
+    ),
+    ("paid: true}", "paid: true, hold: [ask-owner]}", "machines.machine-b.hold: must be a mapping"),
+    (
+        "evidence: game-scenes}",
+        "evidence: game-scenes, after: publsh}",
+        'projects.puzzle-game.gates.after: unknown gate "publsh"',
+    ),
+    (
         "guard: {protected_branches: [main]}",
         "guards: {}",
         'rules.guards: unknown module "guards"; did you mean "guard"?',
@@ -249,6 +265,32 @@ class LoadTest(ConfigurationTest):
         )
         self.assertEqual((library.weight, library.agents, library.reviewers), (2, 4, ("code",)))
         self.assertEqual(library.repository, "ssh://git.example/date-library.git")
+
+    def test_hold_names_a_program_per_resource(self) -> None:
+        text = THREE_PROJECTS.replace(
+            "paid: true}", "paid: true, hold: {gpu: [ask-owner, --gpu], all: [away]}}"
+        )
+        machines = self.load(text).machines
+        self.assertEqual(machines["machine-b"].hold, {"gpu": ("ask-owner", "--gpu"), "all": ("away",)})
+        self.assertEqual(machines["machine-a"].hold, {})
+
+    def test_copies_from_the_pool_are_chosen_per_project_and_judged_by_the_pool(self) -> None:
+        def with_workspace(settings: str) -> str:
+            return THREE_PROJECTS.replace("  web-shop:\n", f"  web-shop:\n    workspace: {settings}\n", 1)
+
+        projects = self.load(with_workspace("{ready: 1}")).projects
+        self.assertEqual(projects["web-shop"].workspace, {"ready": 1})
+        self.assertIsNone(projects["puzzle-game"].workspace)
+        problem, *_ = self.problems(with_workspace("{prepare: [[npm, ci]]}"))
+        self.assertIn("key_files", problem)
+        problem, *_ = self.problems(with_workspace("{base: main}"))
+        self.assertIn("`base` is already a key of the project", problem)
+
+    def test_gate_after_the_merge_is_optional(self) -> None:
+        text = THREE_PROJECTS.replace("evidence: game-scenes}", "evidence: game-scenes, after: library-fast}")
+        projects = self.load(text).projects
+        self.assertEqual(projects["puzzle-game"].gates["after"], "library-fast")
+        self.assertNotIn("after", projects["web-shop"].gates)
 
     def test_account_is_disabled_unless_a_person_enables_it(self) -> None:
         text = THREE_PROJECTS.replace("  account: {enabled: false, ", "  account: {")

@@ -3,6 +3,7 @@
 import hashlib
 import secrets
 import threading
+from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -39,6 +40,8 @@ class Bells:
 
     def __init__(self) -> None:
         self._events: dict[str, threading.Event] = {}
+        self.freed: Counter[str] = Counter()
+        """How often each machine told that it has more room than it said before."""
 
     def of(self, machine: str) -> threading.Event:
         return self._events.setdefault(machine, threading.Event())
@@ -122,6 +125,9 @@ class Runtime:
                 "capacity": dict(found.capacity),
                 "keep_free": dict(found.keep_free),
                 "wrap": list(found.wrap),
+                "sandbox": found.sandbox,
+                "hold": {name: list(command) for name, command in found.hold.items()},
+                "workspaces": dict(found.workspaces),
             },
             "adapters": {
                 name: dict(configuration.adapters[name].settings)
@@ -129,6 +135,15 @@ class Runtime:
                 if name in configuration.adapters
             },
             "accounts": {account.name: {"home": account.home} for account in accounts},
+            "projects": {
+                project.name: {
+                    "repository": project.repository,
+                    "base": project.base,
+                    "workspace": dict(project.workspace),
+                }
+                for project in configuration.projects.values()
+                if project.enabled and project.workspace is not None
+            },
         }
 
     def settings_hash(self, machine: str) -> str:

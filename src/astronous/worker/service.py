@@ -24,6 +24,7 @@ from astronous.safety.secrets_gate import Gate
 from astronous.safety.secrets_gate import load_settings as load_secret_rules
 from astronous.worker.client import Address, Connection, RefusedError, UnreachableError
 from astronous.worker.context import Tools
+from astronous.worker.copies import Copies
 from astronous.worker.facts import FactBoard, RepositoryWatch
 from astronous.worker.folders import JobFolders, SessionTrees
 from astronous.worker.lease import boot_clock
@@ -39,6 +40,9 @@ LOG = logging.getLogger(__name__)
 _GROUPING_S = 0.01
 """Results that end together travel together."""
 _OBSERVE_S = 30.0
+_COPIES_S = 60.0
+_ASK_OWNER_S = 15.0
+"""Pause between two questions to the owner of the machine."""
 _STOP_CHECK_S = 0.5
 """Longest time until a worker that waits for its next heartbeat notices that it has to end."""
 _CLOSE_S = 5.0
@@ -76,16 +80,28 @@ def run(settings: WorkerSettings, stop: threading.Event) -> None:
             _thread("claim", lambda: _with(connect(), lambda link: _claim_until(machine, link, stop))),
             _thread("evidence", lambda: _with(connect(), lambda link: _upload_until(machine, link, stop))),
             _thread("observe", lambda: observer.run(stop)),
+            _thread("hold", lambda: _ask_owner_until(machine, stop)),
+            _thread("copies", lambda: _look_after_copies(parts.tools.copies, stop)),
         ]
         try:
             _with(connect(), lambda link: _beat_until(machine, link, stop))
         finally:
             stop.set()
             machine.watch_changed.set()
+            machine.holds.changed.set()
             machine.room.set()
             machine.jobs.abandon(_CLOSE_S)
             for thread in threads:
                 thread.join(_CLOSE_S)
+
+
+def _look_after_copies(copies: Copies, stop: threading.Event) -> None:
+    while not stop.is_set():
+        try:
+            copies.look_after()
+        except (AstronousError, OSError) as error:
+            LOG.warning("the pool of copies: %s", error)
+        stop.wait(_COPIES_S)
 
 
 def build(root: Path, clock: Clock = boot_clock) -> tuple[Machine, Parts]:
@@ -93,9 +109,13 @@ def build(root: Path, clock: Clock = boot_clock) -> tuple[Machine, Parts]:
     root.mkdir(parents=True, exist_ok=True)
     home, roles = root.parents[1], load_roles()
     environ = {**os.environ, "ASTRONOUS_HOME": str(home)}
+    repositories = Repositories(root / "repositories")
+    copies = Copies(home / "workspaces", root / "work", repositories)
     tools = Tools(
-        repositories=Repositories(root / "repositories"),
-        folders=JobFolders(root / "work"),
+        home=home,
+        repositories=repositories,
+        folders=JobFolders(root / "work", copies.give_back),
+        copies=copies,
         sessions=SessionTrees(root / "sessions"),
         roles=roles,
         gate=Gate(load_secret_rules(), (), date.today()),
@@ -149,6 +169,14 @@ def _claim_until(machine: Machine, connection: Connection, stop: threading.Event
         except (AstronousError, OSError) as error:
             LOG.warning("no work claimed: %s", error)
             stop.wait(RETRY_S)
+
+
+def _ask_owner_until(machine: Machine, stop: threading.Event) -> None:
+    while not stop.is_set():
+        machine.holds.changed.clear()
+        machine.ask_owner()
+        if not stop.is_set():
+            machine.holds.changed.wait(_ASK_OWNER_S)
 
 
 def _upload_until(machine: Machine, connection: Connection, stop: threading.Event) -> None:

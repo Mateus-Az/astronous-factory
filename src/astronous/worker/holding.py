@@ -140,6 +140,10 @@ class HeldJobs:
         self._store(held, outcome, outcome.to_result(held.folder.claimed, finished_in))
         with self._lock:
             del self._held[held.folder.token]
+        is_writer = held.spec.get("access") == "write"
+        if not outcome.session or (outcome.finished and not is_writer):
+            # Nobody goes on there. A copy whose session may be resumed stays until its request is over.
+            self._tools.copies.give_back(held.folder.path)
         # Only now: the files of the evidence may live in this folder.
         self._tools.folders.close(held.folder)
         self._on_end(Ended(str(held.spec.get("kind")), str(held.spec.get("account") or ""), outcome))

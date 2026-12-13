@@ -11,7 +11,9 @@ from pathlib import Path
 from astronous.common.clock import Clock, system_clock
 from astronous.common.errors import ConfigError, StateError
 from astronous.config.model import Configuration, Loaded
+from astronous.coordinator.announcer import Announcer
 from astronous.coordinator.api import Api, Role
+from astronous.coordinator.code_host import CodeHosts
 from astronous.coordinator.cycle import Cycles
 from astronous.coordinator.errors import StorageError
 from astronous.coordinator.operator_routes import OperatorRoutes
@@ -53,6 +55,8 @@ class Coordinator:
         try:
             self.runtime = Runtime(self._configuration, self._home, self._clock)
             try:
+                announcer = Announcer(self.runtime, self._home, self._clock)
+                self._code_hosts = CodeHosts(self.runtime, self._home, self._clock)
                 self._server = self._open_server()
             except BaseException:
                 self.runtime.store.close()
@@ -66,6 +70,13 @@ class Coordinator:
         ]
         for thread in self._threads:
             thread.start()
+        # A daemon, because a slow channel must not hold back the end; a message cut short is sent again.
+        self._announcing = threading.Thread(
+            target=announcer.run, args=(self.runtime.stopping,), name="notices", daemon=True
+        )
+        if announcer.is_wanted:
+            self._announcing.start()
+        self._code_hosts.start()
         return self
 
     def __exit__(self, *_: object) -> None:
@@ -74,6 +85,9 @@ class Coordinator:
         self._server.server_close()
         for thread in self._threads:
             thread.join()
+        self._code_hosts.stop()
+        if self._announcing.is_alive():
+            self._announcing.join(1.0)
         self.runtime.store.close()
         self._lock.__exit__(None, None, None)
 

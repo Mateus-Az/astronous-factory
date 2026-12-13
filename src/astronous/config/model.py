@@ -13,6 +13,9 @@ from astronous.engine.flow import Flow
 Resources = Mapping[str, int]
 """Amount of each resource a machine has or a job asks for. `agent`, `cpu` and `memory` are only names."""
 
+HOLD_ALL = "all"
+"""Name that stands for the whole machine in `hold`."""
+
 
 @dataclass(frozen=True)
 class Factory:
@@ -64,6 +67,12 @@ class Machine:
     keep_free: Resources = field(default_factory=dict)
     wrap: tuple[str, ...] = ()
     """Command prefix that limits what an agent may use, with `{memory}` as placeholder."""
+    sandbox: str = ""
+    """Least level of isolation for everything a job runs there; empty runs without a sandbox."""
+    workspaces: Mapping[str, Any] = field(default_factory=dict)
+    """Limits of its pool of copies, as written."""
+    hold: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    """Resource, or `all`, to the program whose exit code 0 says that the owner of the machine needs it now."""
     reference: bool = False
     """Only a reference machine produces the test result that counts."""
     paid: bool = False
@@ -99,6 +108,8 @@ class Project:
     reviewers: tuple[str, ...] = ()
     profiles: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     """Profile to the file areas it covers."""
+    workspace: Mapping[str, Any] | None = None
+    """Settings of its copies in the pool, as written; without them each job makes a checkout of its own."""
     enabled: bool = True
 
 

@@ -7,6 +7,7 @@ import unittest
 import zlib
 from typing import Any
 
+from astronous.coordinator.announcer import read_matters
 from astronous.coordinator.api import Role
 from astronous.coordinator.ledger import read_record
 from tests.unit.test_coordinator_world import (
@@ -177,6 +178,16 @@ class WholePathTest(WorldTest):
         told = self.world.ask("GET", "requests/cart/explain")
         self.assertNotIn("the button is hidden", str(told["items"]))
         self.assertIn("approval.answer is reject (the button is hidden)", str(told["batches"]))
+
+    def test_a_question_waits_for_who_may_answer_until_it_is_answered(self) -> None:
+        self.reach_approval()
+        people = {"approve_batch": ("ana",), "answer_request": ("bo",)}
+        with self.world.runtime.store.database.read() as connection:
+            (matter,) = read_matters(connection, people, self.world.now)
+        self.assertEqual((matter.person, matter.project), ("ana", "web-shop"))
+        self.assertEqual(self.answer("approve").status, 200)
+        with self.world.runtime.store.database.read() as connection:
+            self.assertEqual(read_matters(connection, people, self.world.now), [])
 
     def test_moved_base_voids_the_approval(self) -> None:
         batch = self.reach_approval()

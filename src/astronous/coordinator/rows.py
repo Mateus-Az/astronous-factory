@@ -152,10 +152,18 @@ def select_subjects(connection: sqlite3.Connection, ids: Sequence[str]) -> dict[
     return {row["id"]: SubjectRow.read(row) for row in rows}
 
 
+_READ_OF_A_JOB = (
+    *("key", "subject", "kind", "slot", "entry", "basis", "number", "machine", "account", "offer"),
+    *("status", "cause", "reason", "session", "not_before", "ended_at"),
+)
+"""Without the specification and the result, which are most of a row and which no decision reads."""
+
+
 def select_jobs(connection: sqlite3.Connection, subjects: Sequence[str]) -> dict[str, list[sqlite3.Row]]:
     """Return the jobs of each subject, with the lease of the machine they are on."""
+    columns = ", ".join(f"jobs.{name}" for name in _READ_OF_A_JOB)
     query = (
-        "SELECT jobs.*, machines.lease_until FROM jobs LEFT JOIN machines ON machines.id = jobs.machine "
+        f"SELECT {columns}, machines.lease_until FROM jobs LEFT JOIN machines ON machines.id = jobs.machine "
         "WHERE jobs.subject IN ({}) ORDER BY jobs.created_at, jobs.key"
     )
     found: dict[str, list[sqlite3.Row]] = {subject: [] for subject in subjects}

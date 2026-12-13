@@ -84,6 +84,24 @@ roles:
 on the host would run what they say. One that did not exist cannot be covered; if the command creates it, the evidence
 lists it in `protected_created` and the caller must not run Git there.
 
+## In the running factory
+
+`machines.<name>.sandbox: isolated` (or `strict`) in `astronous.yaml` puts it in front of every agent, every check step and every command
+that proves a finding. It is off by default, because an agent needs two things that only you know. Put them in
+`$ASTRONOUS_HOME/config/sandbox.yaml` on that machine:
+
+- `roles.builder.hosts` and `roles.reviewer.hosts`: the service the agent talks to. Without them it cannot answer.
+- `toolchain`: the folder of the agent's program when it is not under `/usr`, and the dependencies a check expects.
+
+| Who | Role | Gets |
+|---|---|---|
+| Builder | `builder` | Its tree and its outbox to write, the `home` of its account, the variables of its adapter |
+| Reviewer | `reviewer` | The same, with the tree read only |
+| Check steps, proof of a finding | `tester` | The tree; no service and no login |
+
+The result of every job says what was enforced, and `astronous status REQUEST` shows it: `strict`, `isolated`, `plain`, or `none` for a
+machine without a sandbox. A sandbox that cannot start is a fault of the machine: the attempt does not count against the work.
+
 ## From Python
 
 ```python

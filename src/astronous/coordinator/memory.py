@@ -12,6 +12,7 @@ from collections import deque
 from astronous.coordinator.capacity import Pools
 from astronous.coordinator.fairness import Candidate
 from astronous.coordinator.rows import SubjectRow
+from astronous.coordinator.snapshot import RecentWork
 from astronous.coordinator.store import Change
 from astronous.coordinator.waiting import Waiter, WaitingList
 from astronous.engine.actions import Action, ActionKind
@@ -27,6 +28,7 @@ class Memory:
     def __init__(self) -> None:
         self.pools = Pools()
         self.waiting = WaitingList()
+        self.recent = RecentWork()
         self.reasons: dict[str, str] = {}
         """Last recorded reason of each wait."""
         self._schedule = Schedule()

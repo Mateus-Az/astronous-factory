@@ -4,7 +4,7 @@ Repeating the same heartbeat has the same effect as sending it once.
 """
 
 from collections.abc import Callable, Collection, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from astronous.config.model import Machine
@@ -12,7 +12,7 @@ from astronous.coordinator import leases
 from astronous.coordinator.errors import RefusalError, invalid
 from astronous.coordinator.jobs import accept_result, note_usage, pause_account
 from astronous.coordinator.leases import Terms
-from astronous.coordinator.results import LOGIN, QUOTA, Result, parse_result
+from astronous.coordinator.results import LOGIN, MAX_REASON, QUOTA, Result, parse_result
 from astronous.coordinator.rows import BATCH, REQUEST, select_facts, store_fact
 from astronous.coordinator.store import Change
 from astronous.engine.facts import Fact, FactStatus
@@ -51,6 +51,8 @@ class Heartbeat:
     """Key, fact and its age in seconds."""
     accounts: tuple["AccountNote", ...] = ()
     receipts: tuple[int, ...] = ()
+    holds: Mapping[str, str] = field(default_factory=dict)
+    """Resource to why the owner of the machine keeps it; empty when it is free."""
 
 
 @dataclass(frozen=True)
@@ -87,6 +89,7 @@ def parse_heartbeat(data: Mapping[str, Any], evidence_exists: Callable[[str], bo
         facts=tuple(_parse_fact(item) for item in _items(data, "facts")),
         accounts=tuple(_parse_account(item) for item in _items(data, "accounts")),
         receipts=tuple(item for item in _items(data, "receipts") if isinstance(item, int)),
+        holds=parse_holds(data.get("holds")),
     )
 
 
@@ -118,7 +121,7 @@ def apply_heartbeat(
         if note.used_percent is not None:
             note_usage(change, note.id, note.used_percent)
     _store_receipts(change, machine.name, heartbeat.receipts)
-    leases.renew(change, terms, machine.name, heartbeat.measured)
+    leases.renew(change, terms, machine.name, {"free": heartbeat.measured, "holds": heartbeat.holds})
     leases.note_storage(change, machine.name, heartbeat.measured, machine.keep_free)
     return Answer(accepted, refused, stop, _unread(change, machine.name))
 
@@ -131,6 +134,13 @@ def parse_amounts(value: Any) -> dict[str, float]:
     ):
         raise invalid("amounts of resources must be a mapping of names to numbers")
     return {str(name): float(amount) for name, amount in value.items()}
+
+
+def parse_holds(value: Any) -> dict[str, str]:
+    found = value or {}
+    if not isinstance(found, dict) or not all(isinstance(reason, str) for reason in found.values()):
+        raise invalid("`holds` must be a mapping of resource names to texts")
+    return {str(name): reason[:MAX_REASON] for name, reason in found.items()}
 
 
 def _store_observation(change: Change, machine: str, key: str, fact: Fact) -> None:

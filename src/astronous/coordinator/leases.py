@@ -7,6 +7,7 @@ import json
 import sqlite3
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any
 
 from astronous.coordinator.errors import RefusalError
@@ -43,7 +44,7 @@ def join(
     """Open a session for the worker of a machine; the session before it stops being valid.
 
     Args:
-        request: `boot_id`, `measured` and `holding`, a list of `{key, token}` the worker still answers for.
+        request: `boot_id`, `measured`, `holds` and `holding`, a list of `{key, token}` the worker still answers for.
     """
     connection = change.connection
     worker_session = f"{terms.boot}.{make_token()}"
@@ -65,7 +66,7 @@ def join(
             request["boot_id"],
             worker_session,
             change.now + terms.lease,
-            dump({"free": request["measured"], "held": held}),
+            dump({"free": request["measured"], "held": held, "holds": request["holds"]}),
             change.now,
             machine,
         ),
@@ -91,12 +92,20 @@ def require_session(connection: sqlite3.Connection, terms: Terms, machine: str, 
     )
 
 
-def renew(change: Change, terms: Terms, machine: str, measured: Mapping[str, float]) -> None:
-    """Extend the lease and keep the reading: the one write of a heartbeat."""
+def renew(change: Change, terms: Terms, machine: str, reading: Mapping[str, Any]) -> None:
+    """Extend the lease and keep the reading: the one write of a heartbeat.
+
+    Args:
+        reading: `free`, what the machine measured, and `holds`, what its owner answered.
+    """
     held = sum_uses(change.connection, machine)
+    row = change.connection.execute("SELECT measured FROM machines WHERE id = ?", (machine,)).fetchone()
+    if json.loads(row["measured"]).get("holds", {}) != reading["holds"]:
+        # Whoever waits for a place has to look again, as after a job that ended.
+        change.facts.add(f"offers/{machine}")
     change.connection.execute(
         "UPDATE machines SET lease_until = ?, measured = ?, seen_at = ? WHERE id = ?",
-        (change.now + terms.lease, dump({"free": measured, "held": held}), change.now, machine),
+        (change.now + terms.lease, dump({**reading, "held": held}), change.now, machine),
     )
 
 
@@ -143,11 +152,18 @@ def sum_uses(connection: sqlite3.Connection, machine: str) -> dict[str, int]:
     """Add up what the running jobs of a machine reserved, by the machine's own resource names."""
     total: dict[str, int] = {}
     for row in _leased(connection, machine):
-        for name, count in json.loads(row["uses"]).items():
+        for name, count in _read_uses(row["uses"]).items():
             prefix, _, resource = name.partition("/")
             if prefix == f"machine:{machine}":
                 total[resource] = total.get(resource, 0) + count
     return total
+
+
+@lru_cache(maxsize=4096)
+def _read_uses(text: str) -> Mapping[str, int]:
+    """Every heartbeat reads the uses of all running jobs of a machine, and only a few different ones exist."""
+    found: dict[str, int] = json.loads(text)
+    return found
 
 
 def extend_leases(change: Change, terms: Terms) -> list[str]:

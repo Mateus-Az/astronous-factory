@@ -25,6 +25,7 @@ from astronous.worker.lease import boot_clock
 from astronous.worker.loop import Machine, MachineLostError
 from astronous.worker.observer import Observer
 from astronous.worker.service import WorkerSettings, build, run
+from astronous.worker.workspace import Repositories
 
 SECRET = "worker-secret"
 SOURCE = Path(__file__).parents[2] / "src"
@@ -512,6 +513,19 @@ class LeaseTest(LoopCase):
                 ("request/r-2/leftovers.proven", 1),
             },
         )
+
+    def test_a_merge_of_somebody_else_says_nothing_new_about_open_work(self) -> None:
+        self.run_git("checkout", "--quiet", "--detach")
+        self.run_git("commit", "--quiet", "--allow-empty", "--message", "open work")
+        commits = [{"subject": "request/r-1", "commit": self.run_git("rev-parse", "HEAD")}]
+        item = {"project": "p", "repository": str(self.source), "base": "origin/main", "commits": commits}
+        watch = RepositoryWatch(Repositories(self.home / "repositories"))
+        before = watch.observe(item)
+        self.run_git("checkout", "--quiet", "main")
+        self.run_git("commit", "--quiet", "--allow-empty", "--message", "somebody else")
+        after = watch.observe(item)
+        self.assertNotEqual(after[0].value, before[0].value)
+        self.assertEqual((after[1], after[1].value), (before[1], False))
 
     def test_a_merge_is_proved_at_once_and_not_at_the_next_round(self) -> None:
         self.run_git("checkout", "--quiet", "--detach")

@@ -15,7 +15,8 @@ enabled accounts. In code: `astronous.worker.service.run(WorkerSettings(machine,
 
 1. **Free capacity.** For each resource, the smaller of `capacity - uses of the jobs held` and `measured - keep_free`. Free processor time,
    memory and disk are measured with a fixed number of small reads. Below `keep_free` nothing is claimed. Other resources, such as `gpu`,
-   count only by what is declared.
+   count only by what is declared. What the owner keeps (`hold`) is not offered: `hold.py` runs the declared programs every 15 seconds, and
+   until the first answer everything they name counts as kept.
 2. **Three connections.** One waits for work, one sends the heartbeat, one sends evidence. A long wait or a large file never delays a
    heartbeat. A result that ends between heartbeats is sent after 10 ms, together with the others that ended by then.
 3. **The lease.** It counts from the moment the last accepted heartbeat was *sent*, on a clock that also runs while the machine sleeps. When
@@ -44,8 +45,12 @@ also covers a machine that could not do its part, such as a Git remote that is a
 - An agent also receives the rules and skills a person wrote ([rulebook](rulebook.md)), read from this machine. After the steps of `gate`
   pass, the rules that block are checked on the change: a broken one fails the gate with its file, line and text, and one without an
   answer is `invalid_output`, so it is tried again and the work does not go back.
+- A project with `workspace` takes every copy from the pool of [workspaces](workspaces.md), where copies share their content on disk, and
+  gives it back when the job ends. Any other project gets a plain checkout per job.
 - With `settle_reviews` of [findings](findings.md) on, each finding of a reviewer is proven again in copies of the commit and its base, and
   only what holds goes back. A machine that cannot check it fails the attempt, not the work.
+- With `sandbox` on its machine, every command runs inside [sandbox](sandbox.md); the report and the results of the steps are written
+  outside, where the job cannot change them. Every result has `sandbox.level`, and it is `none` without one.
 - The worker pushes, never the agent, to `astronous/<request>/<token>`, after `secrets_gate` read every commit. A builder that ends early has
   its commits pushed too, so that another machine can continue.
 - A session resumes in the tree where it worked, only for the same account. Elsewhere the work starts again from the pushed commit.

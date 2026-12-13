@@ -1,5 +1,6 @@
 """What exists before a factory starts: a Git remote with a project in it, a configuration and a flow."""
 
+import copy
 import subprocess
 import sys
 from collections.abc import Sequence
@@ -50,7 +51,7 @@ def configure(
         "providers": {"provider-a": {"adapter": "scripted", "models": ["model-a"], "limits": {"agents": 8}}},
         "accounts": {name: {**account, "home": str(script.parent / name)} for name in accounts},
         "machines": {name: {"capacity": capacity, "reference": True} for name in machines},
-        "gates": sample.gates,
+        "gates": copy.deepcopy(sample.gates),
         "flows": {"quick": {"extends": "standard", "limits": {"retry_first": "1s", "lease_grace": "1s"}}},
         "projects": {sample.name: project},
     }

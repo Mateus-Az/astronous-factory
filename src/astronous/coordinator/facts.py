@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from astronous.config.model import Configuration
 from astronous.coordinator.batches import members_changed, ready_batch
 from astronous.coordinator.rows import REQUEST, SubjectRow, select_facts, select_subjects
-from astronous.engine.facts import Fact, FactStatus
+from astronous.engine.facts import Fact, FactStatus, declared_job
 from astronous.engine.flow import Flow
 from astronous.engine.state.settings import Settings
 from astronous.quality.merge_train.settings import Settings as TrainSettings
@@ -57,6 +57,8 @@ class FactReader:
         compute = self._computed().get(name)
         if compute:
             return compute(subject)
+        if job := declared_job(name):
+            return self._known(job in self.configuration.projects[self.rows[subject].project].gates)
         missing = FactStatus.UNKNOWN if name in _SEEN_BY_MACHINES else FactStatus.ABSENT
         return self._stored.get(f"{subject}/{name}") or Fact(status=missing, reason="nobody reported it")
 
@@ -161,14 +163,16 @@ class FactReader:
         """Report a paid machine that does nothing, once per idle period."""
         name = subject.partition("/")[2]
         query = (
-            "SELECT count(CASE WHEN jobs.status IN ('queued', 'leased') THEN 1 END) AS open, "
-            "max(jobs.ended_at) AS ended, machines.lease_until FROM machines "
-            "LEFT JOIN jobs ON jobs.machine = machines.id WHERE machines.id = ?"
+            "SELECT lease_until, (SELECT max(ended_at) FROM jobs WHERE machine = machines.id) AS ended, "
+            "EXISTS (SELECT 1 FROM jobs WHERE machine = machines.id AND status = 'queued') "
+            "OR EXISTS (SELECT 1 FROM jobs WHERE machine = machines.id AND status = 'leased') AS open "
+            "FROM machines WHERE id = ?"
         )
         row = self.connection.execute(query, (name,)).fetchone()
-        is_live = row["lease_until"] is not None and row["lease_until"] > self.now
+        if not row or row["lease_until"] <= self.now or row["open"]:
+            return Fact(status=FactStatus.ABSENT)
         since = row["ended"] or 0.0
-        if not is_live or row["open"] or not since or self.now - since < IDLE_AFTER_S:
+        if not since or self.now - since < IDLE_AFTER_S:
             return Fact(status=FactStatus.ABSENT)
         return self._known("work_waiting" if self.has_waiting() else "no_work", f"idle-{int(since)}")
 
