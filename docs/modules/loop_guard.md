@@ -47,4 +47,6 @@ returns a `Verdict` (`action`, `kind`, `reason`, `guidance`, `changed`, `diagnos
 `ASTRONOUS_LOOP_GUARD=off` disables it. It fails open: unreadable state or git gives `follow` and says why in `diagnostic`.
 
 ## Limits
+The state of one agent is locked from its load to its save, so calls that end together are all counted. Resumption counts past their
+validity are dropped when a new one is added. `finish` exits 1 when the counts cannot be read.
 It reads events, not agent logs: an adapter turns a log into events. Without a git worktree or `diff_signature` the no-change rule is silent.

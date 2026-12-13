@@ -62,5 +62,6 @@ def make_step(event: Event, config: Config, now: float) -> Step:
         neutral=writes or read_tool or harmless_command,
         waiting=waiting,
         at=event.at or now,
-        label=command[:LABEL_CHARS],
+        # A command may carry bytes that are not text; the label goes to files and messages.
+        label=command[:LABEL_CHARS].encode("utf-8", "replace").decode("utf-8"),
     )

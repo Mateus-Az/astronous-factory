@@ -42,7 +42,9 @@ class AgentId:
     agent: str = ""
 
     def key(self) -> str:
-        return "|".join((self.task, self.session, self.agent))
+        """Return a text that no other agent has, whatever characters the names contain."""
+        parts = (self.task, self.session, self.agent)
+        return "|".join(part.replace("\\", "\\\\").replace("|", "\\|") for part in parts)
 
 
 @dataclass(frozen=True)
@@ -90,7 +92,7 @@ class Event:
         for name, expected in _TYPES.items():
             if name in data and data[name] is not None and not isinstance(data[name], expected):
                 raise EventError(f"event field `{name}` must be {expected[0].__name__}, not {data[name]!r}")
-        return cls(**data)
+        return cls(**{name: value for name, value in data.items() if value is not None})
 
 
 _TYPES: dict[str, tuple[type, ...]] = {

@@ -26,6 +26,13 @@ KILL_SWITCH = "ASTRONOUS_LOOP_GUARD"
 OFF_VALUES = ("0", "off", "false", "no")
 
 
+def _days(text: str) -> float:
+    days = float(text)
+    if not 0 <= days < float("inf"):
+        raise argparse.ArgumentTypeError("must be zero or more")
+    return days
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="loop_guard", description=__doc__)
     parser.add_argument(
@@ -48,7 +55,7 @@ def _parser() -> argparse.ArgumentParser:
         "--task", required=True
     )
     clean = commands.add_parser("clean", help="list idle agent state; remove it with --apply")
-    clean.add_argument("--days", type=float, help="idle time; default: the configured retention")
+    clean.add_argument("--days", type=_days, help="idle time; default: the configured retention")
     clean.add_argument("--apply", action="store_true", help="remove the listed files")
     return parser
 
@@ -67,7 +74,7 @@ def _read_event(source: str, stdin: TextIO) -> Event | Verdict:
     try:
         text = stdin.read() if source == "-" else Path(source).read_text(encoding="utf-8")
         return Event.from_mapping(json.loads(text))
-    except (OSError, ValueError, AstronousError) as error:
+    except (OSError, ValueError, RecursionError, AstronousError) as error:
         return Verdict(diagnostic=f"event unreadable, following: {error}")
 
 
@@ -82,7 +89,7 @@ def _judge(guard: LoopGuard, arguments: argparse.Namespace, stdin: TextIO) -> Ve
 
 
 def _clean(store: StateStore, config: Config, arguments: argparse.Namespace, stdout: TextIO) -> None:
-    idle = store.idle_files(arguments.days or config.retention_days)
+    idle = store.idle_files(config.retention_days if arguments.days is None else arguments.days)
     removed = store.remove(idle) if arguments.apply else 0
     for path in idle:
         print(path, file=stdout)
@@ -97,7 +104,7 @@ def main(
     stdout: TextIO | None = None,
     clock: Clock = time.time,
 ) -> int:
-    """Run one command. Returns the exit code: 0 done, 2 broken configuration."""
+    """Run one command. Returns the exit code: 0 done, 1 unreadable state, 2 broken configuration."""
     environ = os.environ if environ is None else environ
     stdin, stdout = stdin or sys.stdin, stdout or sys.stdout
     arguments = _parser().parse_args(argv)
@@ -107,11 +114,15 @@ def main(
         print(f"loop_guard: {error}", file=sys.stderr)
         return 2
     store = StateStore(arguments.state_dir or home(environ) / "loop_guard", clock)
-    if arguments.command == "finish":
-        LoopGuard(store, config, clock).finish(arguments.task)
-    elif arguments.command == "clean":
-        _clean(store, config, arguments, stdout)
-    else:
-        verdict = _judge(LoopGuard(store, config, clock), arguments, stdin)
-        print(json.dumps(verdict.to_dict(), ensure_ascii=False), file=stdout)
+    try:
+        if arguments.command == "finish":
+            LoopGuard(store, config, clock).finish(arguments.task)
+        elif arguments.command == "clean":
+            _clean(store, config, arguments, stdout)
+        else:
+            verdict = _judge(LoopGuard(store, config, clock), arguments, stdin)
+            print(json.dumps(verdict.to_dict(), ensure_ascii=False), file=stdout)
+    except (AstronousError, OSError) as error:
+        print(f"loop_guard: {error}", file=sys.stderr)
+        return 1
     return 0

@@ -40,11 +40,12 @@ class LoopGuard:
         if not self._config.enabled:
             return Verdict(diagnostic="disabled")
         try:
-            state, note = self._load(event)
             step = make_step(event, self._config, self._clock())
-            steps = (*state.steps, step)[-self._config.window :]
-            memory = replace(state.memory, total_steps=state.memory.total_steps + 1)
-            self._store.save(event.agent_id, AgentState(steps, memory))
+            with self._store.exclusive(event.agent_id):
+                state, note = self._load(event)
+                steps = (*state.steps, step)[-self._config.window :]
+                memory = replace(state.memory, total_steps=state.memory.total_steps + 1)
+                self._store.save(event.agent_id, AgentState(steps, memory))
             self._store.clean_when_due(self._config.retention_days)
         except (AstronousError, OSError) as error:
             return Verdict(diagnostic=f"record failed, following: {error}")
@@ -81,18 +82,20 @@ class LoopGuard:
 
     def _judge_unguarded(self, event: Event, worktree: Path | None, announced: bool) -> Verdict:
         now = event.at or self._clock()
-        state, note = self._load(event)
+        # Git may take seconds, so it is asked before the state is locked.
         place, worktree_note = self._inspect(event, worktree)
-        observation = Observation(
-            now=now,
-            next_call=make_step(event, self._config, now) if announced else None,
-            read_only=event.read_only,
-            waiting=event.waiting,
-            worktree=place,
-            prior_cycles=self._prior_cycles(event, state),
-        )
-        outcome = evaluate(state.steps, state.memory, observation, self._config)
-        self._store.save(event.agent_id, replace(state, memory=outcome.memory))
+        with self._store.exclusive(event.agent_id):
+            state, note = self._load(event)
+            observation = Observation(
+                now=now,
+                next_call=make_step(event, self._config, now) if announced else None,
+                read_only=event.read_only,
+                waiting=event.waiting,
+                worktree=place,
+                prior_cycles=self._prior_cycles(event, state),
+            )
+            outcome = evaluate(state.steps, state.memory, observation, self._config)
+            self._store.save(event.agent_id, replace(state, memory=outcome.memory))
         self._count_new_cycle(event, outcome)
         notes = " ".join(text for text in (note, worktree_note) if text)
         return replace(outcome.verdict, diagnostic=notes)

@@ -2,6 +2,7 @@
 
 import hashlib
 import re
+from itertools import islice
 
 from astronous.safety.loop_guard.config import Config
 
@@ -12,7 +13,7 @@ MAX_COMPARED_CHARS = 20_000
 
 def signature(value: object, length: int = 12) -> str:
     """Return a short stable hash of `value`."""
-    return hashlib.sha256(str(value).encode()).hexdigest()[:length]
+    return hashlib.sha256(str(value).encode("utf-8", "surrogatepass")).hexdigest()[:length]
 
 
 def normalize(text: str, config: Config) -> str:
@@ -26,5 +27,5 @@ def normalize(text: str, config: Config) -> str:
 def error_signature(text: str, config: Config) -> str:
     """Identify an error by its first two error lines, or by its last line when none looks like one."""
     lines = [line for line in text.splitlines() if line.strip()]
-    errors = [line for line in lines if config.error_line.search(line) and not config.clean_line.search(line)]
-    return signature(normalize(" | ".join(errors[:2] or lines[-1:]), config))
+    errors = (line for line in lines if config.error_line.search(line) and not config.clean_line.search(line))
+    return signature(normalize(" | ".join(list(islice(errors, 2)) or lines[-1:]), config))

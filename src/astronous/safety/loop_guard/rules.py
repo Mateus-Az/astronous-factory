@@ -156,6 +156,9 @@ def _track_change(window: Sequence[Step], memory: Memory, observation: Observati
             else (memory.total_steps, observation.now)
         )
         return ChangeMark(fingerprint, *since)
+    if mark.at > observation.now:
+        # The clock was set back: counting from the future would hide a stall until the clock reaches it again.
+        return replace(mark, at=observation.now)
     if fingerprint != mark.signature or mark.step_index > memory.total_steps:
         return ChangeMark(fingerprint, memory.total_steps, observation.now)
     return mark
