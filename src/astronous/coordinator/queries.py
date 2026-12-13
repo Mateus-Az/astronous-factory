@@ -9,6 +9,7 @@ from astronous.coordinator.capacity import FACTORY, AccountStatus, Fleet, Limit,
 from astronous.coordinator.errors import not_found
 from astronous.coordinator.held_groups import held_reasons
 from astronous.coordinator.jobs import UNTIL_A_PERSON
+from astronous.coordinator.quota import read_forecast
 from astronous.coordinator.rows import BATCH, REQUEST, SubjectRow
 from astronous.engine.situation import AREA, OPEN_REQUESTS, UNDECLARED
 from astronous.routing.usage import AccountForecast
@@ -173,13 +174,18 @@ def show_status(
         {"name": name, "used": used.get(name, 0), "limit": limit.value, "reason": limit.reason}
         for name, limit in sorted(limits.items())
     ]
+    forecasts = read_forecast(connection, fleet.configuration, fleet.now)
+    accounts = [
+        _describe_account(fleet, name, forecasts.get(name, ()))
+        for name in sorted(fleet.configuration.accounts)
+    ]
     return {
         "now": fleet.now,
         "requests": {row["stage"]: row["total"] for row in stages},
         "agents": {"used": used.get(FACTORY, 0), "limit": limits[FACTORY].value},
         "pools": pools,
         "machines": [_describe_machine(fleet, name) for name in sorted(fleet.configuration.machines)],
-        "accounts": [_describe_account(fleet, name) for name in sorted(fleet.configuration.accounts)],
+        "accounts": accounts,
         "oldest_wait": _oldest_wait(connection),
         "questions": waiting,
     }
@@ -202,11 +208,11 @@ def _describe_machine(fleet: Fleet, name: str) -> dict[str, Any]:
     }
 
 
-def _describe_account(fleet: Fleet, name: str) -> dict[str, Any]:
+def _describe_account(fleet: Fleet, name: str, forecasts: tuple[AccountForecast, ...]) -> dict[str, Any]:
     status = fleet.accounts.get(name, AccountStatus())
     is_paused = status.paused_until > fleet.now
     is_enabled = fleet.configuration.accounts[name].enabled
-    quota = [_describe_window(item) for item in status.quota]
+    quota = [_describe_window(item, fleet.now) for item in forecasts]
     reason = status.reason if is_paused else fleet.account_obstacle(name) if is_enabled else ""
     return {
         "id": name,
@@ -218,14 +224,23 @@ def _describe_account(fleet: Fleet, name: str) -> dict[str, Any]:
     }
 
 
-def _describe_window(item: AccountForecast) -> dict[str, Any]:
+def _describe_window(item: AccountForecast, now: float) -> dict[str, Any]:
+    ends = item.status in ("watch", "critical")
     return {
         "window": item.window,
         "used_percent": 0.0 if item.renewed_since_read else item.used_pct,
         "ceiling_percent": item.ceiling_pct,
         "resets_at": item.resets_at,
         "read_at": item.read_at,
+        "forecast": item.status,
+        "pace_percent_per_day": _per_day(item.pace_pct_per_hour),
+        "allowed_percent_per_day": _per_day(item.allowed_pace_pct_per_hour),
+        "ends_at": now + item.hours_to_ceiling * 3600 if ends and item.hours_to_ceiling is not None else None,
     }
+
+
+def _per_day(percent_per_hour: float | None) -> float | None:
+    return None if percent_per_hour is None else round(percent_per_hour * 24, 1)
 
 
 def _oldest_wait(connection: sqlite3.Connection) -> dict[str, Any] | None:

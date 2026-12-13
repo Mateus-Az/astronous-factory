@@ -57,12 +57,14 @@ Optional. It says how much of an account is used *before* the provider refuses; 
       command: [agent-cli, limits, --json]   # optional; a list of arguments, with {account_home} as the only placeholder
       every: 10m                             # pause between two runs for one account, 1m or more
       windows:                               # names are yours; `limits.week` of an account refers to one
-        week: {used: weekly.used_percent, resets: weekly.resets_at}
+        week: {used: weekly.used_percent, resets: weekly.resets_at, length: 7d}
         short: {event: {type: limits, window: five_hour}, used: utilization, full: 1, resets: resets_at}
 ```
 
 - `used`* is the field with the used share, as a number or a text such as `47%`. `full` is what it says when all is used: `100`, or `1` for a
   fraction. `resets` is the time of the renewal, in the forms `reset_field` accepts. `event` limits a window to the events with these fields.
+- `length` is the time from one renewal to the next, such as `5h` or `7d`. With it, `status` tells the pace from the first reading on. A
+  worker of a release without this key refuses the adapter, so update the workers first.
 - With `command`, the worker runs the program once per enabled account, without a shell, with the variables of `environment`, 30 seconds to
   answer and one at a time. It prints one JSON object or one per line. It runs outside the sandbox, because a person declared it.
 - The events of the agents are read with the same `windows`, also without `command`; that needs `events: json_lines`.

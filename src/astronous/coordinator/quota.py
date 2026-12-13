@@ -1,14 +1,16 @@
 """How much of each account is used, as the workers read it. `routing.usage` judges it; `placement` uses the answer.
 
 An account nobody reads is not known to be used, so it takes work until its provider refuses.
+The series of past readings and the window lengths serve the report only: placement judges the newest reading.
 """
 
 import sqlite3
-from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Any
 
 from astronous.config.model import Account, Configuration
+from astronous.config.units import parse_duration
 from astronous.coordinator.rows import select_facts, store_fact
 from astronous.coordinator.store import Change
 from astronous.engine.facts import LIMIT, Fact
@@ -16,6 +18,7 @@ from astronous.routing.usage import AccountForecast, QuotaRules, Reading, foreca
 
 TRUSTED_WITHOUT_RESET_S = 3600.0
 """A reading that does not say when its window renews would close an account for ever, so it expires."""
+_KEPT_S = QuotaRules.retention_days * 86400
 
 
 @dataclass(frozen=True)
@@ -45,6 +48,8 @@ def note_readings(change: Change, account: str, notes: Iterable[WindowNote]) -> 
     if not newer:
         return
     store_fact(change.connection, key, Fact({**known, **newer}, observed_at=change.now))
+    for name, item in newer.items():
+        _keep_in_series(change.connection, account, name, item)
     if any(name in known and item["used"] < known[name]["used"] for name, item in newer.items()):
         change.facts.add(f"{LIMIT}/account:{account}")
 
@@ -52,26 +57,103 @@ def note_readings(change: Change, account: str, notes: Iterable[WindowNote]) -> 
 def read_quota(
     connection: sqlite3.Connection, configuration: Configuration, now: float
 ) -> dict[str, tuple[AccountForecast, ...]]:
-    """Return what is known about each account, one item per window."""
-    facts = select_facts(connection, [_key(name) for name in sorted(configuration.accounts)])
+    """Return what is known about each account, one item per window. Reads no series, so every cycle can ask."""
     return {
-        account.name: judge(account, facts[_key(account.name)].value, now)
-        for account in configuration.accounts.values()
-        if _key(account.name) in facts
+        account.name: judge(account, windows, now) for account, windows in _stored(connection, configuration)
     }
 
 
-def judge(account: Account, windows: Any, now: float) -> tuple[AccountForecast, ...]:
+def read_forecast(
+    connection: sqlite3.Connection, configuration: Configuration, now: float
+) -> dict[str, tuple[AccountForecast, ...]]:
+    """Like `read_quota`, with the pace of use and the time until the ceiling, for a report."""
+    found = {}
+    for account, windows in _stored(connection, configuration):
+        history = History(
+            _window_hours(configuration, account),
+            {name: _earlier(connection, account, name, item) for name, item in windows.items()},
+        )
+        found[account.name] = judge(account, windows, now, history)
+    return found
+
+
+@dataclass(frozen=True)
+class History:
+    """What tells the pace of a window: its length in hours, and the readings before the newest one."""
+
+    window_hours: Mapping[str, float] = field(default_factory=dict)
+    earlier: Mapping[str, Sequence[Reading]] = field(default_factory=dict)
+
+
+def judge(
+    account: Account, windows: Any, now: float, history: History | None = None
+) -> tuple[AccountForecast, ...]:
     """Compare each window with its ceiling: the declared one, or all of it."""
+    history = history or History()
     found: list[AccountForecast] = []
     for name, item in sorted(windows.items()):
         if item["resets_at"] is None and now - item["read_at"] >= TRUSTED_WITHOUT_RESET_S:
             continue
-        reading = Reading(
-            item["read_at"], account.provider, account.name, name, item["used"], item["resets_at"], "worker"
-        )
-        found += forecast([reading], (), QuotaRules(account.ceilings.get(name, 100.0)), now)
+        readings = [*history.earlier.get(name, ()), _reading(account, name, item)]
+        rules = QuotaRules(account.ceilings.get(name, 100.0), window_hours=history.window_hours)
+        found += forecast(readings, (), rules, now)
     return tuple(found)
+
+
+def _stored(connection: sqlite3.Connection, configuration: Configuration) -> list[tuple[Account, Any]]:
+    """Return the accounts somebody read, each with its newest reading per window."""
+    facts = select_facts(connection, [_key(name) for name in sorted(configuration.accounts)])
+    return [
+        (account, facts[_key(account.name)].value)
+        for account in configuration.accounts.values()
+        if _key(account.name) in facts
+    ]
+
+
+def _reading(account: Account, window: str, item: Mapping[str, Any]) -> Reading:
+    return Reading(
+        item["read_at"], account.provider, account.name, window, item["used"], item["resets_at"], "worker"
+    )
+
+
+def _window_hours(configuration: Configuration, account: Account) -> dict[str, float]:
+    """Return the declared length of each window that the adapter of the account reads."""
+    adapter = configuration.adapters[configuration.providers[account.provider].adapter]
+    windows = adapter.settings.get("quota_reading", {}).get("windows", {})
+    return {name: parse_duration(rule["length"]) / 3600 for name, rule in windows.items() if "length" in rule}
+
+
+def _earlier(
+    connection: sqlite3.Connection, account: Account, window: str, newest: Mapping[str, Any]
+) -> list[Reading]:
+    """Return the stored readings before the newest one, as far back as the pace looks."""
+    rows = connection.execute(
+        "SELECT read_at, used_percent AS used, resets_at FROM quota_readings "
+        "WHERE account = ? AND window_name = ? AND read_at >= ? AND read_at < ? ORDER BY read_at",
+        (account.name, window, newest["read_at"] - QuotaRules.series_hours * 3600, newest["read_at"]),
+    )
+    return [_reading(account, window, row) for row in rows]
+
+
+def _keep_in_series(
+    connection: sqlite3.Connection, account: str, window: str, item: Mapping[str, Any]
+) -> None:
+    """Add a row when the used share changed, and forget rows too old to matter."""
+    last = connection.execute(
+        "SELECT used_percent FROM quota_readings WHERE account = ? AND window_name = ? "
+        "ORDER BY read_at DESC LIMIT 1",
+        (account, window),
+    ).fetchone()
+    if last and last["used_percent"] == item["used"]:
+        return
+    connection.execute(
+        "INSERT OR REPLACE INTO quota_readings VALUES (?, ?, ?, ?, ?)",
+        (account, window, item["read_at"], item["used"], item["resets_at"]),
+    )
+    connection.execute(
+        "DELETE FROM quota_readings WHERE account = ? AND window_name = ? AND read_at < ?",
+        (account, window, item["read_at"] - _KEPT_S),
+    )
 
 
 def _key(account: str) -> str:

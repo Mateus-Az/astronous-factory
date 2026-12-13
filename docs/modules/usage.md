@@ -23,8 +23,9 @@ each quota window reaches its ceiling. It only reads logs; it never calls a mode
 
 ## In the running factory
 The workers read the quota of each account when its adapter declares
-[`quota_reading`](adapters.md#reading-the-quota). The coordinator keeps the last reading of each window, lets `forecast` compare it with the
-ceiling of the account (`limits.week: 85%`) and renewal, and gives new work to the account with the most room. This needs no file below: the
+[`quota_reading`](adapters.md#reading-the-quota). The coordinator keeps the last reading of each window and gives new work to the account with the
+most room below its ceiling (`limits.week: 85%`). For `status` it also keeps a row each time the share changes, for 14 days, and lets
+`forecast` tell the pace from the last 6 hours of rows or, with the `length` of the window, from its average. This needs no file below: the
 logs, prices and the stores of this page serve the command and the panel.
 
 ## Configuration

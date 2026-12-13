@@ -10,7 +10,7 @@ from pathlib import Path
 from queue import Empty, LifoQueue
 
 from astronous.common.errors import StateError
-from astronous.coordinator.schema import SCRIPT, VERSION
+from astronous.coordinator.schema import ADDITIONS, SCRIPT, VERSION
 
 _IDLE_READERS = 16
 LOG_PAGES = 16_384
@@ -38,6 +38,7 @@ class Database:
             self.was_clean = is_new or _check(self.writer, path)
             if is_new:
                 _create(self.writer)
+            self.writer.executescript(ADDITIONS)
             self.writer.execute("INSERT OR REPLACE INTO meta VALUES ('boot', ?)", (boot,))
             self.writer.execute("INSERT OR REPLACE INTO meta VALUES ('clean_shutdown', '0')")
             checkpoint(self.writer)

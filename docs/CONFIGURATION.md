@@ -73,13 +73,17 @@ adapters:
   agent-events:
     quota_reading:
       command: [agent-cli, limits, --json]   # run on the machine of the account, every 10 minutes
-      windows: {week: {used: weekly.used_percent, resets: weekly.resets_at}}
+      windows: {week: {used: weekly.used_percent, resets: weekly.resets_at, length: 7d}}
 accounts:
   account-a: {provider: provider-a, home: ~/.agent-a, machines: [machine-a], limits: {agents: 3, week: 85%}}
 ```
 
 `astronous status` shows `week 47% of 85% (4m ago)`, or `no quota reading`; without one, accounts are used in turn until the provider refuses.
 A ceiling for a window that no adapter reads is refused.
+
+Once a pace is known, the line goes on: `; 32.4%/day, 6.5%/day lasts, ends in 23h`: the pace of use, the one that reaches the ceiling just at
+the renewal, and when the ceiling is reached, shown only when that comes first. The same values are in the accounts of `status` and of the
+[panel](modules/panel.md)'s capacity answer. They are a report: no work is slowed or refused because of them.
 
 Several accounts of a provider work side by side and a task stays on its account. Using more than one has to respect the terms of the
 provider.
