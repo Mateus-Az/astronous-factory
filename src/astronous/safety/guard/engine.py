@@ -11,6 +11,7 @@ import posixpath
 from astronous.safety.guard import checks
 from astronous.safety.guard.analyzer import analyze
 from astronous.safety.guard.context import (
+    Budget,
     Context,
     Resolver,
     Walk,
@@ -31,6 +32,9 @@ from astronous.safety.guard.model import (
 )
 from astronous.safety.guard.policy import Policy
 
+NESTED_CHARACTERS = 300_000
+"""How much text inside nested shells and substitutions is judged for one event; the line itself is always judged."""
+
 
 def evaluate(event: Event, policy: Policy, resolve_real: Resolver = os.path.realpath) -> Decision:
     """Return allow or deny for `event`. The first violation in rule precedence is the one reported.
@@ -44,13 +48,15 @@ def evaluate(event: Event, policy: Policy, resolve_real: Resolver = os.path.real
         policy=policy,
         scope=event.scope,
         current_branch=event.current_branch,
-        environment=environment,
         roots=build_roots(event.scope, environment.get("HOME", ""), resolve_real),
         homes=build_homes(environment, resolve_real),
         resolve_real=resolve_real,
     )
     walk = Walk(
-        cwd=posixpath.normpath(event.current_dir) if event.current_dir else None, remote=False, violations=[]
+        cwd=posixpath.normpath(event.current_dir) if event.current_dir else None,
+        environment=environment,
+        violations=[],
+        budget=Budget(len(event.command) + NESTED_CHARACTERS),
     )
     _judge_role(event, context, walk)
     _judge_action(event, context, walk)
@@ -83,7 +89,7 @@ def _judge_read(path: str, context: Context, walk: Walk) -> None:
     """Check the name as written and where a link leads, so a link named `notes` to a credential is caught."""
     forms = [path, *candidates(path, walk.cwd, context.resolve_real)[1:]]
     for form in forms:
-        violation = checks.credential_violation(form, context)
+        violation = checks.credential_violation(form, context, walk.cwd)
         if violation:
             walk.violations.append(violation)
 

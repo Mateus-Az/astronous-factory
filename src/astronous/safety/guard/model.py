@@ -5,6 +5,7 @@ Holds data and validation of the event; it decides nothing.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -18,6 +19,8 @@ RULE_ROLE, RULE_CREDENTIAL, RULE_PROCESS, RULE_RESOURCE = "role", "credential", 
 RULE_GIT, RULE_REMOVAL, RULE_WRITE = "git", "removal", "write"
 PRECEDENCE = (RULE_ROLE, RULE_CREDENTIAL, RULE_PROCESS, RULE_RESOURCE, RULE_GIT, RULE_REMOVAL, RULE_WRITE)
 """Rules in the order they win: the first violation in this order is the one reported."""
+
+_NOT_IN_A_PATH = re.compile("[\ud800-\udfff]")
 
 
 class InvalidEventError(AstronousError):
@@ -85,7 +88,7 @@ class Event:
             role=_text(data, "role") or "builder",
             task=_text(data, "task"),
             scope=Scope.from_mapping(scope),
-            environment={str(key): str(value) for key, value in environment.items()}
+            environment={str(key): _clean(str(value)) for key, value in environment.items()}
             if environment is not None
             else None,
         )
@@ -135,11 +138,16 @@ def _text(data: Mapping[str, Any], key: str) -> str:
         return ""
     if not isinstance(value, str):
         raise InvalidEventError(f"{key} must be text")
-    return value
+    return _clean(value)
+
+
+def _clean(value: str) -> str:
+    """Replace what no real path or command can hold but JSON can: it would break the file system calls and the log."""
+    return _NOT_IN_A_PATH.sub("\N{REPLACEMENT CHARACTER}", value.replace("\0", ""))
 
 
 def _texts(data: Mapping[str, Any], key: str) -> tuple[str, ...]:
     value = data.get(key) or []
     if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
         raise InvalidEventError(f"{key} must be a list of text")
-    return tuple(value)
+    return tuple(_clean(item) for item in value)

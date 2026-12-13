@@ -17,8 +17,10 @@ TASK_ID = re.compile(r"\w[\w.-]*")
 SHORT = 80
 _TAIL_BYTES = 256_000
 _SECRET_ASSIGNMENT = re.compile(
-    r"(?i)((?:token|secret|password|passwd|api[_-]?key|bearer|authorization)[\w-]*[=:\s]+)\S+"
+    r"(?i)((?:token|secret|password|passwd|api[_-]?key|bearer|authorization)[\w-]*[\"']?[=:\s]+(?:(?:bearer|basic)\s+)?)"
+    r"(?:\"[^\"]*\"?|'[^']*'?|\S+)"
 )
+_URL_PASSWORD = re.compile(r"(://[^/\s:@]*:)[^/\s@]+(?=@)")
 _LONG_TOKEN = re.compile(r"\b[A-Za-z0-9_+=-]{32,}\b")
 
 
@@ -32,7 +34,7 @@ def denial_log(environ: Mapping[str, str]) -> Path:
 
 def mask(text: str) -> str:
     """Hide what looks like a secret value, so logs and reports never carry one."""
-    return _LONG_TOKEN.sub("***", _SECRET_ASSIGNMENT.sub(r"\1***", text))
+    return _LONG_TOKEN.sub("***", _SECRET_ASSIGNMENT.sub(r"\1***", _URL_PASSWORD.sub(r"\1***", text)))
 
 
 def short(text: str) -> str:
@@ -59,7 +61,7 @@ def load_task_scope(task: str, environ: Mapping[str, str]) -> tuple[Scope, str] 
 
 def append_records(environ: Mapping[str, str], records: list[dict[str, Any]]) -> None:
     for record in records:
-        append_line(denial_log(environ), json.dumps(record, ensure_ascii=False, sort_keys=True))
+        append_line(denial_log(environ), json.dumps(record, sort_keys=True))
 
 
 def read_recent_records(environ: Mapping[str, str]) -> list[dict[str, Any]]:
@@ -69,7 +71,7 @@ def read_recent_records(environ: Mapping[str, str]) -> list[dict[str, Any]]:
         with path.open("rb") as stream:
             stream.seek(0, 2)
             stream.seek(max(0, stream.tell() - _TAIL_BYTES))
-            lines = stream.read().decode("utf-8", "replace").splitlines()
+            lines = stream.read().decode("utf-8", "replace").split("\n")
     except FileNotFoundError:
         return []
     return [record for record in map(_decode, lines) if record is not None]

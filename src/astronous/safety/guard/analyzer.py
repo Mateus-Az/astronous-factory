@@ -7,71 +7,46 @@ from __future__ import annotations
 
 import posixpath
 from collections.abc import Sequence
+from dataclasses import replace
 
 from astronous.safety.guard import checks, gitcheck
-from astronous.safety.guard.context import Context, Walk
+from astronous.safety.guard.context import Context, Walk, change_directory
 from astronous.safety.guard.model import RULE_RESOURCE, Violation
-from astronous.safety.guard.shell import UNKNOWN, SimpleCommand, parse
-from astronous.safety.guard.wrappers import unwrap
+from astronous.safety.guard.options import OptionSyntax, is_option, read_option
+from astronous.safety.guard.shell import ASSIGNMENT, UNKNOWN, SimpleCommand, simple_commands
+from astronous.safety.guard.targets import is_remover, removed_paths, written_paths
+from astronous.safety.guard.wrappers import strip_prefixes, unwrap
 
-MAX_DEPTH = 3
+MAX_DEPTH = 10
 """Nested shells and substitutions are followed this deep; deeper text is left unjudged, never guessed."""
 
-_SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh"})
-_REMOVERS = frozenset({"rm", "rmdir", "unlink", "trash", "trash-put", "shred"})
-_COPIERS = frozenset({"cp", "mv", "install", "ln"})
-_SSH_OPTIONS_WITH_VALUE = frozenset(
-    [
-        "-p",
-        "-i",
-        "-l",
-        "-o",
-        "-F",
-        "-J",
-        "-L",
-        "-R",
-        "-D",
-        "-b",
-        "-c",
-        "-e",
-        "-m",
-        "-O",
-        "-S",
-        "-w",
-        "-W",
-        "-B",
-        "-E",
-        "-I",
-    ]
-)
+_SHELLS = frozenset({"sh", "bash", "rbash", "zsh", "dash", "ash", "ksh", "mksh", "fish"})
+_SHELL_LONG_OPTIONS_WITH_VALUE = ("--rcfile", "--init-file")
+_DECLARATIONS = frozenset({"export", "declare", "typeset", "readonly", "local"})
+_LITERAL_PRINTERS = frozenset({"echo", "printf"})
+_SSH_OPTIONS = OptionSyntax("BbcDEeFIiJLlmOopQRSWw")
 _FIND_FILTERS = frozenset(
     [
-        "-name",
-        "-iname",
-        "-path",
-        "-ipath",
-        "-regex",
-        "-type",
-        "-mtime",
-        "-mmin",
-        "-newer",
-        "-size",
-        "-empty",
-        "-perm",
+        *("-name", "-iname", "-path", "-ipath", "-regex", "-type"),
+        *("-mtime", "-mmin", "-newer", "-size", "-empty", "-perm"),
     ]
 )
 _FIND_EXEC = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
 
 
-def analyze(text: str, context: Context, walk: Walk, depth: int = 0) -> None:
+def analyze(text: str, context: Context, walk: Walk) -> None:
     """Judge every simple command in `text`, appending violations to `walk.violations`."""
-    if depth > MAX_DEPTH:
+    if walk.depth > MAX_DEPTH or not walk.budget.spend(len(text)):
         return
-    parsed = parse(text, context.environment)
-    for command in parsed.commands:
-        _judge(command, context, walk, depth)
-    for inner in parsed.substitutions:
-        analyze(inner, context, walk.fork(cwd=walk.cwd, remote=walk.remote), depth + 1)
+    previous: SimpleCommand | None = None
+    for command in simple_commands(text, walk.environment):
+        for inner in command.substitutions:
+            analyze(inner, context, walk.fork())
+        _judge_redirects(command, context, walk)
+        for word in command.words:
+            _add(walk, checks.credential_violation(word, context, walk.cwd))
+        _judge_words(command.words, _input_text(command, previous, walk), context, walk)
+        previous = command
 
 
 def _add(walk: Walk, violation: Violation | None) -> None:
@@ -79,108 +54,151 @@ def _add(walk: Walk, violation: Violation | None) -> None:
         walk.violations.append(violation)
 
 
-def _judge(command: SimpleCommand, context: Context, walk: Walk, depth: int) -> None:
-    _judge_redirects(command, context, walk)
-    for word in command.words:
-        _add(walk, checks.credential_violation(word, context))
-    words = unwrap(command.words)
-    if not words:
-        return
-    name, args = posixpath.basename(words[0]), words[1:]
-    if name in _SHELLS:
-        script = _inline_script(args)
-        if script is not None:
-            analyze(script, context, walk.fork(cwd=walk.cwd, remote=walk.remote), depth + 1)
-            return
-    elif name == "eval":
-        analyze(" ".join(args), context, walk.fork(cwd=walk.cwd, remote=walk.remote), depth + 1)
-        return
-    elif name == "ssh":
-        _judge_remote(args, context, walk, depth)
-    elif name in ("cd", "pushd"):
-        walk.cwd = _next_directory(args, context, walk.cwd)
-    _apply_rules(name, args, context, walk)
-
-
 def _judge_redirects(command: SimpleCommand, context: Context, walk: Walk) -> None:
     for operator, target in command.redirects:
+        if operator not in (">", "<"):
+            continue
         if operator == ">":
             _add(walk, checks.write_violation(target, context, walk))
-            if not walk.remote and checks.is_forbidden_lock(target, context):
-                _add(
-                    walk,
-                    context.violation(RULE_RESOURCE, target, f"opening {target} touches a shared lock"),
-                )
-        if operator in (">", "<"):
-            _add(walk, checks.credential_violation(target, context))
+        if not walk.remote and checks.is_forbidden_lock(target, context, walk):
+            _add(walk, context.violation(RULE_RESOURCE, target, f"opening {target} touches a shared lock"))
+        _add(walk, checks.credential_violation(target, context, walk.cwd))
 
 
-def _inline_script(args: Sequence[str]) -> str | None:
-    """Return the text after `-c` in `sh -c '...'`, or `None` when the shell runs something else."""
-    for index, word in enumerate(args):
-        if word.startswith("-") and not word.startswith("--") and "c" in word and index + 1 < len(args):
-            return args[index + 1]
-    return None
+def _input_text(command: SimpleCommand, previous: SimpleCommand | None, walk: Walk) -> str | None:
+    if command.input_text is not None:
+        return command.input_text
+    if command.piped:
+        printed = strip_prefixes(previous.words) if previous else []
+        return " ".join(printed[1:]) if printed and printed[0] in _LITERAL_PRINTERS else None
+    return walk.input_text
 
 
-def _judge_remote(args: Sequence[str], context: Context, walk: Walk, depth: int) -> None:
-    index = 0
-    while index < len(args) and args[index].startswith("-"):
-        index += 2 if args[index] in _SSH_OPTIONS_WITH_VALUE else 1
-    if index + 1 < len(args):
-        analyze(" ".join(args[index + 1 :]), context, walk.fork(cwd=None, remote=True), depth + 1)
+def _judge_words(words: Sequence[str], input_text: str | None, context: Context, walk: Walk) -> None:
+    unwrapped = unwrap(words)
+    if not unwrapped.layers:
+        _remember_assignments(words, walk)
+        return
+    for layer in unwrapped.layers:
+        _apply_rules(posixpath.basename(layer[0]), layer[1:], context, walk)
+    child = replace(walk.fork(), input_text=input_text)
+    if unwrapped.script is not None:
+        analyze(unwrapped.script, context, child)
+        return
+    name, args = posixpath.basename(unwrapped.layers[-1][0]), unwrapped.layers[-1][1:]
+    if name in _SHELLS:
+        analyze(_shell_script(args, input_text) or "", context, child)
+    elif name == "eval":
+        same_shell = replace(walk, depth=walk.depth + 1)
+        analyze(" ".join(args), context, same_shell)
+        walk.cwd = same_shell.cwd
+    elif name == "trap":
+        analyze(args[0] if args else "", context, child)
+    elif name == "ssh":
+        analyze(_remote_script(args, input_text) or "", context, replace(child, cwd=None, remote=True))
+    elif name == "find":
+        _judge_find(args, context, walk)
+    else:
+        _follow_shell_state(name, args, walk)
 
 
-def _next_directory(args: Sequence[str], context: Context, cwd: str | None) -> str | None:
+def _follow_shell_state(name: str, args: Sequence[str], walk: Walk) -> None:
+    """Keep the directory and the variables of the walk as the shell itself would after this command."""
+    if name in ("cd", "pushd"):
+        walk.change_directory(_next_directory(args, walk))
+    elif name == "popd":
+        walk.change_directory(None)
+    elif name in _DECLARATIONS:
+        _remember_assignments(args, walk)
+    elif name in ("for", "select", "read", "unset"):
+        walk.environment.update(dict.fromkeys(args[:1] if name in ("for", "select") else args, UNKNOWN))
+
+
+def _remember_assignments(words: Sequence[str], walk: Walk) -> None:
+    for word in words:
+        match = ASSIGNMENT.match(word)
+        if match is None or match.group(2):
+            continue
+        name, value = match.group(1), word[match.end() :]
+        before = walk.environment.get(name, UNKNOWN) if match.group(3) else ""
+        walk.environment[name] = before + value
+
+
+def _shell_script(args: Sequence[str], input_text: str | None) -> str | None:
+    """Return what a shell runs: the text after `-c`, or its standard input when no script file is named."""
+    index, has_inline_script, reads_input = 0, False, False
+    while index < len(args) and (
+        is_option(args[index]) or args[index] in ("-", "+") or args[index][:1] == "+"
+    ):
+        word = args[index]
+        index += 1
+        if word in ("-", "--"):
+            break
+        if word.startswith("--"):
+            index += word in _SHELL_LONG_OPTIONS_WITH_VALUE
+            continue
+        has_inline_script |= word[0] == "-" and "c" in word
+        reads_input |= word[0] == "-" and "s" in word
+        index += word.count("o") + word.count("O")
+    operand = args[index] if index < len(args) else None
+    if has_inline_script:
+        return operand
+    return input_text if operand is None or reads_input else None
+
+
+def _remote_script(args: Sequence[str], input_text: str | None) -> str | None:
+    """Return what `ssh` runs on the host: the words after it, or standard input when there are none."""
+    index, host_seen = 0, False
+    while index < len(args):
+        if args[index] == "--":
+            index += 1
+            if host_seen:
+                break
+        elif is_option(args[index]):
+            index += read_option(args, index, _SSH_OPTIONS).words
+        elif host_seen:
+            break
+        else:
+            host_seen = True
+            index += 1
+    return " ".join(args[index:]) or input_text
+
+
+def _next_directory(args: Sequence[str], walk: Walk) -> str | None:
     if list(args[-1:]) == ["-"]:
         return None
-    targets = [arg for arg in args if not arg.startswith("-")] or [context.environment.get("HOME", UNKNOWN)]
-    target = targets[0]
-    if UNKNOWN in target or (cwd is None and not posixpath.isabs(target)):
-        return None
-    return posixpath.normpath(posixpath.join(cwd or "/", target))
+    targets = [arg for arg in args if not arg.startswith("-")] or [walk.environment.get("HOME", UNKNOWN)]
+    return change_directory(walk.cwd, targets[0])
 
 
 def _apply_rules(name: str, args: Sequence[str], context: Context, walk: Walk) -> None:
     _add(walk, checks.process_violation(name, args, context))
     if not walk.remote:
-        _add(walk, checks.resource_violation(name, args, context))
+        _add(walk, checks.resource_violation(name, args, context, walk))
     if name == "git":
         _add(walk, gitcheck.git_violation(args, context, walk))
-    elif name in _REMOVERS:
-        _judge_removal(_removal_targets(args), context, walk)
-    elif name == "find":
-        _judge_find(args, context, walk)
-    elif name == "tee":
-        for target in (arg for arg in args if not arg.startswith("-")):
-            _add(walk, checks.write_violation(target, context, walk))
-    elif name in _COPIERS:
-        operands = [arg for arg in args if not arg.startswith("-")]
-        if len(operands) > 1:
-            _add(walk, checks.write_violation(operands[-1], context, walk))
-
-
-def _judge_removal(targets: Sequence[str], context: Context, walk: Walk) -> None:
+    for path in written_paths(name, args):
+        _add(walk, checks.write_violation(path, context, walk))
     if walk.remote:
         return
-    for target in targets:
-        _add(walk, checks.removal_violation(target, context, walk))
-
-
-def _removal_targets(args: Sequence[str]) -> list[str]:
-    end = args.index("--") if "--" in args else len(args)
-    return [word for word in args[:end] if not word.startswith("-")] + list(args[end + 1 :])
+    for path in removed_paths(name, args):
+        _add(walk, checks.removal_violation(path, context, walk))
+        _add(walk, checks.protected_file_violation(path, context, walk))
 
 
 def _judge_find(args: Sequence[str], context: Context, walk: Walk) -> None:
-    """Judge the start paths of a `find` that deletes; one that only lists is not a removal."""
+    """Judge the start paths of a `find` that deletes, and every command it runs; one that only lists is fine."""
     rest = list(args)
-    while rest and rest[0] in ("-H", "-L", "-P"):
-        rest = rest[1:]
-    deletes = "-delete" in rest or any(
-        flag in _FIND_EXEC and posixpath.basename(program) in _REMOVERS
-        for flag, program in zip(rest, rest[1:], strict=False)
-    )
+    while rest and (rest[0] in ("-H", "-L", "-P", "-D") or rest[0].startswith("-O")):
+        rest = rest[2 if rest[0] == "-D" else 1 :]
+    deletes = "-delete" in rest
+    for index, word in enumerate(rest):
+        if word not in _FIND_EXEC:
+            continue
+        program = _until_terminator(rest[index + 1 :])
+        _judge_words(program, None, context, walk.fork())
+        layers = unwrap(program).layers
+        deletes |= bool(layers) and is_remover(posixpath.basename(layers[-1][0]))
     if walk.remote or not deletes:
         return
     check = (
@@ -191,3 +209,9 @@ def _judge_find(args: Sequence[str], context: Context, walk: Walk) -> None:
     stop = next((i for i, word in enumerate(rest) if word[:1] in ("-", "!", "(")), len(rest))
     for path in rest[:stop] or ["."]:
         _add(walk, check(path, context, walk))
+
+
+def _until_terminator(words: Sequence[str]) -> list[str]:
+    """Return the command of an `-exec`, with the file it will receive marked as unknown."""
+    end = next((index for index, word in enumerate(words) if word in (";", "+")), len(words))
+    return [word.replace("{}", UNKNOWN) for word in words[:end]]

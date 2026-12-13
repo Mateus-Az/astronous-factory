@@ -68,9 +68,8 @@ def _evaluate(args: argparse.Namespace, guard: Guard, streams: Streams) -> int:
 
 def _audit(args: argparse.Namespace, guard: Guard, streams: Streams) -> int:
     base = _event_from_options(args, "{}")
-    report = audit_log(
-        Path(args.log).read_text(encoding="utf-8", errors="replace").splitlines(), guard, base or {}
-    )
+    with Path(args.log).open(encoding="utf-8", errors="replace", newline="\n") as lines:
+        report = audit_log(lines, guard, base or {})
     print(json.dumps(report.to_dict(), ensure_ascii=False), file=streams.stdout)
     return EXIT_DENIED if report.infractions else EXIT_ALLOWED
 
@@ -81,7 +80,7 @@ def _hook(args: argparse.Namespace, guard: Guard, streams: Streams) -> int:
         payload = json.loads(streams.stdin.read())
         policy = guard.policy()
         event = event_from_tool_call(payload, policy.hook_keys, policy) if isinstance(payload, dict) else None
-    except (ValueError, AstronousError):
+    except (ValueError, RecursionError, AstronousError, OSError):
         return EXIT_ALLOWED
     if event is None:
         return EXIT_ALLOWED

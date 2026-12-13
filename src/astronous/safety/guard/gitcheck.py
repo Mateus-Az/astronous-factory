@@ -3,22 +3,30 @@ protected worktree. It reads the command line only; it never calls git."""
 
 from __future__ import annotations
 
-import posixpath
+import fnmatch
 import re
 from collections.abc import Sequence
+from dataclasses import replace
 
-from astronous.safety.guard.checks import clean_violation, in_protected_worktree
-from astronous.safety.guard.context import Context, Walk
+from astronous.safety.guard.checks import clean_violation, in_protected_worktree, removal_violation
+from astronous.safety.guard.context import Context, Walk, change_directory
 from astronous.safety.guard.model import RULE_GIT, Violation
+from astronous.safety.guard.options import OptionSyntax, split_arguments
 from astronous.safety.guard.shell import UNKNOWN
 
 _CHANGING = frozenset(
     [
         *("add", "commit", "push", "pull", "merge", "rebase", "reset", "checkout", "switch", "restore"),
-        *("clean", "stash", "cherry-pick", "revert", "am", "apply", "rm", "mv"),
+        *("clean", "stash", "cherry-pick", "revert", "am", "apply", "rm", "mv", "bisect"),
+        *("read-tree", "checkout-index", "update-index", "update-ref", "filter-branch"),
     ]
 )
-_GLOBAL_OPTIONS_WITH_VALUE = ("-C", "-c", "--git-dir", "--work-tree", "--namespace")
+_GLOBAL_OPTIONS_WITH_VALUE = (
+    *("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source"),
+)
+_PLACE_OPTIONS = ("--git-dir", "--work-tree")
+_EVERY_BRANCH_OPTIONS = ("--all", "--branches", "--mirror")
+_REWRITING_OPTIONS = ("--delete", "--prune")
 _PUSH_OPTIONS_WITH_VALUE = ("-o", "--push-option", "--repo", "--receive-pack", "--exec")
 _DRY_RUN = re.compile(r"-[a-z]*n[a-z]*")
 _SHORT_FLAGS = re.compile(r"-[a-zA-Z]+")
@@ -26,62 +34,75 @@ _SHORT_FLAGS = re.compile(r"-[a-zA-Z]+")
 
 def git_violation(args: Sequence[str], context: Context, walk: Walk) -> Violation | None:
     """Judge the arguments that follow the word `git`."""
-    cwd, index = _skip_global_options(args, walk.cwd)
+    cwd, places, index = _read_global_options(args, walk.cwd)
     if index >= len(args):
         return None
     subcommand, rest = args[index], args[index + 1 :]
-    if subcommand in _CHANGING and cwd and in_protected_worktree(cwd, context):
+    protected = next((place for place in places if in_protected_worktree(place, context)), None)
+    if subcommand in _CHANGING and protected:
         return context.violation(
-            RULE_GIT, cwd, f"git {subcommand} in {cwd}: this worktree is read-only for agents"
+            RULE_GIT, protected, f"git {subcommand} in {protected}: this worktree is read-only for agents"
         )
     if subcommand == "stash" and (rest[:1] or [""])[0] not in ("list", "show"):
         return context.violation(
             RULE_GIT, "stash", "git stash hides work another agent may need; commit on your own branch"
         )
-    if subcommand == "clean" and cwd and not any(_is_dry_run(word) for word in rest):
+    if subcommand == "clean" and cwd and not _is_dry_run(rest):
         return clean_violation(cwd, context)
+    if subcommand == "worktree" and "".join(rest[:1]) == "remove":
+        return _worktree_removal_violation(rest[1:], context, replace(walk, cwd=cwd))
     if subcommand == "push":
         return _push_violation(rest, context)
     return None
 
 
-def _skip_global_options(args: Sequence[str], cwd: str | None) -> tuple[str | None, int]:
+def _read_global_options(args: Sequence[str], cwd: str | None) -> tuple[str | None, list[str], int]:
+    """Return the working directory, every folder the command acts on, and where the subcommand is."""
+    places: list[str] = []
     index = 0
     while index < len(args) and args[index].startswith("-"):
-        if args[index] == "-C" and index + 1 < len(args):
-            cwd = _change_directory(cwd, args[index + 1])
-        index += 2 if args[index] in _GLOBAL_OPTIONS_WITH_VALUE else 1
-    return cwd, index
+        name, equals, value = args[index].partition("=")
+        takes_next = not equals and name in _GLOBAL_OPTIONS_WITH_VALUE
+        if takes_next:
+            value = args[index + 1] if index + 1 < len(args) else ""
+        if name == "-C":
+            cwd = change_directory(cwd, value)
+        elif name in _PLACE_OPTIONS:
+            places.append(value)
+        index += 2 if takes_next else 1
+    return cwd, [cwd, *places] if cwd else places, index
 
 
-def _change_directory(cwd: str | None, target: str) -> str | None:
-    if UNKNOWN in target or (cwd is None and not posixpath.isabs(target)):
-        return None
-    return posixpath.normpath(posixpath.join(cwd or "/", target))
+def _worktree_removal_violation(rest: Sequence[str], context: Context, walk: Walk) -> Violation | None:
+    removals = (
+        removal_violation(path, context, walk) for path in split_arguments(rest, OptionSyntax()).operands
+    )
+    return next((violation for violation in removals if violation), None)
 
 
-def _is_dry_run(word: str) -> bool:
-    return word == "--dry-run" or _DRY_RUN.fullmatch(word) is not None
+def _is_dry_run(rest: Sequence[str]) -> bool:
+    options = rest[: rest.index("--")] if "--" in rest else rest
+    return any(word == "--dry-run" or _DRY_RUN.fullmatch(word) is not None for word in options)
 
 
 def _push_violation(rest: Sequence[str], context: Context) -> Violation | None:
     flags, positionals = _split_push_arguments(rest)
     destinations = _push_destinations(positionals[1:], context.current_branch)
     protected = context.policy.protected_branches
-    if "--all" in flags or "--mirror" in flags:
-        return _protected_push(context, "--all")
+    if any(_abbreviates(flag, _EVERY_BRANCH_OPTIONS) for flag in flags) or ":" in positionals[1:]:
+        return _protected_push(context, "every branch")
     for destination in destinations:
-        if destination in protected:
+        if any(fnmatch.fnmatchcase(branch, destination) for branch in protected):
             return _protected_push(context, destination)
     allowed = context.scope.allowed_branch
-    forced = any(_is_force_flag(flag) for flag in flags) or any(
-        item.startswith("+") for item in positionals[1:]
+    forced = any(_rewrites_history(flag) for flag in flags) or any(
+        item.startswith(("+", ":")) for item in positionals[1:]
     )
     if forced and (not destinations or not allowed or any(item != allowed for item in destinations)):
         return context.violation(
             RULE_GIT,
             ",".join(destinations) or "?",
-            "a force push outside the task's own branch rewrites history that is not yours",
+            "a force push or a deletion outside the task's own branch changes history that is not yours",
         )
     return None
 
@@ -115,11 +136,19 @@ def _push_destinations(refspecs: Sequence[str], current_branch: str) -> list[str
     destinations = []
     for refspec in refspecs:
         destination = refspec.lstrip("+").split(":", 1)[-1]
-        destination = current_branch if destination == "HEAD" else destination
+        destination = current_branch if destination in ("HEAD", "@") else destination
         if destination and UNKNOWN not in destination:
-            destinations.append(destination.removeprefix("refs/heads/"))
+            destinations.append(destination.removeprefix("refs/").removeprefix("heads/"))
     return destinations
 
 
-def _is_force_flag(flag: str) -> bool:
-    return flag.startswith("--force") or (_SHORT_FLAGS.fullmatch(flag) is not None and "f" in flag)
+def _rewrites_history(flag: str) -> bool:
+    if flag.startswith("--"):
+        return flag.startswith("--force") or _abbreviates(flag, _REWRITING_OPTIONS)
+    is_cluster = _SHORT_FLAGS.fullmatch(flag) is not None and not flag.startswith("-o")
+    return is_cluster and ("f" in flag or "d" in flag)
+
+
+def _abbreviates(flag: str, options: Sequence[str]) -> bool:
+    """Git accepts any beginning of a long option that fits only one, such as `--mirr`."""
+    return len(flag) > len("--x") and any(option.startswith(flag) for option in options)

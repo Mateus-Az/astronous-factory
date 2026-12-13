@@ -42,23 +42,25 @@ def events_from_log(lines: Iterable[str], policy: Policy) -> Iterator[tuple[int,
             continue
         try:
             record = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         for event in _walk(record, policy, seen):
             yield number, event
 
 
-def _walk(node: object, policy: Policy, seen: set[str]) -> Iterator[dict[str, str]]:
-    if isinstance(node, list):
-        for item in node:
-            yield from _walk(item, policy, seen)
-    elif isinstance(node, dict):
-        event = _record_event(node, policy, seen)
-        if event:
-            yield event
-            return
-        for value in node.values():
-            yield from _walk(value, policy, seen)
+def _walk(record: object, policy: Policy, seen: set[str]) -> Iterator[dict[str, str]]:
+    """Visit the record in reading order. A loop, not recursion: a log may nest deeper than the interpreter allows."""
+    pending = [record]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, list):
+            pending += reversed(node)
+        elif isinstance(node, dict):
+            event = _record_event(node, policy, seen)
+            if event:
+                yield event
+            else:
+                pending += reversed(node.values())
 
 
 def _record_event(node: Mapping[str, Any], policy: Policy, seen: set[str]) -> dict[str, str] | None:

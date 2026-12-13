@@ -6,8 +6,9 @@ import fnmatch
 import posixpath
 import re
 from collections.abc import Sequence
+from functools import lru_cache
 
-from astronous.safety.guard.context import Context, Walk, candidates, is_inside
+from astronous.safety.guard.context import Context, Walk, candidates, is_inside, lies_outside, matches
 from astronous.safety.guard.model import (
     RULE_CREDENTIAL,
     RULE_PROCESS,
@@ -16,31 +17,61 @@ from astronous.safety.guard.model import (
     RULE_WRITE,
     Violation,
 )
+from astronous.safety.guard.policy import Policy
 from astronous.safety.guard.shell import UNKNOWN
 
 _NOT_A_PATH = re.compile(r"[|^\\]")
+_BLANK = re.compile(r"\s")
+_PIECE_SEPARATORS = re.compile(r"[:,@;]")
+_GLOB_START = re.compile(r"[*?\[]")
+_GROUP_OR_EVERYONE = re.compile(r"-\d+")
 _NULL_DEVICES = ("/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty")
 _FULL_MATCH_FLAG = re.compile(r"-[0-9A-Za-z]*f[0-9A-Za-z]*")
 
 
-def credential_violation(word: str, context: Context) -> Violation | None:
-    """Flag a word that names a credential file; a word that is a search pattern or a template is let through."""
-    policy = context.policy
-    for value in (word, word.split("=", 1)[-1]):
-        if UNKNOWN in value or not value or value[0] == "!" or _NOT_A_PATH.search(value):
+def credential_violation(word: str, context: Context, cwd: str | None = None) -> Violation | None:
+    """Flag a word that names a credential file; a word that is a search pattern or a template is let through.
+
+    A file may be named inside a word: `key=file`, `host:file`, `name=@file`.
+    """
+    for value in dict.fromkeys(_possible_files(word)):
+        if not value or value[0] == "!" or _NOT_A_PATH.search(value):
             continue
         name = posixpath.basename(value.rstrip("/"))
-        rooted = "/" + value.lstrip("/")
-        if any(fnmatch.fnmatchcase(name, pattern) for pattern in policy.allowed_templates):
-            continue
-        if any(
-            fnmatch.fnmatchcase(name, pattern) or fnmatch.fnmatchcase(rooted, pattern)
-            for pattern in policy.blocked_credentials
-        ):
+        if _names_a_credential(name, value, cwd, context.policy):
+            shown = name.replace(UNKNOWN, "?")
             return context.violation(
-                RULE_CREDENTIAL, name, f"{name} is a credential file; reading or quoting it is forbidden"
+                RULE_CREDENTIAL, shown, f"{shown} is a credential file; reading or quoting it is forbidden"
             )
     return None
+
+
+def _possible_files(word: str) -> list[str]:
+    after_key = word.split("=", 1)[-1]
+    if _BLANK.search(word):
+        return [word, after_key]
+    pieces = _PIECE_SEPARATORS.split(after_key)
+    return [word, after_key, *pieces, *(piece.rsplit("=", 1)[-1] for piece in pieces)]
+
+
+def _names_a_credential(name: str, value: str, cwd: str | None, policy: Policy) -> bool:
+    if matches(name.casefold(), _case_blind(policy.allowed_templates)):
+        return False
+    rooted = posixpath.normpath("/" + value.lstrip("/"))
+    located = posixpath.normpath(posixpath.join(cwd or "/", value))
+    blocked = _case_blind(policy.blocked_credentials)
+    if any(matches(form.casefold(), blocked) for form in (name, rooted, located)):
+        return True
+    # A shell only matches a hidden file by a pattern that spells its dot, so `.en*` is meant for one.
+    spelled = _GLOB_START.split(name, maxsplit=1)[0]
+    is_hidden_glob = spelled != name and spelled.startswith(".") and len(spelled) > 1
+    return is_hidden_glob and any(fnmatch.fnmatchcase(item, name) for item in policy.blocked_credentials)
+
+
+@lru_cache(maxsize=16)
+def _case_blind(patterns: tuple[str, ...]) -> tuple[str, ...]:
+    """Compare without regard to case: some file systems open `.ENV` as `.env`."""
+    return tuple(pattern.casefold() for pattern in patterns)
 
 
 def process_violation(name: str, args: Sequence[str], context: Context) -> Violation | None:
@@ -51,24 +82,28 @@ def process_violation(name: str, args: Sequence[str], context: Context) -> Viola
             f"{name} -f",
             f"{name} -f matches whole command lines and can hit another agent's or a person's process",
         )
-    if name == "killall" or (name == "kill" and _is_mass_kill(args)):
+    if name in ("killall", "killall5") or (name == "kill" and _is_mass_kill(args)):
         return context.violation(
             RULE_PROCESS, name, f"{name} on many processes reaches ones that are not yours"
         )
     return _blocked_command_violation(name, args, context, RULE_PROCESS)
 
 
-def resource_violation(name: str, args: Sequence[str], context: Context) -> Violation | None:
+def resource_violation(name: str, args: Sequence[str], context: Context, walk: Walk) -> Violation | None:
     """Flag direct use of shared locks and of commands the policy reserves for a helper. Local only."""
-    if name == "flock" and any(is_forbidden_lock(arg, context) for arg in args):
+    if name == "flock" and any(is_forbidden_lock(arg, context, walk) for arg in args):
         return context.violation(
             RULE_RESOURCE, "flock", "locking a shared lock by hand can deadlock the helper that owns it"
         )
     return _blocked_command_violation(name, args, context, RULE_RESOURCE)
 
 
-def is_forbidden_lock(path: str, context: Context) -> bool:
-    return any(fnmatch.fnmatchcase(path, pattern) for pattern in context.policy.forbidden_locks)
+def is_forbidden_lock(path: str, context: Context, walk: Walk) -> bool:
+    patterns = context.policy.forbidden_locks
+    if not patterns:
+        return False
+    forms = [path, *candidates(path, walk.cwd, context.resolve_real)]
+    return any(matches(form, patterns) for form in forms)
 
 
 def removal_violation(path: str, context: Context, walk: Walk) -> Violation | None:
@@ -93,19 +128,27 @@ def write_violation(path: str, context: Context, walk: Walk) -> Violation | None
     """Flag writing a protected file, or any file outside the scope. Remote hosts are not judged."""
     if not path or path in _NULL_DEVICES or path.startswith("/dev/fd/") or walk.remote:
         return None
+    protected = protected_file_violation(path, context, walk)
+    if protected:
+        return protected
     forms = candidates(path, walk.cwd, context.resolve_real)
-    protected = context.policy.protected_paths
-    if any(fnmatch.fnmatchcase(form, pattern) for form in forms for pattern in protected):
-        return context.violation(
-            RULE_WRITE, forms[0], f"{forms[0]} is a protected file (governance, factory or generated state)"
-        )
-    if (
-        forms
-        and context.roots
-        and not all(is_inside(form, context.roots, root_itself_counts=True) for form in forms)
-    ):
+    if any(context.roots and not is_inside(form, context.roots, root_itself_counts=True) for form in forms):
         return context.violation(RULE_WRITE, forms[0], f"writing {forms[0]} is outside the task's scope")
+    if not forms and lies_outside(path, walk.cwd, context):
+        shown = path.replace(UNKNOWN, "?")
+        return context.violation(RULE_WRITE, shown, f"writing {shown} is outside the task's scope")
     return None
+
+
+def protected_file_violation(path: str, context: Context, walk: Walk) -> Violation | None:
+    """Flag a file that no task may change or remove; its name is enough when its folder is not known."""
+    forms = candidates(path, walk.cwd, context.resolve_real) or [posixpath.join("/", path)]
+    if not any(matches(form, context.policy.protected_paths) for form in forms):
+        return None
+    shown = forms[0].replace(UNKNOWN, "?")
+    return context.violation(
+        RULE_WRITE, shown, f"{shown} is a protected file (governance, factory or generated state)"
+    )
 
 
 def _removal(path: str, context: Context, cwd: str | None, *, root_itself_counts: bool) -> Violation | None:
@@ -117,15 +160,13 @@ def _removal(path: str, context: Context, cwd: str | None, *, root_itself_counts
             return _out_of_scope(form, context)
         if context.roots and not is_inside(form, context.roots, root_itself_counts=root_itself_counts):
             return _out_of_scope(form, context)
+    if UNKNOWN in path and lies_outside(path, cwd, context):
+        return _out_of_scope(path.replace(UNKNOWN, "?"), context)
     return None
 
 
 def in_protected_worktree(path: str, context: Context) -> bool:
-    return any(
-        fnmatch.fnmatchcase(part, pattern)
-        for part in path.split("/")
-        for pattern in context.policy.protected_worktrees
-    )
+    return any(matches(part, context.policy.protected_worktrees) for part in path.split("/"))
 
 
 def _out_of_scope(path: str, context: Context) -> Violation:
@@ -148,8 +189,14 @@ def _blocked_command_violation(
 
 
 def _is_full_match_flag(arg: str) -> bool:
-    return arg == "--full" or _FULL_MATCH_FLAG.fullmatch(arg) is not None
+    is_long_form = len(arg) > len("--") and "--full".startswith(arg)
+    return is_long_form or _FULL_MATCH_FLAG.fullmatch(arg) is not None
 
 
 def _is_mass_kill(args: Sequence[str]) -> bool:
-    return "0" in args or "-1" in args[1:] or list(args) == ["-1"]
+    """Tell whether a target of `kill` is a process group (`0` or `-123`) or every process (`-1`)."""
+    if list(args) == ["-1"]:
+        return True
+    first = args[0] if args else ""
+    signal_words = 2 if first in ("-s", "-n") else int(first.startswith("-"))
+    return any(arg == "0" or _GROUP_OR_EVERYONE.fullmatch(arg) is not None for arg in args[signal_words:])

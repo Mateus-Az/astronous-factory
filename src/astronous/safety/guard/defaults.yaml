@@ -38,6 +38,11 @@ blocked_credentials:
   - service-account*.json
   - "*/.aws/credentials"
   - "*/.ssh/id_*"
+  # The whole folder, by its name or with a `*`, carries the same files.
+  - "*/.aws"
+  - "*/.aws/[*]*"
+  - "*/.ssh"
+  - "*/.ssh/[*]*"
 
 # Names that look like credential files but are templates; always allowed.
 allowed_templates: ["*.example", "*.sample", "*.template", "*.pub"]

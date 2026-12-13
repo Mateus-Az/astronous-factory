@@ -16,7 +16,8 @@ def count_recent(records: Iterable[Mapping[str, Any]], window_seconds: int, now:
         task, rule, stamp = record.get("task"), record.get("rule"), record.get("ts")
         if record.get("simulated") or not task or not rule or not isinstance(stamp, int | float):
             continue
-        if now - stamp <= window_seconds:
+        # A clock set back leaves records in the future: one far ahead is no more recent than one far behind.
+        if abs(now - stamp) <= window_seconds:
             counts[(str(task), str(rule))] += 1
     return counts
 

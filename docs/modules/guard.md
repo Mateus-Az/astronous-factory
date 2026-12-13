@@ -1,25 +1,28 @@
 # guard
 
 Package `astronous.safety.guard`. Blocks a forbidden command, write or read **before it runs**, with the reason and a safe
-alternative. Rules are data in a policy file; the verdict is code. The text is judged statically: nothing runs, no network, no model.
+alternative. Rules are data in a policy file; the verdict is code. The text is judged statically: nothing runs, no network,
+no model.
 
 ## How it decides
 An event has an `action` (`command`, `read`, `write`, `search`), the text or path, working directory, role, branch and a scope
 (worktree, delivery, temporary folders, allowed branch). A command line is split into simple commands, following quotes,
-separators, redirects, `cd`, `sh -c`, `eval`, `ssh host cmd` and wrappers such as `sudo` or `timeout`, three levels deep.
-Variables expand only from the event's environment; what the shell would compute (`$(...)`, unset variables) is never guessed.
+separators, redirects, braces, groups, `cd`, `sh -c`, `eval`, `trap`, here-documents given to a shell, `ssh host cmd`,
+`find -exec` and wrappers such as `sudo` or `timeout`, ten levels deep. Every wrapper is judged as well as what it runs.
+Variables expand from the event's environment and from assignments on the line; what the shell would compute (`$(...)`, unset
+variables) is never guessed. A path with an unknown part is denied only when its known folder cannot hold the scope.
 
 Seven rules, in this order; the first violation wins:
 
 | Rule | Denies |
 |---|---|
 | `role` | `command` or `write` by a read-only role |
-| `credential` | naming a credential file (templates and searches for the word are fine) |
-| `process` | `pkill`/`pgrep -f`, `killall`, `kill` of a group, plus `blocked_commands` of rule `process` |
+| `credential` | naming a credential file, also inside a word (`host:.env`, `f=@.env`); templates and searches are fine |
+| `process` | `pkill`/`pgrep -f`, `killall`, `kill` of a group or of everything, plus `blocked_commands` of rule `process` |
 | `resource` | `flock` or redirects on forbidden locks, plus `blocked_commands` of rule `resource` (local only) |
-| `git` | push to a protected branch, force push outside the allowed branch, `stash`, changes in a protected worktree |
-| `removal` | deleting `/`, a home, a scope root, or anything outside the scope (real path checked, links followed) |
-| `write` | writing a protected file, or any file outside the scope |
+| `git` | push to a protected branch, force push or branch deletion outside the allowed branch, `stash`, changes in a protected worktree |
+| `removal` | deleting or moving away `/`, a home, a scope root, or anything outside the scope (real path checked, links followed) |
+| `write` | writing or removing a protected file, or writing any file outside the scope (redirects, `tee`, `cp`, `mv`, `ln`, `install`, `dd`, `touch`, `truncate`, `sed -i`, `perl -i`, `curl -o`, `wget -O`) |
 
 A rule in `observe_rules` only warns and logs a simulated line. Scope and role in `$ASTRONOUS_HOME/guard/scopes/<task>.json`
 replace those in the event: text sent by an agent is data, not authority.
@@ -45,6 +48,10 @@ blocked_commands:
   exits 2 to deny. `ASTRONOUS_GUARD=0` or `enabled: false` switches it off.
 
 ## Limits
-- Only the text of a command is seen: `python -c`, scripts and `$(...)` results are not judged.
-- Nesting past three levels, functions, aliases and loops are not followed; a `cd` in a subshell is taken to apply afterwards.
+- Only the text of a command is seen: `python -c`, scripts, Git aliases, `$(...)` results and names that reach `xargs` through a
+  pipe are not judged. The guard stops mistakes early; it is not a sandbox.
+- Nesting past ten levels, more than 300,000 characters of nested text, calls of functions, aliases and loop variables are not
+  followed.
+- Writes are known only for the commands in the table; `tar`, `rsync`, `patch` and others are not read.
+- A copy onto a folder written as a plain name (`cp x/AGENTS.md docs`) is judged as the name, not as the file inside it.
 - The insistence check reads the last 256 KB of the denial log; the log is not rotated.
