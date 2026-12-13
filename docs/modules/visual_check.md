@@ -34,9 +34,11 @@ scenes:
 ## Use and API
 
 ```sh
-python3 -m astronous.quality.visual_check plan --batch 12 [--all-on-file features.env] [--out plan.json]
+python3 -m astronous.quality.visual_check plan --batch 12 --all-on-file features.env [--out plan.json]
 python3 -m astronous.quality.visual_check check --batch 12 --captures DIR [--reference DIR] [--out DIR]
 ```
+
+With the bundled catalog `--all-on-file` is required, because the scene `all-features` asks for `all_on`; without it `plan` exits 3.
 
 Per scene: `<DIR>/<id>/log.txt` and `<DIR>/<id>/frames/frame-<n>.png` (or `.ppm`). `check` writes `visual_check.json` and
 `visual_check.md` (up to 25 lines: failed scenes first, then missing data, warnings and passed; the last line counts the
