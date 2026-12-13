@@ -12,6 +12,7 @@
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
+  <a href="docs/GETTING_STARTED.md">First request</a> ·
   <a href="docs/ARCHITECTURE.md">Architecture</a> ·
   <a href="docs/CONFIGURATION.md">Configuration</a> ·
   <a href="docs/MODULES.md">Modules</a> ·
@@ -95,9 +96,6 @@ checked when it loads, and one that could merge without a person's approval is r
 
 Requires Python 3.11 or newer and Git.
 
-> [!NOTE]
-> The `astronous` command arrives on `main` together with the coordinator, now in its final review. See [Status](#status).
-
 ```sh
 git clone https://github.com/Mateus-Az/astronous-factory.git
 cd astronous-factory
@@ -118,6 +116,9 @@ astronous worker machine-a       # on each machine that runs agents
 astronous submit my-project "Add a dark theme" --done-when "the choice survives a reload"
 astronous questions              # what waits for you
 ```
+
+No account at hand? [Getting started](docs/GETTING_STARTED.md) takes one request all the way to `main` with a fake agent and a local
+repository.
 
 ## Configure, do not fork
 
@@ -146,10 +147,10 @@ Complete files: [web site](examples/web-site/astronous.yaml), [library](examples
 
 | Part | State |
 |---|---|
-| Engine and the first 20 modules | Working, each with its own tests |
-| Coordinator, worker, adapters and the `astronous` command | Written, not on `main` yet; load test and review in progress |
+| Engine, coordinator, worker, adapters and the `astronous` command | On `main`, with tests on every push |
+| The libraries they call | On `main`, each with its own tests; the last connections between them are being made |
 | Code host, local panel, rulebook, sandbox, agent evaluation | Being built; [MODULES.md](docs/MODULES.md) lists them all |
-| A real request from start to `main` | Not proven yet |
+| One request from start to `main` | Works on a local repository with a fake agent; not proven yet with real agents |
 | 1,000 agents at the same time | The design target, not a result. Numbers will be in `docs/SCALE.md` with the method |
 
 ## Documentation
