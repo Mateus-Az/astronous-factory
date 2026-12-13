@@ -49,3 +49,5 @@ A failure record is one JSON line: `{"source_id", "at", "minutes", "text", "targ
   0.6 s; keep it to thousands of lessons, not millions.
 - Reading your own artifacts into failure records is an adapter outside this module.
 - A lesson is never deleted; `archived` and `ignored` hide it.
+- A crash between the save of `lessons.yaml` and the append to the journal loses that one journal line; the lesson is kept and a retry
+  does not add it again. Writing the journal first would repeat the line instead.
