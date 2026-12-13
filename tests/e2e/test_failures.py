@@ -137,7 +137,8 @@ class FailureTest(unittest.TestCase):
         with World(WEB_SITE) as world:
             world.use_flow_file()
             world.start()
-            world.change_flow("to: review}", "to: nowhere}")
+            rule = "{id: R15, when: [[gate.result, ==, passed]], to: %s}"
+            world.change_flow(rule % "review", rule % "nowhere")
             self.assertIn("nowhere", world.refusal("reload", "--by", "owner"))
             world.submit("r-news", "Add a news page", {"builder": [NEWS]})
             world.land("r-news")
