@@ -12,7 +12,7 @@ jobs:
       matrix: {python: ["3.11", "3.14"]}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with: {python-version: "${{ matrix.python }}"}
       - run: python3 -m pip install --quiet -e '.[dev]'
       - run: bash scripts/check.sh
