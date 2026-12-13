@@ -24,7 +24,8 @@ class Outcome:
     role: str
     provider: str
     model: str
-    effort: str
+    effort: str | None
+    """None when the log of the agent does not say; such a run counts for no setting."""
     first_try_ok: bool
     task_id: str | None = None
     minutes: float | None = None
@@ -47,7 +48,8 @@ def group_outcomes(outcomes: Iterable[Outcome]) -> list[GroupStats]:
     """Summarize outcomes per (provider, model, effort), sorted so input order never matters."""
     groups: dict[tuple[str, str, str], list[Outcome]] = defaultdict(list)
     for outcome in outcomes:
-        groups[(outcome.provider, outcome.model, outcome.effort)].append(outcome)
+        if outcome.effort is not None:
+            groups[(outcome.provider, outcome.model, outcome.effort)].append(outcome)
     return [_stats(key, members) for key, members in sorted(groups.items())]
 
 
@@ -73,7 +75,7 @@ def _median(values: list[float | None]) -> float | None:
 def read_history(path: Path) -> list[Outcome]:
     """Read the history file; a missing file is an empty history.
 
-    When a task id appears more than once, the last record is its outcome.
+    When a task id appears more than once for the same kind and role, the last record is its outcome.
 
     Raises:
         StateError: A line is not a valid record. Corrupt history is never read as empty.
@@ -83,8 +85,12 @@ def read_history(path: Path) -> list[Outcome]:
     except FileNotFoundError:
         return []
     outcomes = [_read_line(path, number, line) for number, line in enumerate(lines, 1) if line.strip()]
-    latest = {outcome.task_id: outcome for outcome in outcomes if outcome.task_id}
-    return [outcome for outcome in outcomes if not outcome.task_id or latest[outcome.task_id] is outcome]
+    latest = {_identity(outcome): outcome for outcome in outcomes if outcome.task_id}
+    return [outcome for outcome in outcomes if not outcome.task_id or latest[_identity(outcome)] is outcome]
+
+
+def _identity(outcome: Outcome) -> tuple[str, str, str | None]:
+    return outcome.kind, outcome.role, outcome.task_id
 
 
 def append_outcome(path: Path, outcome: Outcome) -> None:
@@ -111,7 +117,7 @@ def outcome_from_mapping(raw: Any, where: str) -> Outcome:
     """Build a record from decoded JSON, naming `where` in every error."""
     if not isinstance(raw, Mapping):
         raise StateError(f"{where} must be a JSON object")
-    texts = {key: _text(raw, key, where) for key in ("kind", "role", "provider", "model", "effort")}
+    texts = {key: _text(raw, key, where) for key in ("kind", "role", "provider", "model")}
     if not isinstance(raw.get("first_try_ok"), bool):
         raise StateError(f"{where}: `first_try_ok` must be true or false")
     task_id = raw.get("task_id")
@@ -119,6 +125,7 @@ def outcome_from_mapping(raw: Any, where: str) -> Outcome:
         raise StateError(f"{where}: `task_id` must be text")
     return Outcome(
         **texts,
+        effort=None if raw.get("effort") is None else _text(raw, "effort", where),
         first_try_ok=raw["first_try_ok"],
         task_id=task_id,
         minutes=_measure(raw, "minutes", where),

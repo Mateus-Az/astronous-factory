@@ -41,14 +41,15 @@ default_risk: medium
 efforts: [low, medium, high, max]
 ladders: {effort: [low, medium, high], model: [model-small, model-large]}
 required: [{id: payments-strong, when: {kind: [payments]}, force: {model: model-large, effort: max}}]
-forbidden: [{id: no-tiny-reviewers, when: {role: [code-reviewer]}, models: [model-tiny]}]
+forbidden: [{id: no-tiny-reviewers, when: {role: [code]}, models: [model-tiny]}]
 ```
-Account state is a file; a provider not listed is usable. `running` is the agents not yet in `used`, and `recent` says how many
+Account state is the `forecast.json` of `usage`, or a file of the same form; a provider not listed is usable. `running` is the agents not yet in `used`, and `recent` says how many
 minutes ago the account ran a project and role:
 
 ```yaml
-provider-a:
-  - {account: account-a, available: true, used: 40, running: 2, recent: [{project: web-shop, role: builder, minutes: 12}]}
+accounts:
+  - {provider: provider-a, account: account-a, used_pct: 40, status: ok, running: 2,
+     recent: [{project: web-shop, role: builder, minutes: 12}]}
 ```
 
 `expected_use_per_task`, `affinity_tolerance_pct` and `cache_ttl_minutes` are policy keys (defaults 2, 5 and 60).

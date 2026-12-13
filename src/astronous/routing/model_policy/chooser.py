@@ -162,9 +162,14 @@ def _on_own_provider(context: _Context, eligible: list[GroupStats]) -> list[Grou
     return own or eligible
 
 
+def _quality_floor(context: _Context) -> float:
+    policy = context.policy
+    return policy.strict_quality_floor if context.risk == policy.strict_risk else policy.quality_floor
+
+
 def _why_not_eligible(context: _Context, stats: GroupStats) -> str | None:
     policy = context.policy
-    floor = policy.strict_quality_floor if context.risk == policy.strict_risk else policy.quality_floor
+    floor = _quality_floor(context)
     if stats.samples < policy.min_samples:
         return f"{stats.samples} of {policy.min_samples} samples needed"
     if stats.first_try_rate < floor:
@@ -290,7 +295,8 @@ def _adjust_to_diff(context: _Context, plan: _Plan) -> _Plan:
         return plan
     ladder = context.policy.model_ladder
     small = (
-        context.risk != context.policy.strict_risk
+        context.request.attempt == 1
+        and context.risk != context.policy.strict_risk
         and diff.lines <= review.small_lines
         and diff.files <= review.small_files
     )
@@ -333,7 +339,13 @@ def _run(context: _Context, plan: _Plan, provider: str) -> Decision:
 
 
 def _alternative(context: _Context) -> GroupStats | None:
-    usable = [stats for stats in context.groups if is_usable(stats.provider, context.availability)]
+    floor = _quality_floor(context)
+    usable = [
+        stats
+        for stats in context.groups
+        if stats.first_try_rate >= floor and is_usable(stats.provider, context.availability)
+    ]
+    usable = _on_own_provider(context, usable)
     if not usable:
         return None
     return min(

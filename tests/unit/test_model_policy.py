@@ -84,6 +84,13 @@ class OwnerRuleTest(ChooserCase):
         self.assertEqual("wait", decision.action)
         self.assertIsNone(decision.account)
 
+    def test_forcing_only_model_blocks_fallback_to_another_provider_with_that_model(self) -> None:
+        availability = {"provider-a": [Account("a1", available=False)]}
+        same_model_elsewhere = outcomes(("provider-b", "model-small", "medium"), 2, 0)
+        rule = {"id": "only-model", "force": {"model": "model-small"}}
+        decision = self.decide(history=same_model_elsewhere, availability=availability, required=[rule])
+        self.assertEqual("wait", decision.action)
+
     def test_forbidden_model_is_never_chosen_even_when_history_prefers_it(self) -> None:
         veto = {"id": "no-small", "models": ["small"]}
         history = outcomes(CHEAP, 10, 0, minutes=1.0) + outcomes(STRONG, 6, 0, minutes=9.0)
@@ -134,6 +141,25 @@ class HistoryTest(ChooserCase):
             STRONG, 6, 0, minutes=8.0, tokens=100.0
         )
         self.assertEqual("model-large", self.decide(history=history).model)
+
+    def test_missing_tokens_on_one_candidate_falls_back_to_minutes_for_all(self) -> None:
+        history = outcomes(CHEAP, 6, 0, minutes=10.0, tokens=500.0) + outcomes(STRONG, 6, 0, minutes=1.0)
+        self.assertEqual("model-large", self.decide(history=history).model)
+
+    def test_equal_cost_prefers_higher_first_try_rate_then_provider_priority(self) -> None:
+        quality_tie = outcomes(CHEAP, 5, 1, minutes=3.0) + outcomes(STRONG, 6, 0, minutes=3.0)
+        self.assertEqual("model-large", self.decide(history=quality_tie).model)
+        provider_tie = outcomes(("provider-a", "model-a", "medium"), 6, 0, minutes=3.0) + outcomes(
+            ("provider-b", "model-z", "medium"), 6, 0, minutes=3.0
+        )
+        self.assertEqual(
+            "provider-b",
+            self.decide(history=provider_tie, provider_priority=["provider-b", "provider-a"]).provider,
+        )
+
+    def test_exact_sample_count_and_quality_floor_qualify(self) -> None:
+        history = outcomes(STRONG, 4, 1, minutes=1.0)
+        self.assertEqual("history", self.decide(history=history, min_samples=5, quality_floor=0.8).origin)
 
     def test_failed_and_stalled_attempts_count_against_a_setting(self) -> None:
         history = outcomes(CHEAP, 4, 4, minutes=1.0) + outcomes(STRONG, 7, 1, minutes=9.0)
@@ -222,6 +248,15 @@ class RetryAndDiffTest(ChooserCase):
         request = build_request(role="reviewer", diff=DiffSummary(900, 9, True))
         self.assertEqual("model-small", self.decide(request, required=[rule]).model)
 
+    def test_large_or_critical_diff_uses_top_of_three_step_ladder_and_respects_veto(self) -> None:
+        ladders = {"effort": ["low", "medium", "high"], "model": ["model-small", "model-mid", "model-large"]}
+        request = build_request(role="reviewer", diff=DiffSummary(400, 2))
+        self.assertEqual("model-large", self.decide(request, ladders=ladders).model)
+        vetoed = self.decide(request, ladders=ladders, forbidden=[{"id": "no-large", "models": ["large"]}])
+        self.assertEqual(("model-small", "default"), (vetoed.model, vetoed.origin))
+        same = self.decide(build_request(role="reviewer", diff=DiffSummary(50, 1)), ladders=ladders)
+        self.assertEqual(("model-small", "default"), (same.model, same.origin))
+
 
 class ExplorationTest(ChooserCase):
     def first_task_id(self, explored: bool) -> str:
@@ -240,6 +275,14 @@ class ExplorationTest(ChooserCase):
         )
         self.assertEqual("medium", decision.effort)
         self.assertIn("exploration", decision.reason)
+        explored = sum(
+            self.decide(
+                build_request(task_id=f"rate-{i}"), history=outcomes(STRONG, 6, 0), exploration_every=10
+            ).origin
+            == "exploration"
+            for i in range(100)
+        )
+        self.assertTrue(1 <= explored <= 25)
 
     def test_exploration_is_stable_for_the_same_task(self) -> None:
         task_id = self.first_task_id(explored=True)
@@ -383,6 +426,14 @@ class AvailabilityTest(ChooserCase):
         decision = self.decide(history=history, availability=availability)
         self.assertEqual(("run", True, "provider-b"), (decision.action, decision.fallback, decision.provider))
 
+    def test_fallback_picks_the_highest_first_try_rate_among_usable_alternatives(self) -> None:
+        weak = ("provider-b", "model-small", "low")
+        steady = ("provider-b", "model-mid", "high")
+        history = outcomes(weak, 1, 3) + outcomes(steady, 4, 0)
+        availability = {"provider-a": [Account("a1", available=False)]}
+        decision = self.decide(history=history, availability=availability)
+        self.assertEqual(("run", True, "model-mid"), (decision.action, decision.fallback, decision.model))
+
     def test_exhausted_provider_without_an_alternative_waits(self) -> None:
         availability = {"provider-a": [Account("a1", available=False)]}
         decision = self.decide(availability=availability)
@@ -495,6 +546,13 @@ class HistoryFileTest(unittest.TestCase):
         self.path.write_text(json.dumps(record) + "\n", encoding="utf-8")
         with self.assertRaises(StateError):
             model_policy.read_history(self.path)
+        for bad in (
+            {**record, "minutes": 0, "first_try_ok": "yes"},
+            {**record, "minutes": 0, "task_id": 123},
+        ):
+            self.path.write_text(json.dumps(bad) + "\n", encoding="utf-8")
+            with self.assertRaises(StateError):
+                model_policy.read_history(self.path)
 
 
 class CommandLineTest(unittest.TestCase):
@@ -518,7 +576,8 @@ class CommandLineTest(unittest.TestCase):
         self.assertEqual((0, "run"), (code, json.loads(text)["action"]))
         availability = self.root / "availability.json"
         availability.write_text(
-            json.dumps({"provider-a": [{"account": "a1", "available": False}]}), encoding="utf-8"
+            json.dumps({"accounts": [{"provider": "provider-a", "account": "a1", "available": False}]}),
+            encoding="utf-8",
         )
         code, text = self.run_cli(
             "choose", "--kind", "web", "--role", "builder", "--availability", str(availability)
@@ -547,6 +606,23 @@ class CommandLineTest(unittest.TestCase):
         self.assertEqual(0, self.run_cli("check")[0])
         self.policy.write_text("risk_levels: []", encoding="utf-8")
         self.assertEqual(1, self.run_cli("check")[0])
+
+    def test_choose_cli_passes_diff_files_and_critical_flags(self) -> None:
+        code, text = self.run_cli(
+            "choose",
+            "--kind",
+            "web",
+            "--role",
+            "reviewer",
+            "--diff-lines",
+            "10",
+            "--diff-files",
+            "2",
+            "--critical",
+        )
+        self.assertEqual(
+            (0, "model-large", "post-diff"), (code, json.loads(text)["model"], json.loads(text)["origin"])
+        )
 
 
 class RobustInputTest(ChooserCase):
@@ -589,14 +665,25 @@ class RobustInputTest(ChooserCase):
             with self.assertRaises(StateError):
                 model_policy.read_history(path)
             accounts = Path(directory) / "accounts.yaml"
-            accounts.write_text("provider-a:\n  - {account: a1, used: .nan}\n", encoding="utf-8")
-            with self.assertRaises(ConfigError):
-                model_policy.load_availability(accounts)
             accounts.write_text(
-                "provider-a:\n  - {account: a1, recent: [{project: p, role: r, minutes: .inf}]}\n"
+                "accounts: [{provider: provider-a, account: a1, used_pct: .nan}]\n", encoding="utf-8"
             )
             with self.assertRaises(ConfigError):
                 model_policy.load_availability(accounts)
+            accounts.write_text(
+                "accounts: [{provider: provider-a, account: a1, recent: [{project: p, role: r, minutes: .inf}]}]\n"
+            )
+            with self.assertRaises(ConfigError):
+                model_policy.load_availability(accounts)
+            for broken in (
+                "provider-a:\n  - {account: a1, running: -1}\n",
+                "provider-a:\n  - {account: a1, running: 1.5}\n",
+                "provider-a:\n  - {account: a1, recent: [{role: r, minutes: 1}]}\n",
+                "provider-a:\n  - {account: a1, recent: [{project: p, role: 7, minutes: 1}]}\n",
+            ):
+                accounts.write_text(broken, encoding="utf-8")
+                with self.assertRaises(ConfigError):
+                    model_policy.load_availability(accounts)
         for key in ("expected_use_per_task", "affinity_tolerance_pct", "cache_ttl_minutes"):
             with self.assertRaises(ConfigError):
                 parse_policy({**policy_data(), key: float("inf")})
@@ -617,13 +704,81 @@ class StickyAccountTest(ChooserCase):
         self.assertEqual(("provider-b", "b1"), (decision.provider, decision.account))
 
     def test_a_resumed_task_stays_on_its_account_even_when_another_provider_is_cheaper(self) -> None:
-        decision = self.decide(build_request(account="a1"), self.history, self.availability)
+        multi = {
+            "provider-a": [Account("a1", used=90), Account("a2", used=50)],
+            "provider-b": [Account("b1", used=5)],
+        }
+        decision = self.decide(build_request(account="a1"), self.history, multi)
         self.assertEqual(("provider-a", "a1", "run"), (decision.provider, decision.account, decision.action))
 
     def test_a_task_leaves_its_account_when_that_account_has_no_quota(self) -> None:
-        closed = {"provider-a": [Account("a1", available=False)], "provider-b": [Account("b1")]}
+        closed = {
+            "provider-a": [Account("a1", available=False), Account("a2", available=True)],
+            "provider-b": [Account("b1")],
+        }
         decision = self.decide(build_request(account="a1"), self.history, closed)
         self.assertEqual(("provider-b", "b1"), (decision.provider, decision.account))
+
+
+class ReviewDefectsTest(ChooserCase):
+    def test_small_diff_does_not_undo_retry_escalation(self) -> None:
+        history = [Outcome("web", "reviewer", "provider-a", "model-small", "high", True)] * 6
+        request = build_request(role="reviewer", attempt=2, diff=DiffSummary(lines=20, files=1))
+        decision = self.decide(request, history=history)
+        self.assertEqual("model-large", decision.model)
+
+    def test_fallback_refuses_below_floor_and_keeps_tasks_own_account(self) -> None:
+        closed_a = {
+            "provider-a": [Account("a1", available=False)],
+            "provider-b": [Account("b1")],
+            "provider-c": [Account("c1")],
+        }
+        failing = outcomes(OTHER, 0, 5)
+        self.assertEqual("wait", self.decide(history=failing, availability=closed_a).action)
+        both_good = outcomes(OTHER, 2, 0) + outcomes(("provider-c", "model-mid", "medium"), 2, 0)
+        kept = self.decide(build_request(account="c1"), history=both_good, availability=closed_a)
+        self.assertEqual(("provider-c", "c1"), (kept.provider, kept.account))
+
+    def test_same_task_id_in_different_roles_keeps_both_outcomes(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "history.jsonl"
+            model_policy.append_outcome(path, Outcome("web", "builder", *STRONG, True, task_id="t1"))
+            model_policy.append_outcome(path, Outcome("web", "reviewer", *STRONG, True, task_id="t1"))
+            roles = sorted(item.role for item in model_policy.read_history(path))
+            self.assertEqual(["builder", "reviewer"], roles)
+
+    def test_one_exhausted_window_closes_the_account_and_the_fullest_one_is_its_use(self) -> None:
+        rows = [
+            {"provider": "p", "account": "a1", "window": "short", "used_pct": 90, "renewed_since_read": True},
+            {"provider": "p", "account": "a1", "window": "long", "used_pct": 30, "status": "ok"},
+            {"provider": "p", "account": "a2", "window": "short", "used_pct": 100, "status": "exhausted"},
+            {"provider": "p", "account": "a2", "window": "long", "used_pct": None, "status": "unknown"},
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "forecast.json"
+            path.write_text(json.dumps({"accounts": rows}), encoding="utf-8")
+            found = model_policy.load_availability(path)["p"]
+        self.assertEqual(
+            [("a1", True, 30.0), ("a2", False, 100.0)], [(a.name, a.available, a.used) for a in found]
+        )
+
+    def test_availability_rejects_negative_empty_and_duplicate_accounts(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            accounts = Path(directory) / "accounts.yaml"
+            for content in (
+                "accounts: [{provider: p, account: a1, used_pct: -5}]\n",
+                "accounts: [{provider: p, account: '', used_pct: 0}]\n",
+                "accounts: [{provider: p, account: a1, recent: [{project: p, role: builder, minutes: -1}]}]\n",
+                "accounts: [{provider: p, account: a1}, {provider: p, account: a1, available: false}]\n",
+            ):
+                accounts.write_text(content, encoding="utf-8")
+                with self.subTest(content=content), self.assertRaises(ConfigError):
+                    model_policy.load_availability(accounts)
+        future_warm = Account("a2", used=12, recent=(("web-shop", "builder", -5.0),))
+        availability = {"provider-a": [Account("a1", used=10), future_warm]}
+        self.assertEqual(
+            "a1", self.decide(build_request(project="web-shop"), availability=availability).account
+        )
 
 
 if __name__ == "__main__":

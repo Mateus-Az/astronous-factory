@@ -7,7 +7,7 @@ has to respect each provider's terms; the owner enables an account, and nothing 
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -79,46 +79,69 @@ def _projected(account: Account, policy: Policy) -> float:
 
 def _is_warm(account: Account, policy: Policy, want: Want) -> bool:
     return want.project is not None and any(
-        (project, role) == (want.project, want.role) and minutes <= policy.cache_ttl_minutes
+        (project, role) == (want.project, want.role) and 0 <= minutes <= policy.cache_ttl_minutes
         for project, role, minutes in account.recent
     )
 
 
 def load_availability(path: Path) -> Availability:
-    """Read `{provider: [{account: name, available: true, used: 12.5}]}` from YAML or JSON.
+    """Read the accounts from the forecast that `usage` writes, or from a file of the same form in YAML or JSON.
+
+    An account may appear once per quota window: its fullest window is its use, and one exhausted window closes it.
 
     Raises:
-        ConfigError: The file is missing or a provider entry is malformed.
+        ConfigError: The file is missing or an account is malformed.
     """
     data = files.read_yaml(path)
-    if not isinstance(data, Mapping):
-        raise ConfigError(f"{path} must map each provider to a list of accounts")
-    return {
-        str(provider): tuple(_account(raw, path) for raw in _list(accounts, path))
-        for provider, accounts in data.items()
-    }
+    if not isinstance(data, Mapping) or not isinstance(data.get("accounts"), list):
+        raise ConfigError(f"{path} must have a list of `accounts`")
+    windows: dict[tuple[str, str, str], Account] = {}
+    for raw in data["accounts"]:
+        provider, window, account = _account(raw, path)
+        if (provider, account.name, window) in windows:
+            raise ConfigError(f"{path}: account {account.name!r} of {provider!r} appears more than once")
+        windows[provider, account.name, window] = account
+    found: dict[str, dict[str, Account]] = {}
+    for (provider, name, _), account in windows.items():
+        known = found.setdefault(provider, {})
+        known[name] = _fuller(known[name], account) if name in known else account
+    return {provider: tuple(accounts.values()) for provider, accounts in found.items()}
 
 
-def _list(value: Any, path: Path) -> Sequence[Any]:
-    if value is None:
-        return ()
-    if not isinstance(value, list):
-        raise ConfigError(f"{path}: a provider must list its accounts")
-    return value
+def _fuller(one: Account, other: Account) -> Account:
+    return replace(
+        one,
+        available=one.available and other.available,
+        used=max(one.used, other.used),
+        running=max(one.running, other.running),
+        recent=one.recent + other.recent,
+    )
 
 
-def _account(raw: Any, path: Path) -> Account:
-    if not isinstance(raw, Mapping) or not isinstance(raw.get("account"), str):
-        raise ConfigError(f"{path}: each account needs an `account` name")
-    available, used, running = raw.get("available", True), raw.get("used", 0), raw.get("running", 0)
-    if not isinstance(available, bool) or not _number(used) or isinstance(running, bool):
+def _account(raw: Any, path: Path) -> tuple[str, str, Account]:
+    """Return the provider, the quota window and the state of one account in it."""
+    if not isinstance(raw, Mapping) or not all(_is_name(raw.get(key)) for key in ("provider", "account")):
+        raise ConfigError(f"{path}: each account needs the names `provider` and `account`")
+    name = raw["account"]
+    available, running = raw.get("available", True), raw.get("running", 0)
+    # A quota that renewed after it was read is empty again, and one nobody read is not known to be used.
+    used = 0 if raw.get("renewed_since_read") is True or raw.get("used_pct") is None else raw["used_pct"]
+    if not isinstance(available, bool) or not _number(used) or used < 0:
         raise ConfigError(
-            f"{path}: account {raw['account']!r} needs `available` true or false and a numeric `used`"
+            f"{path}: account {name!r} needs `available` true or false and `used_pct` of 0 or more"
         )
-    if not isinstance(running, int) or running < 0:
-        raise ConfigError(f"{path}: account {raw['account']!r} needs `running` as a whole number, 0 or more")
-    recent = tuple(_recent(item, raw["account"], path) for item in _list(raw.get("recent"), path))
-    return Account(raw["account"], available, float(used), running, recent)
+    if not isinstance(running, int) or isinstance(running, bool) or running < 0:
+        raise ConfigError(f"{path}: account {name!r} needs `running` as a whole number, 0 or more")
+    listed = raw.get("recent") or []
+    if not isinstance(listed, list):
+        raise ConfigError(f"{path}: account {name!r} needs `recent` as a list")
+    recent = tuple(_recent(item, name, path) for item in listed)
+    is_open = available and raw.get("status") != "exhausted"
+    return raw["provider"], str(raw.get("window") or ""), Account(name, is_open, float(used), running, recent)
+
+
+def _is_name(value: Any) -> bool:
+    return isinstance(value, str) and bool(value.strip())
 
 
 def _number(value: Any) -> bool:
@@ -130,7 +153,7 @@ def _recent(item: Any, account: str, path: Path) -> tuple[str, str, float]:
         raise ConfigError(
             f"{path}: account {account!r} `recent` entries need `project`, `role` and `minutes`"
         )
-    if not isinstance(item.get("role"), str) or not _number(item.get("minutes")):
+    if not isinstance(item.get("role"), str) or not _number(item.get("minutes")) or item["minutes"] < 0:
         raise ConfigError(
             f"{path}: account {account!r} `recent` entries need `project`, `role` and `minutes`"
         )
