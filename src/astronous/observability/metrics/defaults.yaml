@@ -1,18 +1,18 @@
 # Metrics defaults. Every key can be overridden in $ASTRONOUS_HOME/config/metrics.yaml.
 # Stage and state names are free text: they only have to match what your records say.
 
-items_glob: "items/*.json"          # one JSON record per work item, relative to the data directory
-batches_glob: "batches/*.json"      # one JSON record per integration batch (optional)
+items_glob: "state/requests/*/*.json"   # one JSON record per work item: the requests of engine.state
+batches_glob: "merge_train/closed/*.json"   # one JSON record per batch: the closed ones of merge_train (optional)
 summary_file: summary.json          # written next to the records by `summary`
 
-stages: [queue, build, gate, review, ready, integrate, approval, rework, blocked]
+stages: [queue, build, gate, review, batch, tests, evidence, approval, rework, escalated]
 start_stage: build                  # a cycle starts when an item first enters this stage
-done_stage: merged                  # an item here has finished; it is not listed in `stages`
-waiting_stages: [queue, ready, approval]   # nobody works on the item: time here is waiting
-rework_stages: [rework, blocked]    # entering one of these means the item came back
-return_outcomes: [queue, rework]    # a stage that ends with one of these sent the item back
-integrated_batch_state: integrated  # a batch in this state confirms its items are done
-batch_timings: [build, test, wait, capture]   # keys of `timings` (seconds) reported per batch
+done_stage: main                    # an item here has finished; it is not listed in `stages`
+waiting_stages: [queue, batch, approval, escalated]   # nobody works on the item: time here is waiting
+rework_stages: [rework, escalated]  # entering one of these means the item came back
+return_outcomes: [rework]           # a stage that ends with one of these sent the item back
+integrated_batch_state: landed      # a batch in this state confirms its items are done
+batch_timings: [stack, test, isolate]   # keys of `seconds` reported per batch
 
 min_samples: 5                      # below this a spread is marked small_sample and shows raw values
 high_confidence_samples: 15         # forecast confidence: high from here, medium from min_samples

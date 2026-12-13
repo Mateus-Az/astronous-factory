@@ -32,8 +32,10 @@ return_outcomes: [todo]
 min_samples: 5
 ```
 
-Item record: `{id, stage, since, round, labels: {risk: high}, rehearsal, delivered_at, history: [{stage, start, end, outcome}]}`,
-times in epoch seconds. Batch record: `{state, closed_at, items: [id], rejected: [id], timings: {build: 300}}`.
+The defaults read what the factory writes: the requests of `engine.state` (`history: [{source, to, at}]`, `risk`) and the closed batches
+of `merge_train` (`{state, updated_at, branches: [{id}], ejections: [{id}], seconds: {test: 300}}`), times in epoch seconds. Records of
+another system may give stays instead of moves, and labels: `{id, stage, since, round, labels: {risk: high}, rehearsal, delivered_at,
+history: [{stage, start, end, outcome}]}`. The state does not say when a request was created, so its first stay is not measured.
 
 ## API and command line
 ```python

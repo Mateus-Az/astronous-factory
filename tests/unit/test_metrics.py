@@ -6,6 +6,7 @@ import random
 import tempfile
 import time
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -25,7 +26,18 @@ from astronous.observability.metrics.records import select
 
 NOW = 1_800_000_000.0
 MINUTE = 60.0
-SETTINGS = load_settings()
+SETTINGS = replace(
+    load_settings(),
+    items_glob="items/*.json",
+    batches_glob="batches/*.json",
+    stages=("queue", "build", "gate", "review", "ready", "integrate", "approval", "rework", "blocked"),
+    done_stage="merged",
+    waiting_stages=("queue", "ready", "approval"),
+    rework_stages=("rework", "blocked"),
+    return_outcomes=("queue", "rework"),
+    batch_timings=("build", "test", "wait", "capture"),
+)
+"""Another factory than the packaged flow: the names of stages are free text."""
 
 
 def at(minutes_ago: float) -> float:
@@ -60,7 +72,12 @@ class Workspace(unittest.TestCase):
         self.add_item(name, history, **fields)
 
     def add_batch(self, name: str, **fields: Any) -> None:
-        self.write(f"batches/{name}.json", json.dumps(fields))
+        """`items` and `rejected` are ids; the rest is written as `merge_train` does."""
+        branches, ejections = (
+            [{"id": item} for item in fields.pop(key, [])] for key in ("items", "rejected")
+        )
+        record = {**fields, "branches": branches, "ejections": ejections}
+        self.write(f"batches/{name}.json", json.dumps(record))
 
     def write(self, relative: str, text: str) -> None:
         path = self.root / relative
@@ -132,7 +149,15 @@ class CycleBreakdownTest(Workspace):
     def test_window_leaves_out_cycles_that_ended_before_it(self) -> None:
         self.add_quick("old", 40, ended_ago=600)
         self.assertEqual(self.summary()["cycle_minutes"]["n"], 9)
-        self.assertEqual(self.summary(window_hours=5)["cycle_minutes"]["n"], 8)
+        windowed = self.summary(window_hours=5)
+        self.assertEqual(windowed["cycle_minutes"]["n"], 8)
+        self.assertEqual(windowed["by_stage"]["build"]["n"], 10)
+
+    def test_outliers_list_the_worst_items_first(self) -> None:
+        for index, minutes in enumerate((90, 200, 150, 300, 120, 250)):
+            self.add_quick(f"extra-{index}", minutes)
+        slow = [entry for entry in self.summary()["outliers"] if entry["kind"] == "cycle"]
+        self.assertEqual([entry["id"] for entry in slow], ["extra-3", "extra-5", "extra-1"])
 
 
 class OverlapTest(Workspace):
@@ -140,7 +165,7 @@ class OverlapTest(Workspace):
         history = [stay("build", 40, 20, "integrate"), stay("integrate", 20, 0, "merged")]
         self.add_item("a", history, delivered_at=at(20))
         timings = {"build": 300, "test": 600, "wait": 120, "capture": 180}
-        self.add_batch("one", state="integrated", closed_at=at(0), items=["a"], timings=timings)
+        self.add_batch("one", state="landed", updated_at=at(0), items=["a"], seconds=timings)
         summary = self.summary()
         self.assertEqual(summary["cycle_minutes"]["p50"], 40.0)
         self.assertEqual(
@@ -149,10 +174,10 @@ class OverlapTest(Workspace):
         )
 
     def test_wait_for_integration_counts_only_batches_that_confirm_it(self) -> None:
-        for name in ("a", "b"):
-            self.add_quick(name, 20, delivered_at=at(30))
-        self.add_batch("done", state="integrated", closed_at=at(0), items=["a"])
-        self.add_batch("failed", state="failed", closed_at=at(0), items=["b"])
+        self.add_quick("a", 20, delivered_at=at(30))
+        self.add_quick("b", 20, delivered_at=at(90))
+        self.add_batch("done", state="landed", updated_at=at(0), items=["a"])
+        self.add_batch("failed", state="failed", updated_at=at(0), items=["b"])
         wait = self.summary()["integration_wait_minutes"]
         self.assertEqual((wait["n"], wait["p50"]), (1, 30.0))
 
@@ -163,9 +188,15 @@ class DenominatorTest(Workspace):
             self.add_quick(f"clean-{number}", 30)
         self.add_item("returned", [stay("gate", 50, 30, "rework")], stage="rework", since=at(30))
         self.add_item("blocked", [stay("build", 90, 60, "blocked")], stage="blocked", since=at(60))
+        self.add_item(
+            "reworked-done",
+            [stay("build", 80, 60, "gate"), stay("rework", 60, 40, "build"), stay("build", 40, 0, "merged")],
+            stage="merged",
+            round=1,
+        )
         quality = self.summary()["quality"]
-        self.assertEqual(quality["first_pass_pct"], 60.0)
-        self.assertEqual(quality["rework_pct"], 40.0)
+        self.assertEqual(quality["first_pass_pct"], 50.0)
+        self.assertEqual(quality["rework_pct"], 50.0)
 
     def test_item_past_its_first_round_counts_as_rework_even_without_a_recorded_return(self) -> None:
         self.add_quick("clean", 30)
@@ -176,7 +207,7 @@ class DenominatorTest(Workspace):
     def test_rehearsal_items_and_batches_are_ignored_unless_requested(self) -> None:
         self.add_quick("real", 30)
         self.add_quick("practice", 30, rehearsal=True)
-        self.add_batch("practice", state="integrated", closed_at=at(0), items=["practice"], rehearsal=True)
+        self.add_batch("practice", state="landed", updated_at=at(0), items=["practice"], rehearsal=True)
         self.assertEqual(len(self.records().items), 1)
         self.assertEqual(len(self.records().batches), 0)
         everything = self.records(Selection(include_rehearsal=True))
@@ -189,7 +220,7 @@ class DenominatorTest(Workspace):
         self.assertEqual(self.summary()["quality"]["build_minutes_per_delivery"], 50.0)
 
     def test_batch_rejections_enter_the_rate(self) -> None:
-        self.add_batch("one", state="integrated", closed_at=at(0), items=["a", "b", "c"], rejected=["d"])
+        self.add_batch("one", state="landed", updated_at=at(0), items=["a", "b", "c"], rejected=["d"])
         self.assertEqual(self.summary()["quality"]["rejected_from_batch_pct"], 25.0)
 
 
@@ -232,9 +263,14 @@ class BottleneckTest(Workspace):
     def test_open_item_far_beyond_p90_is_listed_as_stuck(self) -> None:
         for number in range(6):
             self.add_item(f"past-{number}", [stay("gate", 400, 390, "ready")])
-        self.add_item("stuck", [], stage="gate", since=at(120))
-        stuck = [entry for entry in self.summary()["outliers"] if entry["kind"] == "stuck"]
-        self.assertEqual([(entry["id"], entry["minutes"]) for entry in stuck], [("stuck", 120)])
+        self.add_item("stuck-short", [], stage="gate", since=at(60))
+        self.add_item("stuck-long", [], stage="gate", since=at(120))
+        summary = self.summary()
+        stuck = [entry for entry in summary["outliers"] if entry["kind"] == "stuck"]
+        self.assertEqual(
+            [(entry["id"], entry["minutes"]) for entry in stuck], [("stuck-long", 120), ("stuck-short", 60)]
+        )
+        self.assertEqual(summary["by_stage"]["gate"]["oldest_open_minutes"], 120.0)
 
 
 class ForecastTest(Workspace):
@@ -276,6 +312,20 @@ class ForecastTest(Workspace):
         waiting = self.forecast(item_id="now")
         self.assertEqual(waiting["p50_minutes"], fresh - 10)
         self.assertIn("already spent", waiting["note"])
+        self.add_item("overdue", [], stage="gate", since=at(500))
+        self.assertIn("likely an underestimate", self.forecast(item_id="overdue")["note"])
+
+    def test_item_forecast_uses_item_label_and_first_entry_across_rework(self) -> None:
+        for number in range(6):
+            self.add_quick(f"fast-{number}", 20, labels={"risk": "low"})
+            history = [
+                stay("build", 120, 100, "rework"),
+                stay("rework", 100, 20, "build"),
+                stay("build", 20, 0, "merged"),
+            ]
+            self.add_item(f"rework-{number}", history, labels={"risk": "high"})
+        self.add_item("open-high", [], stage="build", since=at(0), labels={"risk": "high"})
+        self.assertEqual(self.forecast(item_id="open-high")["p50_minutes"], 120)
 
     def test_item_that_is_done_needs_no_forecast_and_unknown_item_has_no_numbers(self) -> None:
         self.add_cases(1)
@@ -283,11 +333,21 @@ class ForecastTest(Workspace):
         self.assertIsNone(self.forecast(item_id="missing")["p50_minutes"])
 
     def test_queue_forecast_repeats_and_grows_with_the_queue(self) -> None:
-        self.add_cases(8)
-        small = self.forecast(queue_size=4, slots=2)
-        self.assertEqual(small, self.forecast(queue_size=4, slots=2))
-        self.assertGreater(self.forecast(queue_size=16, slots=2)["p50_minutes"], small["p50_minutes"])
-        self.assertLess(self.forecast(queue_size=4, slots=4)["p50_minutes"], small["p50_minutes"])
+        self.assertEqual(self.forecast(queue_size=4, slots=2)["confidence"], "no_data")
+        for number in range(6):
+            self.add_quick(f"fast-{number}", 20, labels={"risk": "low"})
+            self.add_quick(f"slow-{number}", 100, labels={"risk": "high"})
+        small = self.forecast(queue_size=3, slots=2, label_value="high")
+        self.assertEqual(small, self.forecast(queue_size=3, slots=2, label_value="high"))
+        self.assertEqual(small["p50_minutes"], 200)
+        self.assertEqual(self.forecast(queue_size=3, slots=2, label_value="low")["p50_minutes"], 40)
+        self.assertGreater(
+            self.forecast(queue_size=6, slots=2, label_value="high")["p50_minutes"], small["p50_minutes"]
+        )
+        for number in range(3):
+            self.add_item(f"active-{number}", [], stage="build", since=at(5))
+        inferred = self.forecast(queue_size=3, label_value="high")
+        self.assertEqual(inferred["p50_minutes"], 100)
 
     def test_query_must_ask_for_exactly_one_thing(self) -> None:
         with self.assertRaises(metrics.MetricsError):
@@ -308,11 +368,15 @@ class CompareTest(Workspace):
             self.add_quick(f"new-{number}", 40 + number, ended_ago=number)
 
     def test_clear_improvement_with_enough_samples_is_reported(self) -> None:
-        self.fill(8, 8)
+        for number in range(8):
+            self.add_quick(f"old-{number}", 80 + number, ended_ago=1000 + 60 * number)
+            self.add_quick(f"new-{number}", 40 + number, ended_ago=30 * number)
         result = metrics.compare(self.finished(), SETTINGS, at(500))
         self.assertEqual(result["verdict"], "improved")
         self.assertFalse(result["insufficient_sample"])
         self.assertLess(result["deltas"]["p50_minutes"], 0)
+        self.assertEqual(result["before"]["throughput_per_hour"], round(8 / 7, 2))
+        self.assertEqual(result["after"]["throughput_per_hour"], round(8 / 3.5, 2))
 
     def test_small_sides_are_inconclusive(self) -> None:
         self.fill(8, 3)
@@ -449,10 +513,21 @@ class SettingsTest(Workspace):
         with self.assertRaisesRegex(ConfigError, "ascending"):
             self.load("forecast_percentiles: [90, 50, 10]\n")
 
+    def test_invalid_setting_types_and_start_stage_are_refused(self) -> None:
+        for bad in (
+            "start_stage: nonexistent\n",
+            "recent_hours: 0\n",
+            "min_samples: 0\n",
+            "min_samples: true\n",
+            "stages: not-a-list\n",
+        ):
+            with self.subTest(bad=bad), self.assertRaises(ConfigError):
+                self.load(bad)
+
     def test_other_stage_names_work_without_code_changes(self) -> None:
         custom = self.load(
             "stages: [todo, doing, check]\nstart_stage: doing\ndone_stage: shipped\n"
-            "waiting_stages: [todo]\nrework_stages: []\nreturn_outcomes: [todo]\n"
+            "waiting_stages: [todo]\nrework_stages: []\nreturn_outcomes: [todo]\nitems_glob: 'items/*.json'\n"
         )
         record = {
             "id": "x",
@@ -466,6 +541,10 @@ class SettingsTest(Workspace):
 
 
 class CommandLineTest(Workspace):
+    def setUp(self) -> None:
+        super().setUp()
+        self.write("home/config/metrics.yaml", "items_glob: 'items/*.json'\ndone_stage: merged\n")
+
     def run_command(self, *arguments: str) -> tuple[int, str]:
         out = io.StringIO()
         environment = {"ASTRONOUS_HOME": str(self.root / "home")}
@@ -494,11 +573,24 @@ class CommandLineTest(Workspace):
 
     def test_label_filter_narrows_the_records(self) -> None:
         self.add_quick("a", 40, labels={"risk": "high"})
-        self.add_quick("b", 40, labels={"risk": "low"})
+        self.add_quick("b", 120, labels={"risk": "low"})
         _, text = self.run_command(
             "summary", "--root", str(self.root), "--json", "--no-write", "--label", "risk=high"
         )
-        self.assertEqual(json.loads(text)["cycle_minutes"]["n"], 1)
+        summary = json.loads(text)
+        self.assertEqual((summary["cycle_minutes"]["n"], summary["cycle_minutes"]["p50"]), (1, 40.0))
+
+    def test_window_all_includes_old_cycles_while_numeric_window_excludes_them(self) -> None:
+        self.add_quick("old", 40, ended_ago=600)
+        self.add_quick("new", 40, ended_ago=10)
+        _, all_text = self.run_command(
+            "summary", "--root", str(self.root), "--now", str(NOW), "--window", "all", "--json", "--no-write"
+        )
+        _, short_text = self.run_command(
+            "summary", "--root", str(self.root), "--now", str(NOW), "--window", "2", "--json", "--no-write"
+        )
+        self.assertEqual(json.loads(all_text)["cycle_minutes"]["n"], 2)
+        self.assertEqual(json.loads(short_text)["cycle_minutes"]["n"], 1)
 
     def test_compare_accepts_an_iso_date(self) -> None:
         code, text = self.run_command("compare", "--root", str(self.root), "--cut", "2027-01-01T00:00:00")
@@ -558,8 +650,8 @@ class ReviewDefectsTest(Workspace):
     def test_zero_window_is_refused_and_batch_rejections_respect_window(self) -> None:
         with self.assertRaises(metrics.MetricsError):
             self.summary(window_hours=0)
-        self.add_batch("old", state="integrated", closed_at=at(600), items=["a"], rejected=["b", "c", "d"])
-        self.add_batch("recent", state="integrated", closed_at=at(10), items=["e", "f"])
+        self.add_batch("old", state="landed", updated_at=at(600), items=["a"], rejected=["b", "c", "d"])
+        self.add_batch("recent", state="landed", updated_at=at(10), items=["e", "f"])
         summary = self.summary(window_hours=2)
         self.assertEqual(summary["batches"]["count"], 1)
         self.assertEqual(summary["quality"]["rejected_from_batch_pct"], 0.0)

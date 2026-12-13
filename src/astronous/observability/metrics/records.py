@@ -34,13 +34,13 @@ def parse_item(raw: Any, name: str, warnings: list[str]) -> tuple[Item | None, i
     if not isinstance(raw, dict) or not isinstance(raw.get("id"), str):
         warnings.append(f"{name}: record without a text id, ignored")
         return None, 0
-    transitions, dropped = _clean_history(raw.get("history"))
+    transitions, dropped = _clean_history(_as_stays(raw.get("history")))
     item = Item(
         id=raw["id"],
         stage=str(raw.get("stage", "")),
         since=number(raw.get("since")),
         round=raw["round"] if isinstance(raw.get("round"), int) else 1,
-        labels=_labels(raw.get("labels")),
+        labels={**({"risk": str(raw["risk"])} if raw.get("risk") else {}), **_labels(raw.get("labels"))},
         rehearsal=raw.get("rehearsal") is True,
         delivered_at=number(raw.get("delivered_at")),
         transitions=transitions,
@@ -51,13 +51,12 @@ def parse_item(raw: Any, name: str, warnings: list[str]) -> tuple[Item | None, i
 def parse_batch(raw: Any) -> Batch | None:
     if not isinstance(raw, dict):
         return None
-    rejected = raw.get("rejected")
     return Batch(
         state=str(raw.get("state", "")),
-        time=_first_number(raw.get("closed_at"), raw.get("started_at")),
-        item_ids=tuple(i for i in raw.get("items") or [] if isinstance(i, str)),
-        rejected_count=len(rejected) if isinstance(rejected, list) else 0,
-        timings=_timings(raw.get("timings")),
+        time=number(raw.get("updated_at")),
+        item_ids=_ids(raw.get("branches")),
+        rejected_count=len(_ids(raw.get("ejections"))),
+        timings=_timings(raw.get("seconds")),
         rehearsal=raw.get("rehearsal") is True,
     )
 
@@ -109,6 +108,20 @@ def _read_json_files(root: Path, pattern: str, warnings: list[str]) -> list[tupl
     return found
 
 
+def _as_stays(raw: Any) -> Any:
+    """Turn the moves of `engine.state` into stays: an item is in `source` from the move before until this one.
+
+    LIMIT: the state does not record when a request was created, so the first stay is unknown and left out.
+    """
+    if not isinstance(raw, list) or not all(isinstance(item, dict) and "source" in item for item in raw):
+        return raw
+    pairs = zip(raw, raw[1:], strict=False)
+    return [
+        {"stage": move["source"], "start": before.get("at"), "end": move.get("at"), "outcome": move.get("to")}
+        for before, move in pairs
+    ]
+
+
 def _clean_history(raw: Any) -> tuple[tuple[Transition, ...], int]:
     """Keep valid stays, one per (stage, start); an invalid clock reading is counted, not trusted."""
     valid: list[Transition] = []
@@ -147,8 +160,9 @@ def _labels(raw: Any) -> Mapping[str, str]:
     return {str(k): str(v) for k, v in raw.items()} if isinstance(raw, dict) else {}
 
 
-def _first_number(*values: Any) -> float | None:
-    return next((n for n in map(number, values) if n is not None), None)
+def _ids(raw: Any) -> tuple[str, ...]:
+    entries = raw if isinstance(raw, list) else []
+    return tuple(item["id"] for item in entries if isinstance(item, dict) and isinstance(item.get("id"), str))
 
 
 def _timings(raw: Any) -> Mapping[str, float]:
