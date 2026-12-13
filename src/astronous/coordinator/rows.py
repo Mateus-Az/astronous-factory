@@ -12,6 +12,8 @@ from astronous.engine.flow import WATCHING
 from astronous.engine.subjects import Subject, Work, WorkStatus
 
 REQUEST = "request"
+NUMBER = "number"
+"""Key of a record: the short number of a request in its project. Requests from before it have none."""
 BATCH = "batch"
 OPEN = ("queued", "leased")
 _PER_QUERY = 500
@@ -76,6 +78,11 @@ class SubjectRow:
     def state(self) -> Mapping[str, Any]:
         """The record of `engine.state`; empty for a batch."""
         found: Mapping[str, Any] = self.record.get("request", {})
+        return found
+
+    @property
+    def number(self) -> int | None:
+        found: int | None = self.record.get(NUMBER)
         return found
 
     @property

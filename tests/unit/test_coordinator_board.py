@@ -63,6 +63,13 @@ class BoardTest(WorldTest):
         self.assertTrue(card["batch"])
         self.assertEqual([item["kind"] for item in card["running"]], ["check"])  # type: ignore[attr-defined]
 
+    def test_a_number_names_a_request_for_good(self) -> None:
+        self.world.request("cart")
+        deliver(self, self.world, self.worker, commit(1))
+        self.world.request("cart")
+        self.world.request("menu")
+        self.assertEqual((self.card("cart")["number"], self.card("menu")["number"]), (1, 2))
+
     def test_every_stage_of_the_flow_is_there_with_its_total(self) -> None:
         for name in ("one", "two"):
             self.world.request(name)

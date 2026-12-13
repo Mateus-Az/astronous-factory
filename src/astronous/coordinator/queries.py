@@ -203,6 +203,7 @@ def _oldest_wait(connection: sqlite3.Connection) -> dict[str, Any] | None:
 def summarize(row: SubjectRow, held: Mapping[str, str]) -> dict[str, Any]:
     return {
         "id": _short(row.id),
+        "number": row.number,
         "project": row.project,
         "title": row.state["title"],
         "stage": row.stage,

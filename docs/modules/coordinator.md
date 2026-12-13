@@ -43,7 +43,7 @@ people what waits, [host](host.md) connects issues and pull requests, [signals](
 or broken one delays no decision. They use the same checks as the operator routes.
 
 `GET /v1/board` is one answer for a kanban board: the stages of each project with their totals, by name, and a card per request with
-what runs for it now (agent or check, account, model, machine, start), the last agent, the agent time until now and the open question. It
+its number in the project, what runs for it now (agent or check, account, model, machine, start), the last agent, the agent time until now and the open question. It
 carries up to 500 open requests per project and 50 that ended in the last 7 days; the totals count all. Read it every few seconds; times
 are the coordinator's, so count from its `now`.
 

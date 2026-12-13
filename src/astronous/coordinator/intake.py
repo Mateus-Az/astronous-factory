@@ -9,7 +9,7 @@ from typing import Any
 
 from astronous.config.model import Project
 from astronous.coordinator.errors import RefusalError, invalid, not_found
-from astronous.coordinator.rows import REQUEST, dump, select_subjects, store_fact
+from astronous.coordinator.rows import NUMBER, REQUEST, dump, select_subjects, store_fact
 from astronous.coordinator.runtime import Runtime
 from astronous.coordinator.store import Change
 from astronous.engine.facts import Fact
@@ -131,7 +131,7 @@ def create_request(
         base_ref=project.base,
     )
     plan = {"text": new.text, "done_when": new.done_when}
-    record = {"request": to_record(request), "plan": plan}
+    record = {"request": to_record(request), "plan": plan, NUMBER: _next_number(connection, project.name)}
     profile = f"{project.name}/{choose_profile(project, new.areas)}"
     connection.execute(
         "INSERT INTO subjects (id, kind, project, profile, stage, priority, since, record) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -188,6 +188,15 @@ def _names(data: Mapping[str, Any], name: str) -> tuple[str, ...]:
     if not isinstance(found, list) or not all(isinstance(item, str) and item.strip() for item in found):
         raise invalid(f"`{name}` must be a list of texts")
     return tuple(item.strip() for item in found)
+
+
+def _next_number(connection: sqlite3.Connection, project: str) -> int:
+    """Return the short number by which people name a request. It is never given twice in a project."""
+    key = f"number/{project}"
+    row = connection.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+    number = int(row["value"]) + 1 if row else 1
+    connection.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (key, str(number)))
+    return number
 
 
 def _next_id(connection: sqlite3.Connection) -> str:
