@@ -205,11 +205,13 @@ def _parse_project(name: str, entry: Reader, flows: Names, gates: Names) -> Proj
         profiles=_parse_profiles(profiles),
         workspace=_parse_workspace(name, entry),
         enabled=entry.flag("enabled", True),
+        areas=entry.text("areas", "optional"),
     )
     for key in ("repository", "base"):
         if getattr(project, key).startswith("-"):
             entry.refuse(key, "must not start with `-`; Git would read it as an option")
     entry.check_choice("flow", project.flow, "flow", flows)
+    entry.check_choice("areas", project.areas, "value", ("optional", "required"))
     for job, gate in project.gates.items():
         chosen.check_choice(job, gate, "gate", gates)
     _close(entry, limits)

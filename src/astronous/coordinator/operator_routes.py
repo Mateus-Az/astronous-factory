@@ -62,7 +62,7 @@ class OperatorRoutes:
         return [Route(method, path, Role.OPERATOR, operation) for method, path, operation in found]
 
     def create_request(self, call: Call) -> Reply:
-        name, is_new = intake.submit(self._runtime, call.body)
+        name, is_new = intake.submit_by_person(self._runtime, call.body)
         shown = self._read(queries.show_request, name)
         return Reply(201 if is_new else 200, {"id": name, "stage": shown["stage"]})
 

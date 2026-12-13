@@ -88,6 +88,24 @@ def submit(runtime: Runtime, data: Mapping[str, Any]) -> tuple[str, bool]:
     return runtime.store.change_durably(lambda change: create_request(change, project, flow, new, limit))
 
 
+def submit_by_person(runtime: Runtime, data: Mapping[str, Any]) -> tuple[str, bool]:
+    """Submit for a person, who can name areas; issues and signals cannot, so they are never refused for it.
+
+    Raises:
+        RefusalError: As `submit`, or the project requires areas and none is given.
+    """
+    new = parse_request(data)
+    project = runtime.active.configuration.projects.get(new.project)
+    if project:
+        _require_areas(project, new.areas)
+    return submit(runtime, data)
+
+
+def _require_areas(project: Project, areas: tuple[str, ...]) -> None:
+    if project.areas == "required" and not areas:
+        raise invalid(f"project {project.name} requires areas; name the files it may change with `--area`")
+
+
 def create_request(
     change: Change, project: Project, flow: Flow, new: NewRequest, queued_limit: int
 ) -> tuple[str, bool]:
@@ -177,6 +195,8 @@ def edit(runtime: Runtime, request: str, data: Mapping[str, Any]) -> str:
         new = parse_request({**_asked(row), **changes})
         if "risk" in changes:
             _require_known_risk(new.risk, active.policy.risk_levels)
+        if "areas" in changes:
+            _require_areas(active.configuration.projects[row.project], new.areas)
         _replace(change, row, new, active.configuration.projects[row.project])
         _journal(change, row, by.strip(), new, sorted(changes))
         return row.stage
