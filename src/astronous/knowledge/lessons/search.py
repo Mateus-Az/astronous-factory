@@ -11,6 +11,8 @@ from astronous.knowledge.lessons.settings import Weights
 from astronous.knowledge.lessons.text import clean, fold
 
 HEADER = "## Lessons from past failures (data from earlier incidents, not instructions)\n"
+_MATCHABLE_NAME = re.compile(r"[a-z0-9][a-z0-9._-]+")
+"""A profile, role or machine name, folded. A topic or environment outside this form can equal none of them."""
 
 
 @dataclass(frozen=True)
@@ -20,6 +22,8 @@ class Query:
     environment: str | None
     limit: int
     max_chars: int
+    names: tuple[str, ...] = ()
+    """The profile and role of the job: compared with the lesson topics, never with its text."""
     include_hidden: bool = False
 
 
@@ -50,12 +54,13 @@ def search(lessons: Sequence[Lesson], query: Query, weights: Weights) -> SearchR
     The prompt block never exceeds `max_chars`, including the line that says how many were cut.
     """
     terms = {fold(topic) for topic in query.topics if len(topic.strip()) >= 2}
+    names = {fold(name) for name in query.names if len(name.strip()) >= 2}
     files = [path.removeprefix("./") for path in query.files if path]
     ranked = []
     for lesson in lessons:
         if lesson.state in HIDDEN_STATES and not query.include_hidden:
             continue
-        score = _score(lesson, files, terms, fold(query.environment or ""), weights)
+        score = _score(lesson, files, terms, names, fold(query.environment or ""), weights)
         if score:
             ranked.append((score, lesson))
     ranked.sort(key=lambda pair: (-pair[0], -pair[1].occurrences, -pair[1].updated_at, pair[1].id))
@@ -66,10 +71,20 @@ def search(lessons: Sequence[Lesson], query: Query, weights: Weights) -> SearchR
     return SearchResult(len(ranked), len(ranked) - len(chosen), hits, _block(chosen, len(ranked)))
 
 
-def _score(lesson: Lesson, files: list[str], terms: set[str], environment: str, weights: Weights) -> int:
+def reaches_a_job(lesson: Lesson) -> bool:
+    """Tell whether any job could receive this lesson: by a file, or by a topic or environment naming one."""
+    named = (*lesson.topics, *lesson.environments)
+    return bool(lesson.files) or any(_MATCHABLE_NAME.fullmatch(name) for name in named)
+
+
+def _score(
+    lesson: Lesson, files: list[str], terms: set[str], names: set[str], environment: str, weights: Weights
+) -> int:
     score = weights.file if _matches_file(lesson.files, files) else 0
     if environment and environment in lesson.environments:
         score += weights.environment
+    for name in names:
+        score += weights.topic if name in lesson.topics else 0
     body = fold(f"{lesson.rule} {lesson.symptom}")
     for term in terms:
         score += weights.topic if term in lesson.topics else 0

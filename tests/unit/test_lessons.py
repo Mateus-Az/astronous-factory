@@ -827,6 +827,14 @@ class CommandLineTest(StoreCase):
         self.assertEqual(code, 0)
         self.assertEqual([hit["id"] for hit in json.loads(output)["hits"]], ["repeated-setting"])
 
+    def test_register_warns_when_no_file_and_no_topic_could_name_a_profile_or_role(self) -> None:
+        sentence = raw(files=[], topics=["measure twice before reporting a cost"], source_id="note:1")
+        _, output = self.run_main("register", stdin=json.dumps(sentence))
+        self.assertIn("warning:", output)
+        named = raw(files=[], topics=["builder"], source_id="note:2")
+        _, output = self.run_main("register", stdin=json.dumps(named))
+        self.assertNotIn("warning:", output)
+
     def test_search_with_a_job_through_the_command_line_remembers_the_job(self) -> None:
         self.add()
         self.run_main("search", "--topics", "catalog", "--job", "job-1")
