@@ -61,12 +61,21 @@ class OperatorRoutes:
             ("GET", "/v1/reports/{name}", self.show_report),
             ("GET", "/v1/events", self.list_events),
         ]
-        return [Route(method, path, Role.OPERATOR, operation) for method, path, operation in found]
+        upload = Route(
+            "PUT", "/v1/attachments/{sha256}", Role.OPERATOR, self.store_attachment, is_upload=True
+        )
+        return [upload, *(Route(method, path, Role.OPERATOR, operation) for method, path, operation in found)]
 
     def create_request(self, call: Call) -> Reply:
         name, is_new = intake.submit_by_person(self._runtime, call.body)
         shown = self._read(queries.show_request, name)
         return Reply(201 if is_new else 200, {"id": name, "stage": shown["stage"]})
+
+    def store_attachment(self, call: Call, sha256: str) -> Reply:
+        assert call.stream is not None
+        intake.require_attachment_size("the file", call.size)
+        self._runtime.attachments.save(sha256, call.stream, call.size)
+        return Reply(200, {"sha256": sha256})
 
     def list_requests(self, call: Call) -> Reply:
         project, stage, after = (call.query.get(name, "") for name in ("project", "stage", "after"))

@@ -1,5 +1,6 @@
 """Commands that talk to the coordinator, against a small server on a free local port."""
 
+import hashlib
 import json
 import socket
 import sys
@@ -10,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any
 from unittest import mock
 
-from astronous.cli import render
+from astronous.cli import remote, render
 from astronous.config import load
 from tests.unit.test_cli_home import CommandTest, example, make_home
 
@@ -23,6 +24,9 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         self._answer(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+
+    def do_PUT(self) -> None:
+        self._answer(self.rfile.read(int(self.headers["Content-Length"])))
 
     def _answer(self, body: Any) -> None:
         self.server.seen.append((self.command, self.path, body, self.headers["Authorization"]))
@@ -151,6 +155,26 @@ class SubmitTest(RemoteCommandTest):
             code, _, errors = self.run_command("status")
             self.assertEqual(code, 1)
             self.assertIn("not", errors)
+
+    def test_attached_files_are_sent_first_and_named_in_the_request(self) -> None:
+        shot = self.home / "shot.png"
+        shot.write_bytes(b"picture")
+        sha256 = hashlib.sha256(b"picture").hexdigest()
+        arguments = ("submit", "web-shop", "t", "--done-when", "y", "--area", "src", "--attach", str(shot))
+        _, (_, _, body, _) = self.ask({}, *arguments)
+        self.assertEqual(body["attachments"], [{"name": "shot.png", "sha256": sha256}])
+        self.assertEqual(self.server.seen[0][:3], ("PUT", f"/v1/attachments/{sha256}", b"picture"))
+
+    def test_attachment_over_the_limit_is_refused_before_anything_is_sent(self) -> None:
+        shot = self.home / "shot.png"
+        shot.write_bytes(b"picture")
+        with mock.patch.object(remote, "MAX_ATTACHMENT_BYTES", 4):
+            code, _, errors = self.run_command(
+                "submit", "web-shop", "t", "--done-when", "y", "--attach", str(shot)
+            )
+        self.assertNotEqual(code, 0)
+        self.assertIn("up to 4 bytes", errors)
+        self.assertEqual(self.server.seen, [])
 
 
 class LookTest(RemoteCommandTest):

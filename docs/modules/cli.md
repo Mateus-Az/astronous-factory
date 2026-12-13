@@ -42,6 +42,8 @@ Commands of a module, with its own options, help and exit codes; `cli/forwarded.
 
 - **`submit` twice is safe.** Each request carries a key. When the answer is lost, the error shows the `--id` that repeats it without a
   second request.
+- **`submit --attach FILE`** sends a file with the request, such as a screenshot or a log; its agents get a copy. Repeatable, up to
+  20 files of 10 MiB each.
 - **An answer is about what was shown.** `questions` prints the `--basis`, usually a commit. If the work changed, the coordinator refuses.
 - **`status`, `pause` and the others read only the `factory` section**, so they work while the rest of the file is being edited.
 

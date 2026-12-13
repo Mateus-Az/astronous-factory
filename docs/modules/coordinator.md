@@ -59,13 +59,16 @@ are the coordinator's, so count from its `now`.
 
 ## API
 
-`service.serve(loaded, home, stop)` runs until the event `stop` is set. State lives in `$ASTRONOUS_HOME`: `state.db`, `evidence/`,
+`service.serve(loaded, home, stop)` runs until the event `stop` is set. State lives in `$ASTRONOUS_HOME`: `state.db`, `evidence/`, `attachments/`,
 `coordinator.lock`. Routes are under `/v1`, in JSON, with `Authorization: Bearer <secret>`:
 
 | Secret | Routes |
 |---|---|
 | worker | `POST machines/{id}/join`, `claim`, `sync`; `PUT evidence/{sha256}` |
 | operator | `requests` (create, list, show, `explain`, `replay`, `cancel`, `edit`, `note`, `prompt?role=R&provider=P`: the job that this role would get now, the settings of its machine, nothing stored); `questions` (list, `answer`); `accounts/{id}/pause`, `resume`; `machines/{id}/drain`, `resume`; `projects/{id}/pause`, `resume`, `order` (the waiting requests start in this order); `config/reload`; `flows/{hash}/activate`; `status`, `board`; `events`; `GET evidence/{sha256}` (the file as it was stored) |
+
+Attached files have two more routes: a person sends one with `PUT attachments/{sha256}`, a worker reads it with
+`GET attachments/{sha256}`.
 
 Neither secret opens a route of the other. `GET /health` needs none. A call with `Origin`, or with a `Host` that is not configured, is
 refused. A refusal is `{"error": {"code", "message", "fix"}}`. A worker may report only facts it can see, such as `git.merged`; an
@@ -102,4 +105,6 @@ person activates it, also across a restart.
   `astronous resume project <name>`. One alert says so, with the last lines of the output, and `status` and `why` show it.
 - Leftovers are remembered for one machine at a time; machines and accounts follow the flow of the first project that watches them.
 - Journal and decisions are removed after 14 days, evidence 30 days after its work ended. Both are constants.
+- A request may carry 20 attached files of up to 10 MiB each (`submit --attach`), stored by content hash in `attachments/`. They are not
+  removed yet. An edit keeps them, and every slice of a split request gets them.
 - Agents under the same system user can read the secret files. Run them as another user to make approvals proof.
