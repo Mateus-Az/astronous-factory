@@ -32,6 +32,8 @@ class SecondOpinionRule:
 
 @dataclass(frozen=True)
 class Settings:
+    settle_reviews: bool
+    """Whether a worker believes a reviewer only after this module checked its findings."""
     person_after: int
     near_lines: int
     similar_words: float
@@ -67,6 +69,7 @@ def build_settings(overrides: Mapping[str, Any] | None = None) -> Settings:
     values = _merge(read_yaml(DEFAULTS_FILE), overrides or {})
     second, reviewers = values["second_opinion"], values["reviewers"]
     return Settings(
+        settle_reviews=_flag(values, "settle_reviews"),
         person_after=_whole(values, "person_after", 1),
         near_lines=_whole(values, "near_lines", 0),
         similar_words=_number(values, "similar_words"),

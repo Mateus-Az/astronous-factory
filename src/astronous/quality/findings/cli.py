@@ -1,34 +1,24 @@
-"""Command line of the findings module. The concrete tools are wired here and nowhere else."""
+"""Command line of the findings module."""
 
 import argparse
 import json
 import os
-import shlex
 import sys
-import tempfile
-import time
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from astronous.common.clock import system_clock
 from astronous.common.errors import AstronousError
-from astronous.common.paths import home
-from astronous.quality.findings.advice import CommandAdviser
 from astronous.quality.findings.errors import FindingError
-from astronous.quality.findings.ledger import Ledger
+from astronous.quality.findings.local import Reviewed, Settler
 from astronous.quality.findings.model import APPROVE, DOUBT, Review
-from astronous.quality.findings.process import Limits
-from astronous.quality.findings.repository import export, read_change
+from astronous.quality.findings.repository import read_change
 from astronous.quality.findings.selection import plan_reviews
-from astronous.quality.findings.service import PlanCase, review_plan, settle_round
+from astronous.quality.findings.service import PlanCase, review_plan
 from astronous.quality.findings.settings import Settings, load_settings
-from astronous.quality.findings.settle import Case, Tools
-from astronous.quality.findings.tree import CommandPolicy, FolderTree
 from astronous.quality.roles import load_config
 from astronous.quality.roles.vocabulary import EXIT_CODES, RISKS
-from astronous.safety.guard import Guard
 
 USAGE_ERROR_CODE = 2
 _MAX_INPUT_BYTES = 4 << 20
@@ -52,30 +42,6 @@ def main(argv: Sequence[str] | None = None, environ: Mapping[str, str] = os.envi
     return code
 
 
-def guard_policy(environ: Mapping[str, str]) -> CommandPolicy:
-    """Judge a reviewer's command with the guard rules.
-
-    The factory runs it, in a disposable copy, so the rules of a builder apply and not those of a read-only reviewer.
-    Unlike for a running agent, a guard that fails here refuses.
-    """
-    guard = Guard(environ)
-
-    def refuse(argv: Sequence[str], folder: Path) -> str:
-        event = {
-            "action": "command",
-            "command": shlex.join(argv),
-            "current_dir": str(folder),
-            "role": "builder",
-        }
-        decision = guard.judge(event)
-        if decision.internal_error:
-            return f"the guard could not judge it: {decision.internal_error}"
-        violation = decision.violation
-        return f"guard rule {violation.rule}" if violation and not decision.allowed else ""
-
-    return refuse
-
-
 def _reviewers(arguments: argparse.Namespace, settings: Settings, environ: Mapping[str, str]) -> Result:
     change = read_change(arguments.repository, arguments.base, arguments.commit)
     plan = plan_reviews(
@@ -85,31 +51,24 @@ def _reviewers(arguments: argparse.Namespace, settings: Settings, environ: Mappi
 
 
 def _settle(arguments: argparse.Namespace, settings: Settings, environ: Mapping[str, str]) -> Result:
-    change = read_change(arguments.repository, arguments.base, arguments.commit)
-    requirement = _read_text(arguments.requirement) if arguments.requirement else ""
-    reviews = tuple(_read_review(text) for text in arguments.review)
-    case = Case(arguments.request, arguments.risk, requirement, change, reviews)
-    with tempfile.TemporaryDirectory(prefix="astronous-findings-") as scratch:
-        trees = {name: Path(scratch) / name for name in ("change", "base")}
-        export(arguments.repository, change.commit, trees["change"])
-        export(arguments.repository, change.base, trees["base"])
-        tools = Tools(
-            _tree(trees["change"], settings, environ),
-            _tree(trees["base"], settings, environ),
-            load_config(None, environ),
-            _adviser(settings, arguments.repository, environ),
-            time.monotonic,
-        )
-        outcome = settle_round(case, _ledger(settings, environ), settings, tools)
+    reviewed = Reviewed(
+        request=arguments.request,
+        repository=arguments.repository,
+        base=arguments.base,
+        commit=arguments.commit,
+        risk=arguments.risk,
+        requirement=_read_text(arguments.requirement) if arguments.requirement else "",
+        reviews=tuple(_read_review(text) for text in arguments.review),
+    )
+    outcome = _settler(settings, environ).settle(reviewed)
     return dict(outcome), EXIT_CODES[outcome["verdict"]]
 
 
 def _plan(arguments: argparse.Namespace, settings: Settings, environ: Mapping[str, str]) -> Result:
     text = _read_text(arguments.plan)
     case = PlanCase(arguments.request, arguments.risk, tuple(arguments.area), text, arguments.author)
-    opinion = review_plan(
-        case, _ledger(settings, environ), settings, _adviser(settings, arguments.repository, environ)
-    )
+    settler = _settler(settings, environ)
+    opinion = review_plan(case, settler.ledger(), settings, settler.adviser(arguments.repository))
     if opinion is None:
         return {"verdict": APPROVE, "reason": "the rule asks for no second opinion"}, 0
     unanswered = DOUBT if opinion.provider else APPROVE
@@ -118,32 +77,22 @@ def _plan(arguments: argparse.Namespace, settings: Settings, environ: Mapping[st
 
 
 def _answer(arguments: argparse.Namespace, settings: Settings, environ: Mapping[str, str]) -> Result:
-    _ledger(settings, environ).answer(arguments.request, arguments.finding, arguments.by, arguments.reason)
+    _settler(settings, environ).ledger().answer(
+        arguments.request, arguments.finding, arguments.by, arguments.reason
+    )
     return {"request": arguments.request, "closed": arguments.finding}, 0
 
 
 def _scores(arguments: argparse.Namespace, settings: Settings, environ: Mapping[str, str]) -> Result:
-    scores = _ledger(settings, environ).scores(arguments.days)
+    scores = _settler(settings, environ).ledger().scores(arguments.days)
     return {"days": arguments.days, "reviewers": [score.to_dict() for score in scores]}, 0
 
 
 _COMMANDS = {"reviewers": _reviewers, "settle": _settle, "plan": _plan, "answer": _answer, "scores": _scores}
 
 
-def _tree(folder: Path, settings: Settings, environ: Mapping[str, str]) -> FolderTree:
-    visible = {name: environ[name] for name in settings.environment if name in environ}
-    limits = Limits(settings.run_timeout_s, settings.output_tail_bytes)
-    return FolderTree(folder, visible, limits, settings.max_file_bytes, guard_policy(environ))
-
-
-def _adviser(settings: Settings, folder: Path, environ: Mapping[str, str]) -> CommandAdviser | None:
-    if not settings.advisers:
-        return None
-    return CommandAdviser(settings.advisers, folder, environ, settings.adviser_timeout_s)
-
-
-def _ledger(settings: Settings, environ: Mapping[str, str]) -> Ledger:
-    return Ledger(home(environ) / "findings" / "findings.db", system_clock, settings.keep_days)
+def _settler(settings: Settings, environ: Mapping[str, str]) -> Settler:
+    return Settler(settings, load_config(None, environ), environ)
 
 
 def _read_review(text: str) -> Review:

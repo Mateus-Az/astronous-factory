@@ -109,7 +109,7 @@ The keys of a flow are in [engine](modules/engine.md). Moves that the request st
 | `flow` | `standard` | |
 | `weight` | `1` | Share of the places when projects compete |
 | `limits.agents` | `10` | Agents on this project at the same time |
-| `reviewers` | `[code]` | Roles that must approve |
+| `reviewers` | `[code]` | Roles that must approve. A role that judges pictures is refused: a request has none before its batch |
 | `profiles` | | Kind of work to the files it covers: `{ui: {areas: ["src/ui/**"]}}` |
 | `enabled` | `true` | |
 | `extends` | | Another project to start from |

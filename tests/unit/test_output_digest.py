@@ -12,6 +12,7 @@ import time
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 from astronous.common.errors import ConfigError
 from astronous.observability import output_digest
@@ -124,6 +125,8 @@ class ScanTest(unittest.TestCase):
     def test_traceback_is_one_block_ending_with_its_exception_line(self) -> None:
         text = "start\nTraceback (most recent call last):\n  File 'a.py', line 1\n    run()\nValueError: bad\nnext\n"
         self.assertEqual(self.units(text), [ErrorUnit(1, 4)])
+        truncated = "Traceback (most recent call last):\n  File 'a.py', line 1\n"
+        self.assertEqual(self.units(truncated), [ErrorUnit(0, 1)])
 
     def test_failed_test_list_is_one_block_without_a_closing_line(self) -> None:
         text = "The following tests FAILED:\n\t 3 - parser (Failed)\n\t 4 - lexer (Failed)\nErrors while running\n"
@@ -145,7 +148,7 @@ class ScanTest(unittest.TestCase):
         self.assertEqual(signature, "error: one | error: two")
 
     def test_signature_falls_back_to_the_last_line_on_failure_and_is_empty_on_success(self) -> None:
-        lines = ["all quiet", "", "gave up silently", ""]
+        lines = ["setup", "all quiet", "", "gave up silently", ""]
         self.assertEqual(error_signature(lines, [], 3, self.rules), "gave up silently")
         self.assertEqual(error_signature(lines, [], 0, self.rules), "")
 
@@ -230,6 +233,8 @@ class SummaryTest(TemporaryHome):
         self.assertIn("L100: error: kind-", result.text)
         self.assertNotIn("L103: ", result.text)
         self.assertIn("(only in the full output: L103-L106)", result.text)
+        exact = self.summary(numbered(400, {n: f"error: kind-{chr(97 + n)}" for n in range(100, 103)}))
+        self.assertNotIn("only in the full output", exact.text)
 
     def test_failure_without_a_recognized_error_line_asks_for_the_full_output(self) -> None:
         self.assertIn("no error line was recognized", self.summary(numbered(220), 9).text)
@@ -260,11 +265,29 @@ class SummaryTest(TemporaryHome):
             self.assertEqual(result.text.count(f"line-{n}-"), 1)
 
     def test_byte_limit_takes_first_and_last_lines_before_it_takes_errors(self) -> None:
-        text = numbered(500, {250: "error: the one that matters"})
-        self.settings = self.settings_with(max_bytes=400, min_summary_bytes=300, head_lines=60, tail_lines=60)
+        errors = {250 + i: f"error: distinct-{chr(97 + i)}" for i in range(4)}
+        text = numbered(500, errors)
+        self.settings = self.settings_with(
+            max_bytes=550, min_summary_bytes=300, head_lines=60, tail_lines=60, max_errors=4
+        )
         result = self.summary(text)
-        self.assertIn("L250: error: the one that matters", result.text)
-        self.assertLessEqual(len(result.text.encode()), 400)
+        self.assertEqual((result.errors_in_omitted, result.errors_shown), (4, 4))
+        self.assertLessEqual(len(result.text.encode()), 550)
+        few = ["head " + "a" * 80] * 4 + [f"error: kind-{chr(97 + i)}" for i in range(4)]
+        few_settings = self.settings_with(
+            max_bytes=320, min_summary_bytes=1, head_lines=10, tail_lines=10, max_errors=4
+        )
+        few_summary = summarize(
+            few, [ErrorUnit(4 + i, 4 + i) for i in range(4)], "hdr", "ftr", few_settings, 1
+        )
+        self.assertEqual(few_summary.errors_shown, 4)
+        many = numbered(400, {100 + i: f"error: msg-{chr(97 + i)} " + "x" * 35 for i in range(8)})
+        self.settings = self.settings_with(
+            max_bytes=450, min_summary_bytes=1, head_lines=10, tail_lines=10, max_errors=8
+        )
+        shrunk_errors = self.summary(many)
+        self.assertNotIn("byte limit", shrunk_errors.text)
+        self.assertIn("only in the full output", shrunk_errors.text)
 
     def test_hard_cut_keeps_the_footer_and_never_splits_a_character(self) -> None:
         footer = "[output_digest] full output: /x/y.log"
@@ -274,8 +297,19 @@ class SummaryTest(TemporaryHome):
             result = summarize(lines, [ErrorUnit(0, 0)], "h" * 100, footer, settings, 1)
             self.assertLessEqual(len(result.text.encode()), limit)
             self.assertTrue(result.text.endswith(footer))
+            self.assertIn("h" * 100, result.text)
             self.assertIn("byte limit", result.text)
             self.assertNotIn("\ufffd", result.text)
+        tiny = summarize(
+            lines,
+            [ErrorUnit(0, 0)],
+            "h" * 100,
+            footer,
+            self.settings_with(max_bytes=20, min_summary_bytes=1),
+            1,
+        )
+        self.assertTrue(tiny.text.startswith("\n... [cut"))
+        self.assertTrue(tiny.text.endswith(footer))
 
     def test_summary_may_be_larger_than_max_bytes_up_to_min_summary_bytes(self) -> None:
         self.settings = self.settings_with(max_bytes=500, min_summary_bytes=3000)
@@ -608,6 +642,9 @@ class SettingsTest(TemporaryHome):
             {"head_lines": True},
             {"error_patterns": ["("]},
             {"blocks": [{}]},
+            {"blocks": [{"start": "x", "closing_line": "yes"}]},
+            {"extra_error_patterns": [""]},
+            {"off_values": "no"},
         ):
             with self.subTest(bad=bad), self.assertRaisesRegex(ConfigError, "output_digest"):
                 self.settings_with(**bad)
@@ -644,6 +681,13 @@ class CommandTest(unittest.TestCase):
 
     def test_command_killed_by_a_signal_exits_128_plus_the_signal(self) -> None:
         self.assertEqual(run_command(["sh", "-c", "kill -9 $$"]).exit_code, 137)
+
+    def test_run_command_restores_signal_handlers_after_finishing(self) -> None:
+        before_term = signal.getsignal(signal.SIGTERM)
+        before_int = signal.getsignal(signal.SIGINT)
+        self.assertEqual(run_command(["true"]).exit_code, 0)
+        self.assertIs(signal.getsignal(signal.SIGTERM), before_term)
+        self.assertIs(signal.getsignal(signal.SIGINT), before_int)
 
 
 class CommandLineTest(TemporaryHome):
@@ -766,6 +810,29 @@ class CommandLineTest(TemporaryHome):
             self.wait_until(lambda: not self.is_running(child)), "the child of the command is still running"
         )
 
+    def test_forwarded_sigterm_still_exits_143_when_child_traps_sigterm_and_exits_zero(self) -> None:
+        ready = self.home / "ready.pid"
+        script = f'trap "exit 0" TERM; echo $$ > {ready}; sleep 60 & wait'
+        code = f"import sys; from astronous.observability.output_digest.cli import main; sys.exit(main(['--', 'sh', '-c', {script!r}]))"
+        environ = {**os.environ, "PYTHONPATH": str(SRC), **self.environ}
+        caller = subprocess.Popen([sys.executable, "-c", code], env=environ)
+        self.wait_for_pid(ready)
+        caller.send_signal(signal.SIGTERM)
+        self.assertEqual(caller.wait(timeout=10), 128 + signal.SIGTERM)
+
+    def test_piped_stdin_works_without_flag_and_interactive_stdin_requires_command(self) -> None:
+        code, out, _ = self.run_main(stdin=b"piped\n")
+        self.assertEqual((code, out), (0, "piped\n"))
+        fake_tty = io.StringIO()
+        fake_tty.isatty = lambda: True  # type: ignore[method-assign]
+        with (
+            contextlib.redirect_stderr(io.StringIO()),
+            mock.patch.object(sys, "stdin", fake_tty),
+            self.assertRaises(SystemExit) as raised,
+        ):
+            main(["--log-dir", str(self.root)], self.environ, stdin=None)
+        self.assertEqual(raised.exception.code, 2)
+
     @staticmethod
     def wait_until(condition: Any, seconds: float = 5.0) -> bool:
         deadline = time.monotonic() + seconds
@@ -795,6 +862,10 @@ class RobustnessTest(TemporaryHome):
         line = history.Record(NOW, "a\u2028b", "t", 1, 1, 1, 1, "sig", None).to_line()
         (record,) = history.parse_tail(line.encode() + b"\n")
         self.assertEqual(record["name"], "a\u2028b")
+
+    def test_unshortened_notice_adds_no_blank_line_for_empty_output(self) -> None:
+        self.assertEqual(history.with_notice("", "NOTICE", shortened=False), "NOTICE\n")
+        self.assertEqual(history.with_notice("boom", "NOTICE", shortened=False), "boom\nNOTICE\n")
 
     def test_file_the_system_cannot_execute_exits_126_instead_of_crashing(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

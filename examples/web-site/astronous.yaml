@@ -63,7 +63,7 @@ gates:
 projects:
   web-shop:
     repository: ssh://git.example/web-shop.git
-    reviewers: [code, image]
+    reviewers: [code]
     profiles:
       ui: {areas: ["src/ui/**"]}
       server: {areas: ["src/server/**"]}

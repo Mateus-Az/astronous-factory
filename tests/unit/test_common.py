@@ -1,5 +1,7 @@
 """Behavior of the shared kernel."""
 
+import contextlib
+import random
 import tempfile
 import threading
 import unittest
@@ -45,6 +47,82 @@ class FilesTest(unittest.TestCase):
         for thread in threads:
             thread.join()
         self.assertEqual(journal.read_text().splitlines(), [line] * 20)
+
+    def test_yaml_rejects_repeated_keys_with_file_and_line(self) -> None:
+        target = self.root / "dup.yaml"
+        target.write_text("first: 1\nsecond: 2\nfirst: 3\n", encoding="utf-8")
+        with self.assertRaises(ConfigError) as raised:
+            files.read_yaml(target)
+        self.assertIn("dup.yaml", str(raised.exception))
+        self.assertIn("3", str(raised.exception))
+
+    def test_yaml_rejects_deep_nesting_invalid_utf8_and_a_directory(self) -> None:
+        deep = self.root / "deep.yaml"
+        deep.write_text("[" * 500 + "1" + "]" * 500, encoding="utf-8")
+        with self.assertRaisesRegex(ConfigError, "deep.yaml"):
+            files.read_yaml(deep)
+
+        bad_utf8 = self.root / "bad.yaml"
+        bad_utf8.write_bytes(b"key: \xff\xfe\n")
+        with self.assertRaisesRegex(ConfigError, "bad.yaml"):
+            files.read_yaml(bad_utf8)
+
+        with self.assertRaisesRegex(ConfigError, str(self.root.name)):
+            files.read_yaml(self.root)
+
+    def test_json_rejects_nan_repeated_keys_and_invalid_utf8(self) -> None:
+        for payload in ('{"x": NaN}', '{"x": Infinity}', '{"x": -Infinity}', '{"a": 1, "a": 2}'):
+            target = self.root / "bad.json"
+            target.write_text(payload, encoding="utf-8")
+            with self.assertRaisesRegex(StateError, "bad.json", msg=payload):
+                files.read_json(target)
+
+        bad_line = self.root / "line.json"
+        bad_line.write_text('{\n  "a": 1,\n  "b": bad\n}\n', encoding="utf-8")
+        with self.assertRaises(StateError) as raised:
+            files.read_json(bad_line)
+        self.assertIn("line 3", str(raised.exception))
+
+        bad_utf8 = self.root / "utf8.json"
+        bad_utf8.write_bytes(b'{"a": "\xff"}')
+        with self.assertRaisesRegex(StateError, "utf8.json"):
+            files.read_json(bad_utf8)
+
+        quoted_braces = self.root / "quoted.json"
+        quoted_braces.write_text('{"text": "\\"' + "{" * 100 + '\\\\"}', encoding="utf-8")
+        self.assertEqual(files.read_json(quoted_braces), {"text": '"' + "{" * 100 + "\\"})
+
+    def test_write_json_rejects_nan_and_keeps_last_good_file(self) -> None:
+        target = self.root / "state.json"
+        files.write_json(target, {"ok": 1})
+        with self.assertRaises(StateError):
+            files.write_json(target, {"bad": float("nan")})
+        self.assertEqual(files.read_json(target), {"ok": 1})
+
+    def test_seeded_hostile_bytes_never_escape_as_unexpected_errors(self) -> None:
+        rng = random.Random(20261212)
+        fragments = [
+            b"{",
+            b"}",
+            b"[",
+            b"]",
+            b":",
+            b"\n",
+            b"a: 1\na: 2\n",
+            b"\xff\xfe",
+            b"\x00\x1b[31m",
+            b"&a [1, *a]",
+            b"NaN",
+            b"1" * 5000,
+        ]
+        for index in range(40):
+            sample = b"".join(rng.choices(fragments, k=rng.randint(1, 25)))
+            target = self.root / f"fuzz_{index}.dat"
+            target.write_bytes(sample)
+            with contextlib.suppress(ConfigError):
+                files.read_yaml(target)
+            with contextlib.suppress(StateError):
+                files.read_json(target)
 
 
 class PathsTest(unittest.TestCase):

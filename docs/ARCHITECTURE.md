@@ -91,8 +91,8 @@ The database is SQLite in WAL mode. `decide` never opens it: it receives values 
 ## The engine
 
 `engine.decide(flow, state, facts, now) -> list[Action]` is a pure function. It reads no file, process, clock or environment, and it
-sorts its input, so shuffled input gives the same actions. Any recorded decision can be decided again: `history.replay` compares the
-bytes, and `coordinator.planning.repeat` does the same for one subject.
+sorts its input, so shuffled input gives the same actions. Any recorded decision can be decided again:
+`astronous replay REQUEST` (`coordinator/replay.py`) repeats each one from its stored facts and compares the bytes.
 
 - **A fact has three answers:** known, absent (somebody looked and it is not there) and unknown (nobody could look). Unknown never
   advances, rejects or cleans; the subject waits and the reason names the fact. Every comparison with an absent fact is false.
@@ -114,8 +114,8 @@ bytes, and `coordinator.planning.repeat` does the same for one subject.
 | any stage | R1 cancel requested, to `cancelled`. R2 Git says merged, to `main` (not in `queue`, `build`, `rework`). R3 no gate result for the current commit: back to `gate` (only from `review` onwards) |
 | `queue` | R4 plan refused or R5 dependency cancelled, to `escalated`. R6 plan accepted and no open dependency: start the builder, to `build` |
 | `build` | R7 delivered, to `gate`. R8 blocked, R9 loop guard says escalate: to `escalated`. R10 loop guard says stop, R11 message overdue: stop the builder. R12 no delivery: start the builder |
-| `gate` | R13 failed, to `rework`. R14 passed with no review missing, to `batch`. R15 passed, to `review`. R16 no result: run the gate |
-| `review` | R17 start one reviewer per missing role. R18 changes, to `rework`. R19 unsure, to `escalated`. R20 approve, to `batch` |
+| `gate` | R13 failed, to `rework`. When the same commit was judged before, its verdict still counts: R30 changes, to `rework`; R31 unsure, to `escalated`. R14 passed with no review missing, to `batch`. R15 passed, to `review`. R16 no result: run the gate |
+| `review` | R32 the gate failed meanwhile, to `rework`. R17 start one reviewer per missing role. R18 changes, to `rework`. R19 unsure, to `escalated`. R20 approve, to `batch` |
 | `rework` | R21 to `queue`; past `reworks` (2) the move goes to `escalated` instead |
 | `escalated` | R22 retry, R23 accept (only if the gate passed), R24 cancel. R25 no answer yet: ask a person |
 | `main`, `cancelled` | R26 to R29: clean up leftovers proven safe; alert on leftovers that are not |
@@ -184,13 +184,13 @@ not results. No claim about throughput or latency at 1,000 agents is made until 
 |---|---|
 | Coordinator stops in a cycle | Decisions, moves and jobs are one transaction: all stored or none. A job created in a cycle is held until that decision is on disk. `tests/e2e/test_load.py` kills the coordinator with 16 requests on two machines and expects each to land once with one builder start |
 | Same order produced twice | The action key is unique (`<subject>/<job>/e<stay>/<basis>/a<try>`); a stored key is not ordered again |
-| Order sent, outcome unknown | `engine.runner` asks the executor `find` before it performs again |
+| Order sent, outcome unknown | The job stays with its worker until the lease plus `lease_grace` ends; only then may it start again |
 | Worker stops renewing | After the lease plus `lease_grace` the engine orders `close_work`; only then may another worker start the job |
 | Late answer from an old worker | The job token no longer matches; the answer is recorded and changes nothing |
 | Machine sleeps past its lease | The worker counts with `CLOCK_BOOTTIME`, and without a lease it stops its jobs |
 | A check fails | It is a result: `rework`, counted by `reworks` (2) |
 | A machine or provider fails | It is not a result: counted by `attempts` (3), retried after 60 s, doubling to 30 min; a provider that says when to return costs no attempt |
-| A fact cannot be read | Unknown: the subject waits with a reason. In `engine.runner` the other collectors go on |
+| A fact cannot be read | Unknown: the subject waits with a reason. |
 | A stage takes too long | The stage `deadline` moves the subject to `escalated`, or alerts once |
 | Stale decision | A move about an older version of the record is `stale` and changes nothing |
 | Database damaged or written by another version | The coordinator refuses to start; it never replaces the file with an empty one |
@@ -214,16 +214,12 @@ What an agent can reach while it runs is covered in [THREAT_MODEL.md](THREAT_MOD
 - **The coordinator listens on `127.0.0.1`** unless `factory.expose` is true. Workers and the command line each send their own bearer
   secret (the receiving side is in the unbuilt service). `--by` must be listed in `people` for that question; it is a name, not a
   second proof of identity.
-- **Command output is masked** by the secrets gate before it becomes a reason, so a secret in a log is not stored. `engine.runner`
-  masks free text the same way through `Ports.mask`.
+- **Command output is masked** by the secrets gate before it becomes a reason, so a secret in a log is not stored.
 - **Destructive cleanup** lists first and removes only what is proven to belong to the factory.
 
 ## What is not built yet
 
 - **A scale measurement.** There is no `docs/SCALE.md`, and `tests/load/` is empty.
-- **One path to the engine.** The coordinator calls `decide` from `coordinator/cycle.py` and stores through `ledger.py`. `engine.runner`
-  and `engine.journal` are a second, standalone loop with the same rules (ports, `find` before `perform`, replay); only tests use it.
 - **Batches in the command line.** `status` and `why` accept request ids only, so a batch is read through its requests.
-- **Known limits, each written where it lives.** Areas match by exact name (`ui` does not block `ui/menu`); the journal is never
-  pruned; a squashed or rebased merge reads as not merged; the adapters use `pidfd_open` and `engine.state` reads `/proc`, so
+- **Known limits, each written where it lives.** Areas match by exact name (`ui` does not block `ui/menu`); a squashed or rebased merge reads as not merged; the adapters use `pidfd_open` and `engine.state` reads `/proc`, so
   the factory runs on Linux only.

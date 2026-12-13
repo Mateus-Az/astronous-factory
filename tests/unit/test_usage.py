@@ -262,14 +262,19 @@ class PricingTest(unittest.TestCase):
 
     def test_long_context_rates_apply_to_the_call_that_is_long(self) -> None:
         short = self.prices.cost("model-long", Tokens(input=60_000, cache_read=30_000))
+        at_limit = self.prices.cost("model-long", Tokens(input=60_000, cache_read=40_000))
         long = self.prices.cost("model-long", Tokens(input=60_000, cache_read=60_000))
-        self.assertFalse(short.long_context)
-        self.assertTrue(long.long_context)
-        self.assertEqual(long.usd, Decimal("0.24"))
+        self.assertEqual((short.long_context, short.usd), (False, Decimal("0.09")))
+        self.assertEqual((at_limit.long_context, at_limit.usd), (False, Decimal("0.10")))
+        self.assertEqual((long.long_context, long.usd), (True, Decimal("0.24")))
 
     def test_a_rate_that_is_not_a_number_is_a_configuration_error(self) -> None:
         with self.assertRaisesRegex(ConfigError, "prices.model-x.input"):
             PriceTable({"model-x": {"input": "cheap"}})
+        with self.assertRaisesRegex(ConfigError, "above_tokens"):
+            PriceTable({"model-x": {"input": 1, "long_context": {"above_tokens": "big"}}})
+        free = PriceTable({"model-free": {"input": 0, "output": 0, "cache_write": 0, "cache_read": 0}})
+        self.assertEqual(free.cost("model-free", Tokens(input=100)).unpriced_tokens, 0)
 
 
 def call(
@@ -306,6 +311,8 @@ class RunsTest(unittest.TestCase):
         self.assertEqual(self.build(cheap)[0].cost_usd, 0.03)
 
     def test_unpriced_tokens_mark_the_cost_as_partial(self) -> None:
+        priced = self.build([call(NOW, input=50)])[0]
+        self.assertFalse(priced.cost_partial)
         result = self.build([call(NOW, model="unknown-model", input=50)])[0]
         self.assertEqual((result.cost_partial, result.unpriced_tokens, result.cost_usd), (True, 50, 0.0))
 
@@ -380,14 +387,24 @@ class QuotaSeriesTest(unittest.TestCase):
         speed, source = quota.pace(series, self.rules)
         self.assertEqual(source, "period_average")
         self.assertAlmostEqual(speed or 0, 30 / 84)
+        flat = [reading(NOW - 2 * HOUR, 30, resets_in_hours=84), reading(NOW, 30, resets_in_hours=84)]
+        self.assertEqual(quota.pace(flat, self.rules)[1], "period_average")
+        rising = [reading(NOW - 2 * HOUR, 10), reading(NOW - HOUR, 10), reading(NOW, 30)]
+        self.assertEqual(quota.pace(rising, self.rules), (10.0, "series"))
 
     def test_no_series_and_no_period_means_no_pace(self) -> None:
         self.assertEqual(quota.pace([reading(NOW, 30, window="odd")], self.rules), (None, None))
 
     def test_a_rise_is_shared_by_fresh_tokens_among_the_runs_active_in_between(self) -> None:
+        earlier = make_run(None, start=NOW - 200, fresh=500)
         light, heavy = make_run(None, start=NOW + 10, fresh=100), make_run(None, start=NOW + 20, fresh=300)
+        later = make_run(None, start=NOW + 120, fresh=500)
         readings = [reading(NOW, 10), reading(NOW + 100, 18)]
-        by_start = {run.start: run for run in quota.attribute([light, heavy], readings, "long")}
+        by_start = {
+            run.start: run for run in quota.attribute([earlier, light, heavy, later], readings, "long")
+        }
+        self.assertIsNone(by_start[NOW - 200].quota_delta_pct)
+        self.assertIsNone(by_start[NOW + 120].quota_delta_pct)
         self.assertAlmostEqual(by_start[NOW + 10].quota_delta_pct or 0, 8 * 101 / 402)
         self.assertAlmostEqual(by_start[NOW + 20].quota_delta_pct or 0, 8 * 301 / 402)
 
@@ -486,9 +503,13 @@ class ForecastTest(unittest.TestCase):
 
     def test_without_any_roomy_account_the_use_order_still_lists_the_unknown_last(self) -> None:
         rules = QuotaRules(main_window="long")
-        readings = [reading(NOW, 95, 100, account="A"), reading(NOW - HOUR, 20, -1.0, account="C")]
+        readings = [
+            reading(NOW, 98, 100, account="A"),
+            reading(NOW, 92, 100, account="B"),
+            reading(NOW - HOUR, 20, -1.0, account="C"),
+        ]
         order = use_order(forecast(readings, [], rules, NOW), rules)
-        self.assertEqual([item["account"] for item in order], ["A", "C"])
+        self.assertEqual([item["account"] for item in order], ["B", "A", "C"])
 
     def test_critical_accounts_are_left_out_of_the_use_order(self) -> None:
         series = [reading(NOW - 3 * HOUR, 40, 120), reading(NOW, 70, 120)]
@@ -532,6 +553,16 @@ class ReportTest(unittest.TestCase):
     def test_the_estimate_without_a_headroom_reading_does_not_guess(self) -> None:
         result = report.estimate([make_run(2.0)], None)
         self.assertIsNone(result["fits_headroom"])
+        no_quota = report.estimate([make_run(None)], 10.0)
+        self.assertEqual(no_quota["reason"], "no quota measured in the similar runs")
+
+    def test_cost_partial_is_true_when_any_run_in_a_group_has_unpriced_tokens(self) -> None:
+        complete = make_run(None, start=NOW)
+        partial = Run(
+            **{**make_run(None, start=NOW + 10).to_dict(), "cost_partial": True, "tokens": Tokens(input=10)}
+        )
+        summary = report.summarize([complete, partial], NOW, 1)
+        self.assertTrue(summary["totals"]["cost_partial"])
 
 
 class StoreTest(unittest.TestCase):
@@ -636,9 +667,13 @@ class CommandLineTest(unittest.TestCase):
 
     def test_a_critical_account_fails_the_forecast_only_when_asked(self) -> None:
         self.run_command("collect")
+        healthy = self.config.parent / "healthy.json"
+        healthy.write_text(json.dumps({"readings": [reading(NOW, 10.0, 50.0, account="ok-acct").to_dict()]}))
+        self.run_command("record", "--input", str(healthy))
         code, plain = self.run_command("forecast")
         self.assertEqual(code, 0)
-        self.assertEqual({item["status"] for item in plain["accounts"]}, {"critical"})
+        self.assertEqual({item["status"] for item in plain["accounts"]}, {"critical", "ok"})
+        self.assertTrue((self.home / "usage" / "forecast.json").exists())
         self.assertEqual(self.run_command("forecast", "--fail-on-critical")[0], 2)
 
     def test_collected_history_survives_the_logs_being_removed(self) -> None:
@@ -651,8 +686,50 @@ class CommandLineTest(unittest.TestCase):
         self.run_command("collect")
         summary = self.run_command("summary")[1]
         self.assertEqual(list(summary["by_task"]), ["web-shop"])
+        self.assertTrue((self.home / "usage" / "summary.json").exists())
+        extra = self.config.parent / "other.json"
+        extra.write_text(
+            json.dumps(
+                {
+                    "readings": [
+                        Reading(NOW, "agent-b", "other", "long", 5.0, NOW + 50 * HOUR, "test").to_dict(),
+                        Reading(NOW, "agent-b", "default", "short", 5.0, NOW + 2 * HOUR, "test").to_dict(),
+                    ]
+                }
+            )
+        )
+        self.run_command("record", "--input", str(extra))
         estimate = self.run_command("estimate", "--provider", "agent-b", "--account", "default")[1]
-        self.assertEqual(estimate["samples"], 1)
+        self.assertEqual((estimate["samples"], estimate["fits_headroom"]), (1, False))
+        self.assertIn("15.00%", estimate["reason"])
+        over = self.config.parent / "over.json"
+        over.write_text(
+            json.dumps(
+                {
+                    "readings": [
+                        Reading(
+                            NOW + 1, "agent-b", "default", "long", 90.0, NOW + 50 * HOUR, "test"
+                        ).to_dict()
+                    ]
+                }
+            )
+        )
+        self.run_command("record", "--input", str(over))
+        clamped = self.run_command("estimate", "--provider", "agent-b", "--account", "default")[1]
+        self.assertIn("0.00%", clamped["reason"])
+        renewed = self.config.parent / "renewed.json"
+        renewed.write_text(
+            json.dumps(
+                {
+                    "readings": [
+                        Reading(NOW + 2, "agent-b", "default", "long", 10.0, NOW - 10, "test").to_dict()
+                    ]
+                }
+            )
+        )
+        self.run_command("record", "--input", str(renewed))
+        stale = self.run_command("estimate", "--provider", "agent-b", "--account", "default")[1]
+        self.assertIsNone(stale["fits_headroom"])
 
     def test_extra_readings_can_be_recorded_from_a_json_file(self) -> None:
         extra = self.config.parent / "extra.json"
@@ -772,6 +849,7 @@ class ConfigurationMistakeTest(unittest.TestCase):
             "quota: {critical_hours: soon}",
             "quota: {ceilings: {provider-a: high}}",
             "quota: {window_hours: {long: -1}}",
+            "quota: {window_hours: {short: 5, long: 0}}",
             "quota: {series_hours: .nan}",
         ):
             with self.assertRaises(ConfigError, msg=text):
@@ -788,7 +866,14 @@ class ConfigurationMistakeTest(unittest.TestCase):
             with self.assertRaises(ValueError, msg=str(change)):
                 Reading.from_dict({**good, **change})
         run = make_run(None).to_dict()
-        for change in ({"minutes": "long"}, {"start": None}, {"unpriced_tokens": 1.5}, {"cost_partial": 1}):
+        for change in (
+            {"minutes": "long"},
+            {"start": None},
+            {"unpriced_tokens": 1.5},
+            {"cost_partial": 1},
+            {"tokens": {"input": 1, "output": 1.5}},
+            {"tokens": {"input": 1, "output": True}},
+        ):
             with self.assertRaises(ValueError, msg=str(change)):
                 Run.from_dict({**run, **change})
         self.assertEqual(make_run(None), Run.from_dict(run))

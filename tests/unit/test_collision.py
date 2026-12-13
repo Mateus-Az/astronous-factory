@@ -21,7 +21,7 @@ from astronous.quality.collision.notices import Notice
 from astronous.quality.collision.pieces import Line, Piece, PieceIndex
 from astronous.quality.collision.repository import _parse_hunks
 from astronous.quality.collision.source import read_source
-from astronous.quality.collision.symbols import LineReader
+from astronous.quality.collision.symbols import LineChanges, LineReader, find_opposition
 
 SETTINGS = collision.build_settings()
 STEPS = "\n".join(f"    step({number});" for number in range(40))
@@ -272,6 +272,12 @@ class BranchPairTest(RepositoryTest):
         self.assertEqual(hunks[0].added, ())
         self.assertEqual(hunks[1].added, ("target.py",))
 
+    def test_oversized_untracked_file_is_not_hashed_into_a_snapshot(self) -> None:
+        for worktree, fill in ((self.a, "a"), (self.b, "b")):
+            self.write(worktree, "dump.txt", fill * 100)
+        report = self.scan(settings=replace(SETTINGS, max_file_bytes=20))
+        self.assertEqual((report.collisions, report.unchecked), ((), ()))
+
 
 class FleetTest(RepositoryTest):
     def test_change_already_in_the_base_collides_with_a_live_branch(self) -> None:
@@ -346,6 +352,17 @@ class FleetTest(RepositoryTest):
         self.make_opposite_changes()
         with mock.patch.dict(os.environ, {"GIT_DIR": str(self.root / "elsewhere")}):
             self.assertEqual(self.kinds(self.scan()), ["opposite_change"])
+
+    def test_branches_from_unrelated_repositories_are_not_reported_as_separate_clones(self) -> None:
+        other = self.root / "other"
+        other.mkdir()
+        git(other, "init", "-q", "-b", "main")
+        self.write(other, PANEL, "void independent() {}\n")
+        self.commit(other)
+        self.edit(self.a, "step(7);", "step(70);")
+        self.edit(other, "independent()", "independent(1)")
+        report = self.scan("a", "other")
+        self.assertEqual(report.unchecked, ())
 
 
 class IncrementalScanTest(RepositoryTest):
@@ -448,6 +465,25 @@ class ClassifierTest(unittest.TestCase):
         small = Piece("", (), (Line("x", "x"),), (20, 20), 20, 20)
         target = Piece("", (), (Line("y", "y"),), (80, 80), 80, 80)
         self.assertEqual(PieceIndex.of((wide, small)).nearest(target), wide)
+
+    def test_git_conflict_in_one_function_does_not_escalate_an_unrelated_function(self) -> None:
+        file = SharedFile(
+            "a.py",
+            ("a", "b"),
+            (self.piece(10, "x = 1", "f"), self.piece(100, "p = 1", "g")),
+            (self.piece(11, "x = 2", "f"), self.piece(130, "q = 2", "g")),
+        )
+        by_scope = {item.scope: item.kind for item in Classifier(SETTINGS).classify(file, git_conflict=True)}
+        self.assertEqual(by_scope, {"f": "git_conflict", "g": "same_scope"})
+
+    def test_plain_text_files_do_not_report_opposite_changes(self) -> None:
+        pieces = self.piece(10, "view.overlay = 0;"), self.piece(12, "use(view.overlay);")
+        self.assertEqual(self.classify(*pieces, path="notes.txt"), ["same_scope"])
+
+    def test_piece_index_finds_long_overlapping_pieces(self) -> None:
+        wide = Piece("f", (Line("a", "a"),), (), (1, 25), 0, 25)
+        point = self.piece(20, "x", "f")
+        self.assertEqual(PieceIndex.of((wide,)).within(point, 3), (wide,))
 
 
 class SourceTest(unittest.TestCase):
@@ -580,6 +616,36 @@ class NoticesTest(RepositoryTest):
         plan = collision.plan_notices(report, delivered, SETTINGS.notice_severity)
         self.assertEqual([item.topic for item in plan.close], ["collision:a+base:f.cpp"])
 
+    def test_collision_with_base_notifies_only_the_live_branch(self) -> None:
+        self.make_opposite_changes()
+        self.commit(self.a)
+        git(self.main, "merge", "-q", "work/a")
+        (notice,) = self.plan((), "b").send
+        self.assertEqual(notice.recipients, ("b",))
+
+    def test_solving_one_of_two_collisions_does_not_resend_the_notice_and_many_are_capped(self) -> None:
+        items = tuple(
+            collision.Collision(
+                key=f"k{n}",
+                kind="git_conflict",
+                severity="high",
+                sides=("a", "b"),
+                path=PANEL,
+                scope=f"f{n}",
+                symbols=(),
+                lines={"a": (n, n), "b": (n, n)},
+                evidence={"a": f"a{n}", "b": f"b{n}"},
+                summary=f"conflict {n}",
+                advice="merge",
+            )
+            for n in range(5)
+        )
+        first = collision.plan_notices(Report(collisions=items), (), "high")
+        self.assertIn("and 1 more in the same file", first.send[0].text)
+        self.assertNotIn("conflict 4", first.send[0].text)
+        fewer = collision.plan_notices(Report(collisions=items[:4]), first.send, "high")
+        self.assertEqual(fewer, collision.NoticePlan((), ()))
+
 
 class SettingsTest(unittest.TestCase):
     def test_bad_values_are_refused_with_the_name_of_the_key(self) -> None:
@@ -640,6 +706,9 @@ class CommandLineTest(RepositoryTest):
         code, output = self.run_main("scan", "--branches", self.branches)
         self.assertEqual(code, 2)
         self.assertIn("branch 'a' needs a path", output)
+        same_code, same_output = self.run_main("pair", self.a, self.a)
+        self.assertEqual(same_code, 2)
+        self.assertIn("--name-a", same_output)
 
     def test_missing_branches_file_names_path_and_what_to_do(self) -> None:
         missing = self.root / "nope.yaml"
@@ -651,6 +720,19 @@ class CommandLineTest(RepositoryTest):
     def test_malformed_stored_report_is_refused(self) -> None:
         with self.assertRaises(StateError):
             Report.from_dict({"collisions": [{}], "unchecked": [], "branches": {}})
+
+
+class HostileInputTest(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+
+    def test_git_resolve_uses_end_of_options(self) -> None:
+        fake = subprocess.CompletedProcess(["git"], 1, stdout=b"", stderr=b"")
+        with mock.patch("astronous.quality.collision.git.subprocess.run", return_value=fake) as mocked:
+            self.assertIsNone(Git(self.root, 5).resolve("--all"))
+        self.assertIn("--end-of-options", mocked.call_args.args[0])
 
 
 if __name__ == "__main__":

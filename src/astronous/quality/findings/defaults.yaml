@@ -1,5 +1,6 @@
 # Defaults of the findings module. Override any key in $ASTRONOUS_HOME/config/findings.yaml.
 # In patterns `*` also crosses folders, and a leading `*/` matches the top folder too.
+settle_reviews: false # true: a worker checks the proof of every finding before a review counts
 person_after: 3 # the same blocking finding confirmed on this many commits goes to a person
 near_lines: 3 # two findings this close may be one; a line this close to the change belongs to it
 similar_words: 0.5 # share of common words that makes two nearby findings one

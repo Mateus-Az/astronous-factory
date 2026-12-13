@@ -2,6 +2,7 @@
 
 from astronous.quality.findings.advice import Adviser, Question
 from astronous.quality.findings.ledger import Ledger, Score
+from astronous.quality.findings.local import Reviewed, Settler
 from astronous.quality.findings.model import Change, Finding, Opinion, Outcome, Review
 from astronous.quality.findings.repository import export, read_change
 from astronous.quality.findings.selection import ReviewPlan, plan_reviews
@@ -23,9 +24,11 @@ __all__ = [
     "Question",
     "Review",
     "ReviewPlan",
+    "Reviewed",
     "Run",
     "Score",
     "Settings",
+    "Settler",
     "Tools",
     "Tree",
     "build_settings",

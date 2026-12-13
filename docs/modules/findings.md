@@ -89,6 +89,13 @@ reviewers:
 the build. Disagreement between providers is stored in `disagreements` with the verdict the evidence gave. With no
 other provider configured the opinion is recorded as `not asked` and the round continues. All keys: `defaults.yaml`.
 
+## In the running factory
+
+`settle_reviews: true` in the same file, on the machine of the worker and read when it starts, makes every review pass through here
+before its verdict counts. Only confirmed findings return to the builder; `DOUBT` goes to a person with its reasons. It is off by
+default: a reviewer that does not quote word for word would lose real findings, so look at `scores` first. Each role is settled alone
+and each machine keeps its own ledger.
+
 ## API
 
 ```python
@@ -103,8 +110,7 @@ something was left unsettled. Give all reviews of a commit in one call: a later 
 
 ## Limits
 
-- Commands run with the user's rights under the guard's rules, not in a sandbox. Pass a sandboxed `Tree` for
-  untrusted repositories. Commands of one round share a copy, so one that changes files can affect the next.
+- Commands run with the user's rights under the guard's rules, behind the `wrap` of the machine if there is one. Commands of one round share a copy, so one that changes files can affect the next.
 - The copies hold only committed files. A command that needs installed dependencies needs a prepared `Tree`.
 - A failing command is taken at its word: code cannot tell whether it fails for the reason the reviewer gives. Output
   that differs on every run (a random order, a process number) makes an old problem look new, which blocks.

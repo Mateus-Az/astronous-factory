@@ -14,6 +14,23 @@ import yaml
 from astronous.common.errors import ConfigError, StateError
 
 
+class _UniqueKeyLoader(yaml.SafeLoader):
+    """SafeLoader that refuses a key written twice in one mapping: the later one would silently win."""
+
+    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
+        seen: set[tuple[str, str]] = set()
+        for key_node, _ in node.value:
+            if not isinstance(key_node, yaml.ScalarNode) or key_node.tag == "tag:yaml.org,2002:merge":
+                continue
+            identity = (key_node.tag, key_node.value)
+            if identity in seen:
+                raise yaml.constructor.ConstructorError(
+                    None, None, f"the key {key_node.value!r} is written twice", key_node.start_mark
+                )
+            seen.add(identity)
+        return super().construct_mapping(node, deep)
+
+
 def write_text(path: Path, text: str) -> None:
     """Replace a file in one step: readers see the old content or the new, never half of it."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -30,7 +47,11 @@ def write_text(path: Path, text: str) -> None:
 
 
 def write_json(path: Path, value: Any) -> None:
-    write_text(path, json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
+    try:
+        text = json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False)
+    except (TypeError, ValueError) as error:
+        raise StateError(f"cannot write {path} as JSON ({error}); the last good file is kept") from error
+    write_text(path, text + "\n")
 
 
 def read_json(path: Path, default: Any = None) -> Any:
@@ -40,10 +61,12 @@ def read_json(path: Path, default: Any = None) -> Any:
         StateError: The file exists and is not valid JSON. Corrupt state is never read as empty.
     """
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(
+            path.read_text(encoding="utf-8"), parse_constant=_no_constant, object_pairs_hook=_unique_object
+        )
     except FileNotFoundError:
         return default
-    except ValueError as error:
+    except (ValueError, RecursionError) as error:
         raise StateError(
             f"{path} is not valid JSON ({error}); restore it from a backup or remove it"
         ) from error
@@ -52,11 +75,24 @@ def read_json(path: Path, default: Any = None) -> Any:
 def read_yaml(path: Path, default: Any = None) -> Any:
     """Return the parsed configuration, or `default` when the file does not exist."""
     try:
-        return yaml.safe_load(path.read_text(encoding="utf-8"))
+        return yaml.load(path.read_text(encoding="utf-8"), _UniqueKeyLoader)  # noqa: S506 - a SafeLoader
     except FileNotFoundError:
         return default
-    except yaml.YAMLError as error:
+    except (yaml.YAMLError, ValueError, RecursionError) as error:
         raise ConfigError(f"{path} is not valid YAML: {error}") from error
+    except OSError as error:
+        raise ConfigError(f"{path} could not be read: {error}") from error
+
+
+def _no_constant(token: str) -> Any:
+    raise ValueError(f"{token} is not a JSON number")
+
+
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("a key is written twice in one object")
+    return result
 
 
 def append_line(path: Path, line: str) -> None:

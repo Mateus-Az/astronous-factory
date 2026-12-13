@@ -42,10 +42,16 @@ def read_change(repository: Path, base: str, commit: str) -> Change:
 def export(repository: Path, commit: str, folder: Path) -> None:
     """Write the files of a commit into `folder`. The repository, its index and its worktrees stay as they are."""
     folder.mkdir(parents=True)
+    # Naming both folders makes it work in a bare repository too, which is what a worker has.
+    target, store = folder.resolve(), _git(repository, "rev-parse", "--absolute-git-dir").decode().strip()
     with tempfile.TemporaryDirectory() as private:
-        environ = {"GIT_INDEX_FILE": str(Path(private) / "index")}
-        _git(repository, "read-tree", commit, environ=environ)
-        _git(repository, "checkout-index", "--all", f"--prefix={folder.resolve()}/", environ=environ)
+        environ = {
+            "GIT_DIR": store,
+            "GIT_WORK_TREE": str(target),
+            "GIT_INDEX_FILE": str(Path(private) / "index"),
+        }
+        _git(target, "read-tree", commit, environ=environ)
+        _git(target, "checkout-index", "--all", environ=environ)
 
 
 def _changed_paths(listing: bytes) -> Iterator[str]:

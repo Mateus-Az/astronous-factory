@@ -84,7 +84,9 @@ class Git:
 
     def resolve(self, reference: str) -> str | None:
         """Return the commit a reference points to, or None when it does not exist here."""
-        found = self.run("rev-parse", "-q", "--verify", f"{reference}^{{commit}}", accept=(0, 1, 128))
+        found = self.run(
+            "rev-parse", "-q", "--verify", "--end-of-options", f"{reference}^{{commit}}", accept=(0, 1, 128)
+        )
         return found.strip() or None
 
     def _environment(self) -> dict[str, str]:

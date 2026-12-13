@@ -9,6 +9,7 @@ from astronous.config.problems import unknown
 from astronous.config.reader import Reader
 from astronous.engine.state.settings import Settings
 from astronous.engine.state.settings import parse_settings as parse_state
+from astronous.knowledge.rulebook.settings import build_settings as parse_rulebook
 from astronous.planning.context_pack.settings import build_settings as parse_context_pack
 from astronous.planning.decomposer.settings import build_settings as parse_decomposer
 from astronous.quality.collision.settings import build_settings as parse_collision
@@ -27,6 +28,7 @@ PARSERS: Mapping[str, Callable[[Mapping[str, Any]], object]] = {
     "decomposer": parse_decomposer,
     "guard": parse_guard,
     "model_policy": parse_model_policy,
+    "rulebook": parse_rulebook,
     "state": parse_state,
     "visual_check": parse_visual_check,
 }

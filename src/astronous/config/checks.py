@@ -3,10 +3,12 @@
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
+from astronous.common.errors import AstronousError
 from astronous.config.model import Account, Gate, Machine, Project, Provider, Resources
 from astronous.config.reader import Reader
 from astronous.engine.actions import ActionKind
 from astronous.engine.flow import Flow
+from astronous.quality.roles import load_config
 
 WORKER_JOBS = frozenset({"assemble", "isolate"})
 """Jobs the worker does with Git alone. Every other job a flow runs needs a gate from the project."""
@@ -31,6 +33,7 @@ def check_parts(root: Reader, parts: Parts) -> None:
         _check_capacity(root, parts)
         _check_reference(root, parts)
     _check_project_gates(root.child("projects"), parts)
+    _check_reviewers(root.child("projects"), parts)
     _warn_about_accounts(root, parts)
 
 
@@ -103,6 +106,25 @@ def _check_project_gates(projects: Reader, parts: Parts) -> None:
             entry.child("gates").refuse(
                 job, f"flow {project.flow} never runs this job; it runs {', '.join(sorted(needed))}"
             )
+
+
+def _check_reviewers(projects: Reader, parts: Parts) -> None:
+    """Refuse a reviewer that could never answer: its requests would wait in the review for ever."""
+    roles = load_config()
+    for project in parts.projects.values():
+        for name in project.reviewers:
+            try:
+                role = roles.role(name)
+            except AstronousError as error:
+                projects.child(project.name).refuse("reviewers", str(error))
+                continue
+            if role.images:
+                # LIMIT: pictures are taken of the batch, after the reviews; lift it when a request has its own.
+                projects.child(project.name).refuse(
+                    "reviewers",
+                    f"{name} needs pictures, and a request has none before its batch; remove it, because the person "
+                    "who approves the batch sees them",
+                )
 
 
 def _gate_jobs(flow: Flow) -> frozenset[str]:

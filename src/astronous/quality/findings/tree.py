@@ -45,6 +45,8 @@ class FolderTree:
     limits: Limits
     max_file_bytes: int
     policy: CommandPolicy
+    wrap: tuple[str, ...] = ()
+    """Put before a command that may run, such as a sandbox."""
 
     def read(self, path: str) -> str | None:
         root = self.folder.resolve()
@@ -62,7 +64,7 @@ class FolderTree:
         reason = self.policy(argv, self.folder)
         if reason:
             return Run(FORBIDDEN, reason)
-        finished = run_program(argv, self.folder, self.environ, self.limits)
+        finished = run_program((*self.wrap, *argv), self.folder, self.environ, self.limits)
         if finished.code is None or finished.code in _CANNOT_RUN:
             return Run(UNKNOWN, finished.output.strip()[-300:] or f"it ended with {finished.code}")
         if finished.code == 0:

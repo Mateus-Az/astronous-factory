@@ -213,6 +213,50 @@ class CapacityTest(unittest.TestCase):
         self.assertTrue(all(score is not None and 0 <= score <= 1 for score in scores))
         self.assertGreater(scores[0] or 0, scores[1] or 0)
 
+    def test_cpu_percent_without_load_still_ranks_and_accepts_a_machine(self) -> None:
+        fleet = Fleet(
+            catalog(machine("machine-a"), machine("machine-b")),
+            {
+                "machine-a": sample(load1=None, cpu_percent=80),
+                "machine-b": sample(load1=None, cpu_percent=10),
+            },
+            NOW,
+        )
+        choice = choose(WorkRequest("build"), fleet)
+        self.assertEqual(choice.machine_id, "machine-b")
+        self.assertEqual([item.machine_id for item in choice.alternatives], ["machine-a"])
+
+    def test_zero_build_speed_is_ignored_instead_of_crashing_or_zeroing_headroom(self) -> None:
+        both_zero = Fleet(
+            catalog(machine("machine-a"), machine("machine-b")),
+            {
+                "machine-a": sample(cpu_count=16, load1=8, cpu_percent=50, build_speed=0),
+                "machine-b": sample(cpu_count=16, load1=0, cpu_percent=0, build_speed=0),
+            },
+            NOW,
+        )
+        self.assertEqual(choose(WorkRequest("build"), both_zero).machine_id, "machine-b")
+        mixed = Fleet(
+            catalog(machine("machine-a"), machine("machine-b")),
+            {
+                "machine-a": sample(cpu_count=16, load1=0, cpu_percent=0, build_speed=0),
+                "machine-b": sample(cpu_count=16, load1=12, cpu_percent=75, build_speed=2.0),
+            },
+            NOW,
+        )
+        self.assertEqual(choose(WorkRequest("build"), mixed).machine_id, "machine-a")
+
+    def test_equal_headroom_and_queue_prefers_more_cores_over_lower_id(self) -> None:
+        fleet = Fleet(
+            catalog(machine("machine-a"), machine("machine-b")),
+            {
+                "machine-a": sample(cpu_count=4, load1=0, cpu_percent=0),
+                "machine-b": sample(cpu_count=16, load1=12, cpu_percent=75),
+            },
+            NOW,
+        )
+        self.assertEqual(choose(WorkRequest("build"), fleet).machine_id, "machine-b")
+
 
 class ScaleTest(unittest.TestCase):
     def test_a_choice_stays_cheap_with_a_thousand_stored_reservations(self) -> None:
@@ -408,6 +452,20 @@ class IdlenessTest(unittest.TestCase):
         fleet = Fleet(catalog(), {"machine-z": sample()}, NOW)
         self.assertEqual([item.machine_id for item in report(activity, fleet, None).alerts], ["machine-z"])
 
+    def test_queued_work_elsewhere_or_in_one_kind_reroutes_instead_of_shutting_down(self) -> None:
+        machines = catalog(machine("machine-a", paid=True, work=["build", "test"]), machine("machine-b"))
+        activity = {"machine-a": Activity(NOW, NOW - 3600)}
+        backed_up = Fleet(machines, {"machine-a": sample(), "machine-b": sample(queue=2)}, NOW)
+        self.assertEqual(report(activity, backed_up, {}).alerts[0].action, "reroute_work")
+        quiet = Fleet(machines, {"machine-a": sample(), "machine-b": sample()}, NOW)
+        self.assertEqual(report(activity, quiet, {"build": 2, "test": 0}).alerts[0].action, "reroute_work")
+
+    def test_cpu_only_sample_without_gpu_reading_tracks_idle_without_gpu_idle(self) -> None:
+        machines = catalog(machine("machine-a", paid=True, work=["build"]))
+        fleet = Fleet(machines, {"machine-a": sample(gpu_percent=None)}, NOW)
+        tracked = track({}, fleet)
+        self.assertEqual(tracked["machine-a"], Activity(NOW, idle_since=NOW, gpu_idle_since=None))
+
 
 class DiagnosisTest(unittest.TestCase):
     def health(self, fleet: Fleet) -> dict[str, MachineHealth]:
@@ -454,6 +512,23 @@ class DiagnosisTest(unittest.TestCase):
             fleet = Fleet(catalog(machine("machine-a")), {"machine-a": sample()}, NOW, reservations=order)
             results.add(diagnose(fleet)[0].warnings)
         self.assertEqual(1, len(results))
+
+    def test_missing_reading_and_partial_cpu_readings_are_diagnosed_accurately(self) -> None:
+        machines = catalog(
+            machine("machine-a", work=["build"]),
+            machine("machine-b", work=["build"], cpu_slots=2),
+            machine("machine-c", work=["build"]),
+        )
+        samples = {
+            "machine-b": sample(load1=None, cpu_percent=None),
+            "machine-c": sample(load1=None, cpu_percent=15),
+        }
+        health = self.health(Fleet(machines, samples, NOW))
+        self.assertEqual(
+            (health["machine-a"].status, health["machine-a"].failures), ("failure", ("no reading",))
+        )
+        self.assertIn("load and CPU not measured: only slots decide", health["machine-b"].warnings)
+        self.assertEqual(health["machine-c"].warnings, ())
 
 
 class RouterTest(unittest.TestCase):
@@ -571,7 +646,13 @@ class RouterTest(unittest.TestCase):
 
     def test_corrupt_state_is_reported_and_left_untouched(self) -> None:
         for name in ("reservations", "choices", "availability"):
-            for content in ('{"a": [1, ', '"text"', '[{"a": 1}]' if name != "availability" else '{"a": 1}'):
+            wrong_shape = "{}" if name != "availability" else "[]"
+            for content in (
+                '{"a": [1, ',
+                '"text"',
+                wrong_shape,
+                '[{"a": 1}]' if name != "availability" else '{"a": 1}',
+            ):
                 path = self.root / f"{name}.json"
                 path.write_text(content)
                 with self.assertRaisesRegex(StateError, name):
@@ -612,6 +693,13 @@ class SettingsTest(unittest.TestCase):
             catalog(machine("machine-a"), reference_environment=None)
         with self.assertRaisesRegex(ConfigError, "unknown section machine"):
             parse_catalog({"machine": []}, "test")
+        self.assertEqual(
+            catalog(machine("machine-a"), probe_failures_to_exclude=1).policy.probe_failures_to_exclude, 1
+        )
+        with self.assertRaisesRegex(ConfigError, "probe_failures_to_exclude"):
+            catalog(machine("machine-a"), probe_failures_to_exclude=0)
+        with self.assertRaisesRegex(ConfigError, "expected str"):
+            catalog(machine("machine-a", host=["not-a-string"]))
 
 
 class CommandTest(unittest.TestCase):
@@ -673,6 +761,29 @@ class CommandTest(unittest.TestCase):
         (self.root / "samples.json").write_text("[]")
         with self.assertRaises(StateError):
             load_samples(self.root / "samples.json")
+
+    def test_record_probe_cli_excludes_on_failed_and_restores_on_ok(self) -> None:
+        self.assertEqual(self.run_command("record-probe", "machine-a", "failed")[0], 0)
+        code, answer = self.run_command("choose", "build")
+        self.assertEqual((code, answer["rejected"][0]["reason"]), (1, "last probe failed"))
+        self.assertEqual(self.run_command("record-probe", "machine-a", "ok")[0], 0)
+        self.assertEqual(self.run_command("choose", "build")[0], 0)
+
+    def test_diagnose_cli_exits_one_when_any_machine_fails_alongside_healthy_ones(self) -> None:
+        config = {
+            "machines": [
+                machine("machine-a", work=["build"]),
+                machine("machine-b", work=["build"]),
+            ],
+            "policy": {"max_sample_age_seconds": 1e12},
+        }
+        (self.root / "machines.yaml").write_text(json.dumps(config))
+        (self.root / "samples.json").write_text(
+            json.dumps({"machines": {"machine-a": reading(), "machine-b": reading()}})
+        )
+        self.run_command("set-state", "machine-b", "out", "--reason", "broken")
+        code, answer = self.run_command("diagnose")
+        self.assertEqual((code, answer["ok"]), (1, False))
 
 
 class ReviewDefectsTest(unittest.TestCase):

@@ -12,7 +12,7 @@ people:
   spend: [owner]
 
 defaults:
-  project: {base: origin/main, reviewers: [code, image]}
+  project: {base: origin/main, reviewers: [code]}
   machine: {keep_free: {memory: 4GB, disk: 30GB}}
   gate: {timeout: 40m}
 
