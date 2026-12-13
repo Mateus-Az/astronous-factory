@@ -29,7 +29,7 @@ def list_requests(connection: sqlite3.Connection, project: str, stage: str, afte
     query = f"SELECT * FROM subjects WHERE {' AND '.join(conditions)} ORDER BY id LIMIT {PAGE}"
     rows = [SubjectRow.read(row) for row in connection.execute(query, values)]
     held = held_reasons(connection, rows)
-    items = [_summarize(row, held) for row in rows]
+    items = [summarize(row, held) for row in rows]
     return {"items": items, "next": items[-1]["id"] if len(items) == PAGE else None}
 
 
@@ -47,7 +47,7 @@ def show_request(connection: sqlite3.Connection, name: str) -> dict[str, Any]:
         (row.id, row.batch),
     ).fetchall()
     return {
-        **_summarize(row, held_reasons(connection, [row])),
+        **summarize(row, held_reasons(connection, [row])),
         "version": row.version,
         "commit": row.commit,
         "batch": row.batch,
@@ -200,7 +200,7 @@ def _oldest_wait(connection: sqlite3.Connection) -> dict[str, Any] | None:
     }
 
 
-def _summarize(row: SubjectRow, held: Mapping[str, str]) -> dict[str, Any]:
+def summarize(row: SubjectRow, held: Mapping[str, str]) -> dict[str, Any]:
     return {
         "id": _short(row.id),
         "project": row.project,

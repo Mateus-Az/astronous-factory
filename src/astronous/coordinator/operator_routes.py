@@ -5,7 +5,7 @@ from collections.abc import Callable
 from typing import Any
 
 from astronous.config import Busy, difference, load
-from astronous.coordinator import intake, queries
+from astronous.coordinator import board, intake, queries
 from astronous.coordinator.activation import activate_flow, read_active_flows
 from astronous.coordinator.active import activate
 from astronous.coordinator.api import Call, Reply, Role, Route, read_number, read_text
@@ -48,6 +48,7 @@ class OperatorRoutes:
             ("POST", "/v1/flows/{flow_hash}/activate", self.activate_flow),
             ("GET", "/v1/evidence/{sha256}", self.show_evidence),
             ("GET", "/v1/status", self.show_status),
+            ("GET", "/v1/board", self.show_board),
             ("GET", "/v1/reports/{name}", self.show_report),
             ("GET", "/v1/events", self.list_events),
         ]
@@ -161,6 +162,12 @@ class OperatorRoutes:
             fleet = read_fleet(connection, runtime.active.configuration, runtime.store.clock())
             used = runtime.memory.pools.used()
             return Reply(200, queries.show_status(connection, fleet, all_limits(fleet), used))
+
+    def show_board(self, call: Call) -> Reply:
+        active = self._runtime.active
+        return Reply(
+            200, self._read(board.show_board, active.configuration, active.flows, self._runtime.store.clock())
+        )
 
     def show_report(self, call: Call, name: str) -> Reply:
         return Reply(200, self._read(read_report, self._runtime.home, name))

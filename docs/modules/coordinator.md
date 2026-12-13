@@ -36,11 +36,16 @@ it, and Git, builds and captures are jobs.
 | `briefing`, `nearness`, `confirmed_lessons`, `lesson_keeper`, `rejections` | what an agent is told besides its request: earlier tries, [who works nearby](messaging.md), [lessons](lessons.md) |
 | `capacity`, `fairness`, `placement` | limits, order and offers, all pure |
 | `slices`, `splitting` | which request is broad and whether its [plan](decomposer.md) is sound; opening what a person accepted |
-| `intake`, `queries`, `activation`, `blobs`, `retention`, `cleaner` | requests, reading, flows, evidence files, cleaning |
+| `intake`, `queries`, `board`, `activation`, `blobs`, `retention`, `cleaner` | requests, reading, flows, evidence files, cleaning |
 
 Three threads beside the decisions speak to the outside, each only when its file in `config/` asks for it: [notices](notices.md) tells
 people what waits, [host](host.md) connects issues and pull requests, [signals](signals.md) turns outside causes into requests. A slow
 or broken one delays no decision. They use the same checks as the operator routes.
+
+`GET /v1/board` is one answer for a kanban board: the stages of each project with their totals, by name, and a card per request with
+what runs for it now (agent or check, account, model, machine, start), the last agent, the agent time until now and the open question. It
+carries up to 500 open requests per project and 50 that ended in the last 7 days; the totals count all. Read it every few seconds; times
+are the coordinator's, so count from its `now`.
 
 `GET /v1/reports/{quota,cost,quality}` gives the [panel](panel.md) what was measured: the last forecast and summary of
 [usage](usage.md), and how the reviews of this factory went. A report nobody measured is 404 and not zero.
@@ -53,7 +58,7 @@ or broken one delays no decision. They use the same checks as the operator route
 | Secret | Routes |
 |---|---|
 | worker | `POST machines/{id}/join`, `claim`, `sync`; `PUT evidence/{sha256}` |
-| operator | `requests` (create, list, show, `explain`, `replay`, `cancel`); `questions` (list, `answer`); `accounts/{id}/pause`, `resume`; `machines/{id}/drain`, `resume`; `projects/{id}/resume`; `config/reload`; `flows/{hash}/activate`; `status`; `events`; `GET evidence/{sha256}` (the file as it was stored) |
+| operator | `requests` (create, list, show, `explain`, `replay`, `cancel`); `questions` (list, `answer`); `accounts/{id}/pause`, `resume`; `machines/{id}/drain`, `resume`; `projects/{id}/resume`; `config/reload`; `flows/{hash}/activate`; `status`, `board`; `events`; `GET evidence/{sha256}` (the file as it was stored) |
 
 Neither secret opens a route of the other. `GET /health` needs none. A call with `Origin`, or with a `Host` that is not configured, is
 refused. A refusal is `{"error": {"code", "message", "fix"}}`. A worker may report only facts it can see, such as `git.merged`; an
