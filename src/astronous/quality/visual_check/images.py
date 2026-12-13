@@ -18,7 +18,9 @@ Pixel = tuple[int, int, int]
 
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 _PNG_CHANNELS = {0: 1, 2: 3, 6: 4}
-_PPM_HEADER = re.compile(rb"P6\s+(\d+)\s+(\d+)\s+255\s")
+_PPM_HEADER = re.compile(rb"P6\s+(\d{1,9})\s+(\d{1,9})\s+255\s")
+# LIMIT: pixel data above this many bytes is refused so a damaged or hostile file cannot fill memory; raise it for 16K frames.
+MAX_PIXEL_BYTES = 256 * 1024 * 1024
 
 
 class ImageError(AstronousError):
@@ -64,14 +66,26 @@ def _decode_png(data: bytes) -> Frame:
     if depth != 8 or color not in _PNG_CHANNELS or interlace:
         raise ImageError("PNG must be 8-bit gray, RGB or RGBA without interlacing")
     channels = _PNG_CHANNELS[color]
+    stride = width * channels
+    raw = _inflate(compressed, height * (stride + 1))
+    return _frame_from_rows(width, height, channels, _unfiltered_rows(raw, stride, height, channels))
+
+
+def _inflate(compressed: bytes, expected: int) -> bytes:
+    if expected > MAX_PIXEL_BYTES:
+        raise ImageError(f"PNG header asks for more than {MAX_PIXEL_BYTES} bytes of pixels")
+    inflater = zlib.decompressobj()
     try:
-        raw = zlib.decompress(compressed)
+        raw = inflater.decompress(compressed, expected + 1)
     except zlib.error as error:
         raise ImageError(f"PNG pixel data is damaged ({error})") from error
-    stride = width * channels
-    if len(raw) < height * (stride + 1):
+    if len(raw) > expected:
+        raise ImageError("PNG pixel data is longer than its header says")
+    if not inflater.eof:
+        raise ImageError("PNG pixel data is damaged (incomplete or truncated stream)")
+    if len(raw) < expected:
         raise ImageError("PNG pixel data is shorter than its header says")
-    return _frame_from_rows(width, height, channels, _unfiltered_rows(raw, stride, height, channels))
+    return raw
 
 
 def _read_png_chunks(data: bytes) -> tuple[tuple[int, ...], bytes]:

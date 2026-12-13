@@ -13,9 +13,9 @@ from dataclasses import asdict
 from pathlib import Path
 
 from astronous.common import files, paths
-from astronous.common.errors import AstronousError, ConfigError
+from astronous.common.errors import AstronousError
 from astronous.quality.visual_check import evaluate, facts, plan, report
-from astronous.quality.visual_check.catalog import Catalog, load_catalog
+from astronous.quality.visual_check.catalog import Catalog, load_catalog, require_folder_name
 
 CONFIG_ERROR = 3
 
@@ -24,7 +24,7 @@ def main(argv: Sequence[str] | None = None, environ: Mapping[str, str] = os.envi
     arguments = _parser().parse_args(argv)
     try:
         catalog = load_catalog(_catalog_path(arguments.catalog, environ))
-        _check_batch_name(arguments.batch)
+        require_folder_name(arguments.batch, "batch name")
         if arguments.command == "plan":
             return _run_plan(arguments, catalog)
         return _run_check(arguments, catalog, environ)
@@ -62,11 +62,6 @@ def _catalog_path(given: Path | None, environ: Mapping[str, str]) -> Path | None
         return given
     configured = paths.config_path("visual_check", environ)
     return configured if configured.is_file() else None
-
-
-def _check_batch_name(batch: str) -> None:
-    if not batch or batch in {".", ".."} or Path(batch).name != batch:
-        raise ConfigError(f"batch name {batch!r} must be one plain folder name, without slashes")
 
 
 def _run_plan(arguments: argparse.Namespace, catalog: Catalog) -> int:

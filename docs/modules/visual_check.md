@@ -20,7 +20,8 @@ Verdict: a blocking failure gives `FAIL` (exit 1); else a blocking gap `ENVIRONM
 ## Configuration
 
 Packaged default: `default_catalog.yaml`. Your file, `$ASTRONOUS_HOME/config/visual_check.yaml` or `--catalog`, replaces the keys it
-sets; an unknown key is refused.
+sets; an unknown key or a value of the wrong type is refused. A scene `id` names its capture folder, so it must be one
+plain folder name (no slashes, not `.` or `..`).
 
 ```yaml
 scenes:
@@ -38,12 +39,15 @@ python3 -m astronous.quality.visual_check check --batch 12 --captures DIR [--ref
 ```
 
 Per scene: `<DIR>/<id>/log.txt` and `<DIR>/<id>/frames/frame-<n>.png` (or `.ppm`). `check` writes `visual_check.json` and
-`visual_check.md` (up to 25 lines). Library: `catalog.load_catalog`, `plan.plan`, `facts.read_facts`, `evaluate.evaluate` (pure),
+`visual_check.md` (up to 25 lines: failed scenes first, then missing data, warnings and passed; the last line counts the
+scenes that did not fit). Library: `catalog.load_catalog`, `plan.plan`, `facts.read_facts`, `evaluate.evaluate` (pure),
 `report.to_dict`, `report.to_markdown`.
 
 ## Limits
 
-- Pure-Python reader for 8-bit PNG (not interlaced) and binary PPM: about one second per 1080p frame.
+- Pure-Python reader for 8-bit PNG (not interlaced) and binary PPM: about one second per 1080p frame. A frame whose
+  pixels exceed 256 MiB, or whose data is longer than its header says, is refused as unreadable.
+- Only the last 8 MiB of a log is read; a summary printed earlier is not seen.
 - Frames are sampled to 480x270; a defect smaller than one sample is not seen.
 - No contact sheet: drawing one needs an imaging library, which is not a dependency.
 - Defaults are uncalibrated: tune `box` and `min_*` on real batches; start new rules in `report` mode.

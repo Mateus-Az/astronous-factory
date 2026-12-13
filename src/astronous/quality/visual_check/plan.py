@@ -34,6 +34,8 @@ def parse_settings(text: str, prefix: str) -> dict[str, str]:
         if "=" not in line or line.lstrip().startswith("#"):
             continue
         key, value = (part.strip() for part in line.split("=", 1))
+        if not key:
+            continue
         settings[key if key.startswith(prefix) else prefix + key] = value
     return settings
 

@@ -4,13 +4,17 @@ Layout, for each scene id: `<root>/<id>/log.txt` and `<root>/<id>/frames/frame-<
 It reads and never writes; it does not judge what it finds.
 """
 
+import os
 from pathlib import Path
 
 from astronous.quality.visual_check.catalog import Catalog, Scene
 from astronous.quality.visual_check.evaluate import SceneFacts
-from astronous.quality.visual_check.images import Frame, ImageError, decode_image
+from astronous.quality.visual_check.images import MAX_PIXEL_BYTES, Frame, ImageError, decode_image
 
 _EXTENSIONS = ("png", "ppm")
+# LIMIT: only the last bytes of a log are read, where the summary and the exit code are printed; make it a catalog key
+# if a project prints its validation summary first.
+LOG_TAIL_BYTES = 8 * 1024 * 1024
 
 
 def read_facts(catalog: Catalog, captures: Path, reference: Path | None = None) -> dict[str, SceneFacts]:
@@ -28,7 +32,7 @@ def find_frame(root: Path, scene: Scene) -> Path | None:
 
 def _scene_facts(scene: Scene, captures: Path, reference: Path | None) -> SceneFacts:
     log_path = captures / scene.id / "log.txt"
-    log = log_path.read_text(encoding="utf-8", errors="replace") if log_path.is_file() else None
+    log = _read_log(log_path) if log_path.is_file() else None
     image = find_frame(captures, scene)
     frame, frame_error = _read_frame(image) if image else (None, None)
     reference_image = find_frame(reference, scene) if reference else None
@@ -43,8 +47,19 @@ def _scene_facts(scene: Scene, captures: Path, reference: Path | None) -> SceneF
     )
 
 
+def _read_log(path: Path) -> str:
+    with path.open("rb") as stream:
+        stream.seek(0, os.SEEK_END)
+        stream.seek(max(0, stream.tell() - LOG_TAIL_BYTES))
+        return stream.read().decode("utf-8", "replace")
+
+
 def _read_frame(path: Path) -> tuple[Frame | None, str | None]:
     try:
-        return decode_image(path.read_bytes()), None
+        with path.open("rb") as stream:
+            data = stream.read(MAX_PIXEL_BYTES + 1)
+        if len(data) > MAX_PIXEL_BYTES:
+            raise ImageError(f"file is larger than {MAX_PIXEL_BYTES} bytes")
+        return decode_image(data), None
     except (ImageError, OSError) as error:
         return None, str(error)

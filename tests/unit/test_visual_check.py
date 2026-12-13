@@ -8,9 +8,11 @@ import json
 import random
 import struct
 import tempfile
+import tracemalloc
 import unittest
 import zlib
 from pathlib import Path
+from unittest import mock
 
 from astronous.common.errors import ConfigError
 from astronous.quality.visual_check import cli, evaluate, facts, images, measures, plan, presence, report
@@ -146,6 +148,37 @@ class ImagesTest(unittest.TestCase):
                 images.decode_image(data)
 
 
+class HostileImagesTest(unittest.TestCase):
+    @staticmethod
+    def png_with(width: int, height: int, pixel_data: bytes) -> bytes:
+        def chunk(kind: bytes, body: bytes) -> bytes:
+            return struct.pack(">I", len(body)) + kind + body + b"\0\0\0\0"
+
+        header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+        return (
+            b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", header)
+            + chunk(b"IDAT", zlib.compress(pixel_data))
+            + chunk(b"IEND", b"")
+        )
+
+    def test_pixel_data_longer_than_the_header_says_is_refused_without_inflating_it_all(self) -> None:
+        bomb = self.png_with(4, 4, bytes(4 * (4 * 3 + 1)) + bytes(8_000_000))
+        tracemalloc.start()
+        self.addCleanup(tracemalloc.stop)
+        with self.assertRaisesRegex(images.ImageError, "longer than its header"):
+            images.decode_image(bomb)
+        self.assertLess(tracemalloc.get_traced_memory()[1], 3_000_000)
+
+    def test_a_header_that_asks_for_gigabytes_is_refused(self) -> None:
+        with self.assertRaisesRegex(images.ImageError, "more than"):
+            images.decode_image(self.png_with(2**31, 2**31, b"x"))
+
+    def test_a_ppm_with_an_absurd_number_of_digits_is_an_image_error_not_a_crash(self) -> None:
+        with self.assertRaises(images.ImageError):
+            images.decode_image(b"P6\n" + b"9" * 5000 + b" 1\n255\n")
+
+
 class MeasuresTest(unittest.TestCase):
     sanity = measures.Sanity()
 
@@ -200,6 +233,28 @@ class CatalogTest(unittest.TestCase):
         with self.assertRaisesRegex(ConfigError, "twice"):
             parse_catalog({"scenes": [{"id": "a"}, {"id": "a"}]})
 
+    def test_the_first_duplicate_scene_in_the_catalog_is_the_one_named(self) -> None:
+        ids = [name for letter in "zyxwvutsrq" for name in (letter, letter)]
+        with self.assertRaisesRegex(ConfigError, "scene id 'z' appears twice"):
+            parse_catalog({"scenes": [{"id": name} for name in ids]})
+
+    def test_a_scene_id_must_be_one_plain_folder_name(self) -> None:
+        for name in ("../up", "a/b", "/abs", ".", ".."):
+            with self.subTest(name), self.assertRaisesRegex(ConfigError, "plain folder name"):
+                parse_catalog({"scenes": [{"id": name}]})
+
+    def test_a_value_of_the_wrong_type_is_a_configuration_error_not_a_crash(self) -> None:
+        bad = [
+            {"scenes": [{"id": "a", "settings": ["x"]}]},
+            {"scenes": [{"id": "a", "presences": 5}]},
+            {"scenes": "a"},
+            {"sanity": ["x"], "scenes": [{"id": "a"}]},
+            {"all_on_file": 5, "scenes": [{"id": "a"}]},
+        ]
+        for raw in bad:
+            with self.subTest(raw), self.assertRaises(ConfigError):
+                parse_catalog(raw)
+
     def test_bad_mode_kind_box_and_target_are_refused(self) -> None:
         bad = [
             {"scenes": [{"id": "a", "mode": "maybe"}]},
@@ -236,6 +291,9 @@ class PlanTest(unittest.TestCase):
     def test_settings_file_skips_comments_and_adds_the_prefix_once(self) -> None:
         text = "# GLASS=1\n\nFOG=1\nAPP_BLOOM = on\nnot a setting\n"
         self.assertEqual(plan.parse_settings(text, "APP_"), {"APP_FOG": "1", "APP_BLOOM": "on"})
+
+    def test_a_line_without_a_key_is_not_a_setting(self) -> None:
+        self.assertEqual(plan.parse_settings("=1\n  = x\nFOG=1\n", "APP_"), {"APP_FOG": "1"})
 
     def test_all_on_scenes_get_the_settings_and_their_own_settings_win(self) -> None:
         catalog = load_catalog()
@@ -512,6 +570,21 @@ class FilesAndCommandTest(unittest.TestCase):
         found = facts.read_facts(load_catalog(self.catalog_path), captures)["main-view"]
         self.assertIn("errors=0", found.log)
 
+    def test_only_the_end_of_a_huge_log_is_read(self) -> None:
+        folder = self.capture("tail", log="x" * 5000 + GOOD_LOG)
+        with mock.patch.object(facts, "LOG_TAIL_BYTES", len(GOOD_LOG) + 10):
+            collected = facts.read_facts(parse_catalog({"scenes": [{"id": "main-view", "frame": 3}]}), folder)
+        log = collected["main-view"].log
+        self.assertTrue(log is not None and log.endswith(GOOD_LOG) and len(log) == len(GOOD_LOG) + 10)
+
+    def test_a_frame_file_above_the_size_limit_is_unreadable_not_loaded(self) -> None:
+        folder = self.capture("big")
+        with mock.patch.object(facts, "MAX_PIXEL_BYTES", 100):
+            collected = facts.read_facts(parse_catalog({"scenes": [{"id": "main-view", "frame": 3}]}), folder)
+        scene = collected["main-view"]
+        self.assertIsNone(scene.frame)
+        self.assertIn("larger than", scene.frame_error or "")
+
     def test_damaged_frame_keeps_the_reason(self) -> None:
         captures = self.capture("now")
         (captures / "main-view" / "frames" / "frame-3.png").write_bytes(b"\x89PNG\r\n\x1a\nxx")
@@ -578,6 +651,20 @@ class ReportTest(unittest.TestCase):
         text = report.to_markdown(result)
         self.assertLessEqual(len(text.splitlines()), 25)
         self.assertIn("ENVIRONMENT", text.splitlines()[0])
+
+    def test_a_failing_scene_beyond_the_line_limit_is_still_shown_first(self) -> None:
+        catalog = parse_catalog({"scenes": [{"id": f"s{n:02d}"} for n in range(40)]})
+        broken = {"s39": SceneFacts(log="validation summary: errors=3\n")}
+        text = report.to_markdown(evaluate.evaluate(catalog, "5", broken))
+        lines = text.splitlines()
+        self.assertLessEqual(len(lines), 25)
+        self.assertIn("s39", lines[3])
+        self.assertIn("failed", lines[3])
+        self.assertRegex(lines[-1], r"^\.\.\. \d+ more scenes not shown")
+
+    def test_nothing_is_said_about_hidden_scenes_when_all_fit(self) -> None:
+        text = report.to_markdown(evaluate.evaluate(load_catalog(), "5", clean_facts()))
+        self.assertNotIn("not shown", text)
 
     def test_dictionary_form_is_plain_data(self) -> None:
         result = evaluate.evaluate(load_catalog(), "5", clean_facts())

@@ -4,6 +4,7 @@ It only parses configuration. Capturing, measuring and deciding live in other mo
 """
 
 import re
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -93,15 +94,17 @@ def parse_catalog(raw: Mapping[str, Any]) -> Catalog:
     _only_known(raw, _CATALOG_KEYS, "catalog")
     merged = {**files.read_yaml(DEFAULT_CATALOG), **raw}
     frame = _integer(merged, "frame", 240, "catalog")
-    scenes = tuple(_scene(item, frame, index) for index, item in enumerate(merged.get("scenes") or []))
+    scenes = tuple(
+        _scene(item, frame, index) for index, item in enumerate(_list(merged, "scenes", "catalog"))
+    )
     _check_scenes(scenes)
     return Catalog(
         noise=_number(merged, "noise", 0.5, "catalog"),
         validation_pattern=_pattern(merged, "validation_pattern", "errors"),
         exit_pattern=_pattern(merged, "exit_pattern", "code"),
-        all_on_file=merged.get("all_on_file"),
+        all_on_file=_optional_text(merged, "all_on_file", "catalog"),
         settings_prefix=str(merged.get("settings_prefix") or ""),
-        sanity=_sanity(merged.get("sanity") or {}),
+        sanity=_sanity(_mapping(merged, "sanity", "catalog")),
         scenes=scenes,
     )
 
@@ -109,12 +112,15 @@ def parse_catalog(raw: Mapping[str, Any]) -> Catalog:
 def _check_scenes(scenes: tuple[Scene, ...]) -> None:
     if not scenes:
         raise ConfigError("the catalog has no scenes; add at least one under 'scenes'")
-    ids = [scene.id for scene in scenes]
-    for scene_id in {item for item in ids if ids.count(item) > 1}:
-        raise ConfigError(f"scene id '{scene_id}' appears twice; ids name capture folders and must be unique")
+    counts = Counter(scene.id for scene in scenes)
+    for scene_id, count in counts.items():
+        if count > 1:
+            raise ConfigError(
+                f"scene id '{scene_id}' appears twice; ids name capture folders and must be unique"
+            )
     for scene in scenes:
         for presence in scene.presences:
-            if presence.target is not None and presence.target not in ids:
+            if presence.target is not None and presence.target not in counts:
                 raise ConfigError(
                     f"presence '{presence.name}' of scene '{scene.id}' targets unknown scene '{presence.target}'"
                 )
@@ -126,6 +132,7 @@ def _scene(raw: Any, default_frame: int, index: int) -> Scene:
         raise ConfigError(f"{where} must be a mapping with at least 'id'")
     _only_known(raw, _SCENE_KEYS, where)
     scene_id = _text(raw, "id", where)
+    require_folder_name(scene_id, f"{where} id")
     where = f"scene '{scene_id}'"
     return Scene(
         id=scene_id,
@@ -133,9 +140,9 @@ def _scene(raw: Any, default_frame: int, index: int) -> Scene:
         scenario=str(raw.get("scenario") or scene_id),
         frame=_integer(raw, "frame", default_frame, where),
         mode=_mode(raw.get("mode"), "block", where),
-        settings={str(key): str(value) for key, value in (raw.get("settings") or {}).items()},
+        settings={str(key): str(value) for key, value in _mapping(raw, "settings", where).items()},
         all_on=bool(raw.get("all_on", False)),
-        presences=tuple(_presence(item, where) for item in raw.get("presences") or []),
+        presences=tuple(_presence(item, where) for item in _list(raw, "presences", where)),
     )
 
 
@@ -200,6 +207,41 @@ def _mode(value: Any, default: str, where: str) -> str:
     if mode not in MODES:
         raise ConfigError(f"{where} has mode {mode!r}; use 'block' or 'report'")
     return mode
+
+
+def require_folder_name(name: str, what: str) -> None:
+    """Refuse a name that is not one plain folder name, so it cannot point outside the folder that holds it.
+
+    Raises:
+        ConfigError: The name is empty, `.`, `..`, or holds a slash or a null character.
+    """
+    if not name or name in {".", ".."} or Path(name).name != name or "\0" in name:
+        raise ConfigError(f"{what} {name!r} must be one plain folder name, without slashes")
+
+
+def _list(raw: Mapping[str, Any], key: str, where: str) -> list[Any]:
+    value = raw.get(key)
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ConfigError(f"{where} needs a list for '{key}', got {value!r}")
+    return value
+
+
+def _mapping(raw: Mapping[str, Any], key: str, where: str) -> Mapping[str, Any]:
+    value = raw.get(key)
+    if value is None:
+        return {}
+    if not isinstance(value, Mapping):
+        raise ConfigError(f"{where} needs a mapping for '{key}', got {value!r}")
+    return value
+
+
+def _optional_text(raw: Mapping[str, Any], key: str, where: str) -> str | None:
+    value = raw.get(key)
+    if value is not None and not isinstance(value, str):
+        raise ConfigError(f"{where} needs a text for '{key}', got {value!r}")
+    return value or None
 
 
 def _only_known(raw: Mapping[str, Any], allowed: set[str], where: str) -> None:
