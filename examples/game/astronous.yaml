@@ -1,0 +1,80 @@
+# A game: long native builds, pictures taken on a paid machine with a GPU, and a flow that tolerates fewer returns.
+# Two providers, so that work goes on when the quota of one of them ends.
+version: 1
+
+factory:
+  limits: {agents: 12, queued_requests: 2000}
+
+people:
+  approve_batch: [owner]
+  answer_request: [owner, maintainer]
+  enable_account: [owner]
+  spend: [owner]
+
+defaults:
+  project: {base: origin/main, reviewers: [code, image]}
+  machine: {keep_free: {memory: 4GB, disk: 30GB}}
+  gate: {timeout: 40m}
+
+adapters:
+  agent-events:
+    start: [agent-cli, run, --json, --model, "{model}", --effort, "{effort}"]
+    resume: [agent-cli, resume, "{session}", --json]
+    environment: {AGENT_CLI_HOME: "{account_home}"}
+    events: json_lines
+    session: {field: session_id}
+    ended: {event: {type: result}}
+    quota: {event: {type: error, code: usage_limit}, reset_field: resets_at, pause: 1h}
+    login: {event: {type: error, code: unauthorized}}
+  agent-text:
+    start: [other-agent, --model, "{model}", --prompt-file, "{input_file}"]
+    input: file
+    quota: {exit: [75], error_output: usage limit reached, pause: 1h}
+
+providers:
+  provider-a:
+    adapter: agent-events
+    models: [model-large, model-small]
+    limits: {agents: 8}
+    uses: {memory: 2GB}
+  provider-b: {adapter: agent-text, models: [model-b], limits: {agents: 4}, uses: {memory: 2GB}}
+
+accounts:
+  account-a: {provider: provider-a, enabled: true, home: ~/.agent-a, machines: [machine-a, machine-b], limits: {agents: 4}}
+  account-b: {provider: provider-a, home: ~/.agent-b, machines: [machine-a], limits: {agents: 4}}
+  account-c: {provider: provider-b, enabled: true, home: ~/.agent-c, machines: [machine-a], limits: {agents: 2}}
+  account-d: {provider: provider-b, home: ~/.agent-d, machines: [machine-a], limits: {agents: 2}}
+
+machines:
+  machine-a: # `wrap` gives every agent a memory ceiling, so one of them cannot take the machine down
+    capacity: {agent: 8, cpu: 16, memory: 48GB}
+    reference: true
+    wrap: [systemd-run, --user, --scope, -p, "MemoryMax={memory}"]
+  machine-b: {capacity: {agent: 2, cpu: 8, memory: 24GB, gpu: 1}, paid: true}
+
+flows:
+  careful:
+    extends: standard
+    limits: {reworks: 1}
+    stages:
+      request.review: {deadline: 2h, attempts: 3}
+      batch.tests: {deadline: 3h}
+
+gates:
+  build-and-unit:
+    steps: {configure: [cmake, -S, ., -B, build], build: [cmake, --build, build], unit: [ctest, --test-dir, build]}
+    uses: {cpu: 8, memory: 12GB}
+  scenes:
+    steps: {capture: [python3, tools/capture.py, "{variant}"]}
+    variants: [default, all-options]
+    files: "shots/{variant}/*.png"
+    uses: {gpu: 1, cpu: 4, memory: 8GB}
+
+projects:
+  puzzle-game:
+    repository: ssh://git.example/puzzle-game.git
+    flow: careful
+    profiles:
+      rendering: {areas: ["src/render/**", "shaders/**"]}
+      rules: {areas: ["src/rules/**"]}
+    gates: {gate: build-and-unit, tests: build-and-unit, evidence: scenes}
