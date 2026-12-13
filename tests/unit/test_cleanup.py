@@ -352,6 +352,39 @@ class WorktreeTests(GitCase):
         self.clean(wide=True)
         self.assertFalse(any(path.exists() for path in paths))
 
+    def test_main_repository_inside_worktrees_root_is_protected(self) -> None:
+        self.configure(git={"repository": str(self.repo)}, worktrees={"root": str(self.root)})
+        self.write_facts({"repo": "main"})
+        candidate = next(e.candidate for e in self.audit().entries if e.candidate.id == "worktree:repo")
+        self.assertEqual(Verdict.PROTECTED, candidate.verdict)
+        self.assertIn("reserved worktree", candidate.findings.blockers)
+
+    def test_plain_directory_without_git_inside_repo_is_protected(self) -> None:
+        nested = self.repo / "nested"
+        plain = nested / "web-cart"
+        plain.mkdir(parents=True)
+        self.configure(git={"repository": str(self.repo)}, worktrees={"root": str(nested)})
+        self.write_facts({"web-cart": "main"})
+        candidate = self.audit().entries[0].candidate
+        self.assertEqual(Verdict.PROTECTED, candidate.verdict)
+        self.assertIn("has no .git", candidate.findings.blockers)
+
+    def test_unreachable_local_processes_make_a_worktree_uncertain(self) -> None:
+        path = self.finished_worktree()
+        self.machines.down = {"local"}
+        self.assertEqual(Verdict.UNCERTAIN, self.verdicts()["worktree:web-cart"])
+        self.clean()
+        self.assertTrue(path.exists())
+
+    def test_process_entering_worktree_after_audit_stops_removal(self) -> None:
+        path = self.finished_worktree()
+        ctx = self.context()
+        audit = list_candidates(ctx, Scope())
+        self.machines.table["local"] = [self.process(7, cwd=str(path.resolve()))]
+        execution = execute(ctx, audit, wide=False)
+        self.assertTrue(path.exists())
+        self.assertIn("changed since the audit", execution.kept[0]["reason"])
+
 
 class ProcessTests(CleanupCase):
     def setUp(self) -> None:
@@ -498,6 +531,50 @@ class ProcessTests(CleanupCase):
         self.machines.table["machine-a"] = rows[::-1]
         self.assertEqual(first, [e.candidate.id for e in self.audit().entries])
 
+    def test_registered_process_inside_finished_worktree_is_not_killed_as_stray(self) -> None:
+        self.configure(worktrees={"root": str(self.root / "trees")})
+        cwd = str(self.root / "trees" / "web-cart" / "build")
+        self.machines.table["machine-a"] = [self.process(500, cwd=cwd)]
+        self.register(registered_at=self.now - 100)
+        self.alive[111] = 1000.0
+        entries = self.audit().entries
+        self.assertEqual(1, len(entries))
+        self.assertEqual(Verdict.PROTECTED, entries[0].candidate.verdict)
+        self.clean()
+        self.assertEqual([], self.machines.sent)
+
+    def test_expired_reservation_of_protected_command_is_never_signaled(self) -> None:
+        path = self.home / "machines" / "reservations.json"
+        path.parent.mkdir(parents=True)
+        reservation = {
+            "machine_id": "machine-a",
+            "owner": "web-cart",
+            "pid": 500,
+            "process_started_at": self.now - 3600,
+            "expires_at": self.now - 10,
+        }
+        path.write_text(json.dumps([reservation]))
+        self.machines.table["machine-a"] = [self.process(500, command="sshd: agent@pts/0")]
+        self.assertEqual(Verdict.PROTECTED, self.verdicts()["process:machine-a:500"])
+        self.clean()
+        self.assertEqual([], self.machines.sent)
+
+    def test_stray_process_in_unfinished_worktree_is_ignored(self) -> None:
+        self.stray_setup()
+        self.write_facts({"web-cart": "build"})
+        self.assertEqual({}, self.verdicts())
+        self.clean()
+        self.assertEqual([], self.machines.sent)
+
+    def test_unrelated_open_batch_and_merged_batch_do_not_block_orphan_process(self) -> None:
+        self.register()
+        batches = {
+            "1": {"merged": True, "sequence": 1, "requests": ["web-cart"]},
+            "2": {"merged": False, "sequence": 2, "requests": ["other"]},
+        }
+        self.write_facts({"web-cart": "main"}, batches)
+        self.assertEqual(Verdict.SAFE, self.verdicts()["process:machine-a:500"])
+
 
 class CaptureTests(GitCase):
     def setUp(self) -> None:
@@ -634,6 +711,51 @@ class CaptureTests(GitCase):
         self.assertEqual(2000, audit.reclaimable_bytes)
         self.assertTrue(old.exists())
 
+    def test_in_progress_request_keeps_captures_even_when_branch_is_in_main(self) -> None:
+        old = self.picture("web-shop", "old.png")
+        self.merged_branch("web-shop")
+        self.write_facts({"web-shop": "review"})
+        self.assertEqual(Verdict.PROTECTED, self.verdicts()["capture:" + str(self.captures / "web-shop")])
+        self.clean()
+        self.assertTrue(old.exists())
+
+    def test_unreadable_facts_make_captures_uncertain(self) -> None:
+        self.picture("web-cart", "old.png")
+        self.merged_branch("web-cart")
+        (self.home / "state" / "facts.json").parent.mkdir(parents=True, exist_ok=True)
+        (self.home / "state" / "facts.json").write_text("{")
+        self.assertEqual(Verdict.UNCERTAIN, self.verdicts()["capture:" + str(self.captures / "web-cart")])
+
+    def test_symlinked_capture_folder_pointing_outside_root_is_never_deleted(self) -> None:
+        outside = self.root / "outside"
+        outside.mkdir()
+        kept = outside / "keep.png"
+        kept.write_bytes(b"secret")
+        stamp = self.now - 5 * DAY
+        os.utime(kept, (stamp, stamp))
+        self.captures.mkdir(parents=True, exist_ok=True)
+        (self.captures / "web-cart").symlink_to(outside)
+        self.merged_branch("web-cart")
+        self.write_facts({"web-cart": "main"})
+        self.assertEqual({}, self.verdicts())
+        self.clean()
+        self.assertTrue(kept.exists())
+
+    def test_gb_brake_stops_after_processes_and_the_capture_that_would_pass_it(self) -> None:
+        small = self.picture("web-a", "small.png", size=600)
+        large = self.picture("web-b", "large.png", size=1200)
+        self.merged_branch("web-a")
+        self.merged_branch("web-b")
+        self.write_facts({"web-a": "main", "web-b": "main"})
+        self.machines.table["machine-a"] = [self.process(500)]
+        Register(self.home / "cleanup").add(self.registered(owner="web-a"))
+        self.configure(limits={"max_items_per_run": 10, "max_gb_per_run": 1e-6})
+        _, execution = self.clean()
+        removed_ids = [item["id"] for item in execution.removed]
+        self.assertEqual(["process:machine-a:500", f"capture:{self.captures / 'web-a'}"], removed_ids)
+        self.assertEqual((False, True), (small.exists(), large.exists()))
+        self.assertIn("volume brake", execution.kept[0]["reason"])
+
 
 class RunGuardTests(GitCase):
     def test_old_facts_refuse_to_remove_and_still_allow_listing(self) -> None:
@@ -695,6 +817,7 @@ class ConfigAndCommandTests(CleanupCase):
             ({"limits": {"max_items": 3}}, "max_items"),
             ({"limit": {}}, "limit"),
             ({"limits": {"max_items_per_run": 0}}, "limits.max_items_per_run"),
+            ({"limits": {"max_gb_per_run": float("nan")}}, "limits.max_gb_per_run"),
             ({"worktrees": {"owner_pattern": "(?P<id>.+)"}}, "owner"),
             ({"processes": {"remote_command": ["ssh"]}}, "{machine}"),
             ({"captures": {"extensions": ["png"]}}, "dot"),

@@ -87,7 +87,7 @@ def _count(minimum: int) -> Parser:
 
 def _number(minimum: float) -> Parser:
     def parse(value: Any, name: str) -> float:
-        if isinstance(value, bool) or not isinstance(value, int | float) or value < minimum:
+        if isinstance(value, bool) or not isinstance(value, int | float) or not value >= minimum:  # NaN fails
             raise ConfigError(f"setting `{name}` must be a number of at least {minimum}")
         return float(value)
 

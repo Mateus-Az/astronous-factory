@@ -26,7 +26,7 @@ def _run(path: Path, args: Sequence[str]) -> subprocess.CompletedProcess[str]:
         if not name.startswith("GIT_") or name.startswith("GIT_CONFIG")
     }
     return subprocess.run(
-        ["git", "-C", str(path), *args],
+        ["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C", str(path), *args],
         capture_output=True,
         encoding="utf-8",
         errors="surrogateescape",
@@ -68,13 +68,14 @@ def unpublished_commits(path: Path, remote: str) -> int | None:
 def proof_in_main(path: Path, ref: str, main_refs: Sequence[str]) -> str | None:
     """Return why `ref` is in main (as an ancestor, or commit by commit after a squash or a pick), or None."""
     for main in main_refs:
-        if _text(path, "rev-parse", "-q", "--verify", main) is None:
+        # `--end-of-options`: a branch name that starts with a dash is a name, never an option.
+        if _text(path, "rev-parse", "-q", "--verify", "--end-of-options", main) is None:
             continue
-        if _text(path, "rev-parse", "-q", "--verify", ref) is None:
+        if _text(path, "rev-parse", "-q", "--verify", "--end-of-options", ref) is None:
             return None
-        if _run(path, ["merge-base", "--is-ancestor", ref, main]).returncode == 0:
+        if _run(path, ["merge-base", "--is-ancestor", "--end-of-options", ref, main]).returncode == 0:
             return f"{ref} is an ancestor of {main}"
-        picked = _text(path, "cherry", main, ref)
+        picked = _text(path, "cherry", "--end-of-options", main, ref)
         if picked is not None and not any(line.startswith("+") for line in picked.splitlines()):
             return f"every commit of {ref} has an equivalent in {main}"
     return None
