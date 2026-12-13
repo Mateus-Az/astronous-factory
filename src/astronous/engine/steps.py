@@ -17,11 +17,6 @@ from astronous.engine.subjects import Work
 _LEASE = Rule("lease")
 
 
-def key_of_stop(action: Action) -> str:
-    """Return the key of the order that would stop the work this action starts."""
-    return action.key.replace(f"{action.subject}/", f"{action.subject}/{ActionKind.STOP_WORK}:", 1)
-
-
 def apply_rule(situation: Situation, rule: Rule) -> Step | None:
     """Return what a true rule orders; None when it has nothing to act on and the next rule must be tried."""
     if rule.do is None or (rule.to and _reworks_spent(situation, rule.to)):

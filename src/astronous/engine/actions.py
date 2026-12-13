@@ -1,4 +1,4 @@
-"""What the engine may order, and what comes back. The list of kinds is closed: a new gate, provider or machine is
+"""What the engine may order. The list of kinds is closed: a new gate, provider or machine is
 a job, an offer or an adapter in configuration. Executes nothing.
 """
 
@@ -51,28 +51,3 @@ class Action:
     wake_on: tuple[str, ...] = ()
     facts: tuple[str, ...] = ()
     reason: str = ""
-
-
-class OutcomeStatus(StrEnum):
-    STARTED = "started"
-    """Work that goes on after the call; a later outcome with the same key ends it."""
-    DONE = "done"
-    FAILED = "failed"
-    LOST = "lost"
-    STALE = "stale"
-    """The subject changed in between. Nothing happened, and the action may be ordered again."""
-    UNKNOWN = "unknown"
-
-
-@dataclass(frozen=True)
-class Outcome:
-    key: str
-    status: OutcomeStatus
-    at: float
-    reason: str = ""
-    not_before: float = 0.0
-    """When the provider accepts work again. Such a failure is a closed door, not a try that was spent."""
-    lease_until: float = 0.0
-    session: str = ""
-    touched: tuple[str, ...] = ()
-    """Other subjects it created or changed, such as the members of a batch; they are looked at next."""

@@ -1,19 +1,15 @@
 """A flow that contradicts itself does not enter, and a new one needs a person."""
 
 import re
-import sqlite3
-import tempfile
 import unittest
 from pathlib import Path
 
 from astronous.common.errors import ConfigError
-from astronous.engine.activation import FlowFile, activate, active_flow
-from astronous.engine.database import create_tables
 from astronous.engine.flow import DEFAULT_FLOW
 from astronous.engine.flow_checks import check_flow, check_moves, load_flow
 from astronous.engine.flow_parser import parse_flow
 from astronous.engine.state.settings import parse_settings
-from tests.unit.engine_world import FLOW, NOW, SETTINGS
+from tests.unit.engine_world import FLOW, SETTINGS
 
 SOURCE = DEFAULT_FLOW.read_text(encoding="utf-8")
 MERGE_RULE = "when: [[approval.answer, ==, approve], [base.current, ==, true]], do: merge, job: base"
@@ -131,35 +127,6 @@ class CheckTest(unittest.TestCase):
     def test_missing_file_says_what_to_do(self) -> None:
         with self.assertRaisesRegex(ConfigError, "does not exist; copy"):
             load_flow(Path("/nonexistent/flow.yaml"))
-
-
-class ActivationTest(unittest.TestCase):
-    def setUp(self) -> None:
-        self.connection = sqlite3.connect(":memory:")
-        self.addCleanup(self.connection.close)
-        create_tables(self.connection)
-        activate(self.connection, FLOW, [("request", "gate")], NOW)
-
-    def test_active_flow_survives_a_new_one_that_is_refused(self) -> None:
-        smaller = parse_flow(
-            SOURCE.replace("review:", "inspection:").replace("to: review}", "to: inspection}")
-        )
-        with self.assertRaisesRegex(ConfigError, "no request.review"):
-            activate(self.connection, smaller, [("request", "review")], NOW)
-        self.assertEqual(active_flow(self.connection), FLOW)
-
-    def test_changed_file_is_a_problem_until_activated(self) -> None:
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "flow.yaml"
-            for content, problem in (
-                (SOURCE, ""),
-                (SOURCE + "\n# edited\n", "changed; activate"),
-                ("[", "YAML"),
-            ):
-                path.write_text(content, encoding="utf-8")
-                fact = FlowFile(path, FLOW).collect(["flow/main/flow.problem"], NOW)["flow/main/flow.problem"]
-                self.assertIn(problem, str(fact.value))
-                self.assertEqual(bool(problem), bool(fact.value))
 
 
 if __name__ == "__main__":

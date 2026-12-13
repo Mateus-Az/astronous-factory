@@ -185,14 +185,3 @@ def required_facts(flow: Flow, subject: Subject) -> frozenset[str]:
         if rule.do in PLACED
     }
     return frozenset(subject_facts(flow, subject)) | offers
-
-
-def required_limits(facts: Mapping[str, Fact]) -> frozenset[str]:
-    """Return the limits to collect once the offers are known."""
-    resources: set[str] = set()
-    for key, fact in facts.items():
-        if key.startswith(f"{OFFERS}/") and isinstance(fact.value, list):
-            for offer in fact.value:
-                uses = offer.get("uses") if isinstance(offer, Mapping) else None
-                resources |= set(uses) if isinstance(uses, Mapping) else set()
-    return frozenset(shared_key(LIMIT, resource) for resource in resources)

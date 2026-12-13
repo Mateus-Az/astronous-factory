@@ -4,19 +4,12 @@ import json
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from astronous.engine.actions import Action, ActionKind
 from astronous.engine.facts import Fact, FactStatus
 from astronous.engine.subjects import State, Subject, Work, WorkStatus
 
 
 def encode(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=_plain)
-
-
-def decode_action(text: str) -> Action:
-    values = json.loads(text)
-    tuples = {name: tuple(values[name]) for name in ("wake_on", "facts")}
-    return Action(**{**values, **tuples, "kind": ActionKind(values["kind"])})
 
 
 def decode_facts(text: str) -> dict[str, Fact]:

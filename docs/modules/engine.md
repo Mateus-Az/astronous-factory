@@ -37,49 +37,28 @@ Operators: `==  "!="  <  ">"  in  absent`, joined by "and"; "or" is a second rul
 `check_flow` refuses a contradictory flow, naming the stage and the rule: among others a repeated key, a stage from which no ended
 stage can be reached, a move to the same stage, and a rule, `always` included, that leaves the escalation stage without a person's answer.
 `check_moves(flow, settings)` compares the flow with the moves `engine.state` allows.
-A changed file does nothing until a person activates it (`activation.activate`); meanwhile `flow.problem` alerts once.
+A changed file does nothing until a person activates it (`astronous activate`); meanwhile `flow.problem` alerts once.
 
 ## Running it
 
+The engine only decides. The coordinator is the one that runs it: `coordinator/cycle.py` collects the facts and calls `decide`,
+`ledger.py` stores the record, the moves and the orders in one transaction, and `replay.py` decides again from what was stored.
+
 ```python
-journal = SqliteJournal(connection, active=frozenset())  # observe: decides and records, performs nothing
-runner = Runner(flow, journal, Ports(subjects, collectors, executors, movers, mask), system_clock)
-runner.cycle()                       # settle, collect, decide, record, perform
-runner.report(outcome)               # a worker finished; False when the order is no longer open
-runner.changed(["request/r-1/gate.result"]); runner.wake(["request/r-2"]); runner.renew("machine-a", lease_until)
+flow = load_flow(DEFAULT_FLOW)                    # ConfigError names the stage and the rule
+keys = required_facts(flow, subject)              # what to collect before deciding
+actions = decide(flow, State((subject,)), facts, now)
 ```
 
-- **Ports** (`ports.py`): `SubjectSource` loads subjects, a `Collector` reads facts, an `Executor` makes one kind of action true.
-  `find` answers whether it already happened. `perform` raises an `AstronousError` only when nothing happened. Work that goes on
-  returns `started` with its lease. An outcome names in `touched` the other subjects it changed, such as the members of a batch.
 - **Facts.** Keys are `<kind>/<id>/<fact>`, `offers/<job>/<profile>` (a list of `{id, machine, account, uses}`, best first) and
   `limit/<resource>`. `basis` is the commit, `r<round>`, `e<entry>`, a work key or an episode id; `evidence` names a verdict file.
-- **Never two agents.** An order has a unique key, is written before it is performed, and holds its slot until it ends. After a crash
-  each unconfirmed order goes to `find` first. A lost worker is replaced only after its lease plus `lease_grace`, and a late answer
-  with the old key is refused. An order that waited is dropped if its subject moved or somebody asked to stop it meanwhile.
-- **Never on old proof.** A merge, a clean-up or the end of a lost worker that was interrupted is not repeated from the record: the
-  rule is read again, with the approval, the base, the owner and the lease of now.
-- **Messages are insisted on.** A question, notice, alert or stop that fails is tried again every `retry_first` until it is delivered.
-- **The clock may be set back.** Waits are looked at again, and facts and failures dated far ahead do not hold anything. A lease keeps
-  its date, so a lost worker is noticed later, never earlier.
-- **Activate by steps.** Each kind in `active` really happens; the others are only recorded. A good order: `alert`, `notify`, `move`,
-  `clean_up`, `stop_work` and `run`, `start_agent`, `create_batch` and `ask_person`, `merge`.
-- **Explain.** `history.explain(connection, "request/r-1")` lists rules, reasons, facts and outcomes.
-  `history.replay(connection, cycle)` decides again from the record, with the flow it used, and compares the bytes.
-
-`RequestMover` moves requests through `state.tracker`; a move about an older commit or stay is `stale` and changes nothing.
-
-## Cost
-
-A cycle looks only at subjects that are due: a changed fact wakes its readers, and a free place wakes the first candidates, a few per
-cycle until somebody takes it. A heartbeat is one write per machine. A cycle that brings nothing new writes nothing.
+- **Records.** `records.encode` gives the same bytes for the same values, and `decode_state` and `decode_facts` read them back, so a
+  stored decision can be repeated and compared.
+- **When to look again.** `schedule.Schedule` keeps who is due: a changed fact wakes its readers, a time wakes its waits. A cycle looks only
+  at subjects that are due, so its cost follows what changed and not the total.
 
 ## Limits
 
-- The runner uses one thread and one flow. Hold an exclusive lock on the home while it exists; the runner does not take it,
-  and two runners on one database can launch the same order twice.
-- Batches and watched things need a `SubjectSource` and a mover from outside; only requests have theirs here.
 - The default times, 40 moves and 500 subjects per cycle are starting values to calibrate in observe mode.
 - Areas match by exact name: `ui` does not block `ui/menu`.
-- The journal is never pruned.
 - A machine that sleeps past its lease may wake with an old agent for a moment; its answer is still refused.

@@ -29,7 +29,7 @@ def decide(flow: Flow, state: State, facts: Mapping[str, Fact], now: float) -> l
     Args:
         flow: A flow that passed `check_flow`.
         state: The subjects due now, and what the open work of all subjects reserves.
-        facts: What was collected for `required_facts` and `required_limits`. A missing key counts as unknown.
+        facts: What was collected for `required_facts`, and the limits behind its offers. A missing key counts as unknown.
         now: Seconds since the epoch.
     """
     capacity = Capacity(flow.facts[LIMIT], state.reserved, facts, now)

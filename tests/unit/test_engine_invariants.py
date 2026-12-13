@@ -3,18 +3,17 @@
 import random
 import unittest
 from collections import UserDict
-from unittest.mock import patch
 
 from astronous.common.errors import ConfigError
 from astronous.engine.actions import ActionKind
 from astronous.engine.decide import decide
 from astronous.engine.facts import Fact, FactStatus
+from astronous.engine.flow import WATCHING
 from astronous.engine.flow_checks import check_flow
 from astronous.engine.flow_parser import parse_flow
-from astronous.engine.history import replay
-from astronous.engine.state.transitions import Order
-from astronous.engine.subjects import State
-from tests.unit.engine_world import FLOW, NOW, Batch, World
+from astronous.engine.records import decode_facts, decode_state, encode
+from astronous.engine.subjects import State, Subject
+from tests.unit.engine_world import FLOW, NOW
 from tests.unit.test_engine_decide import (
     COMMIT,
     OTHER_COMMIT,
@@ -171,88 +170,18 @@ class DecisionTest(unittest.TestCase):
         (action,) = decide(flow, State((request,)), facts_about(request), NOW)
         self.assertEqual(action.check_at, NOW + flow.limits.retry_max)
 
-
-class RecoveryTest(unittest.TestCase):
-    def setUp(self) -> None:
-        self.world = World()
-        self.addCleanup(self.world.connection.close)
-
-    def interrupt_merge(self) -> None:
-        self.world.batches["b"] = Batch("b", (), stage="merge", commit=COMMIT)
-        self.world.know("batch/b/approval.answer", "approve", COMMIT)
-        self.world.know("batch/b/base.current", True, COMMIT)
-        self.world.failures = [KeyboardInterrupt()]  # type: ignore[list-item]
-        with self.assertRaises(KeyboardInterrupt):
-            self.world.runner().cycle()
-
-    def test_unlaunched_merge_rechecks_approval(self) -> None:
-        self.interrupt_merge()
-        self.world.batches["b"].commit = OTHER_COMMIT
-        self.world.know("batch/b/base.current", True, OTHER_COMMIT)
-        self.world.runner().cycle()
-        self.assertNotIn("B19", self.world.rules())
-
-    def test_unlaunched_merge_waits_for_unknown_base(self) -> None:
-        self.interrupt_merge()
-        self.world.facts["batch/b/base.current"] = UNKNOWN
-        self.world.runner().cycle()
-        self.assertNotIn("B19", self.world.rules())
-
-    def test_interrupted_cleanup_requires_current_proof(self) -> None:
-        self.world.add_request("r-1")
-        self.world.move("r-1", Order("cancelled", "cancelled by owner"))
-        self.world.know("request/r-1/leftovers.proven", 1)
-        self.world.failures = [KeyboardInterrupt()]  # type: ignore[list-item]
-        with self.assertRaises(KeyboardInterrupt):
-            self.world.runner().cycle()
-        self.world.facts["request/r-1/leftovers.proven"] = UNKNOWN
-        self.world.runner().cycle()
-        self.assertNotIn("R27", self.world.rules())
-
-    def test_startup_order_does_not_select_the_only_free_place(self) -> None:
-        def start(names: list[str]) -> str:
-            world = World()
-            self.addCleanup(world.connection.close)
-            world.offer_places("builder", limit=1)
-            for name in names:
-                world.add_request(name)
-            world.runner().cycle()
-            return world.starts("builder")[0].subject
-
-        names = [f"item-{i:04}" for i in range(FLOW.limits.subjects_per_cycle + 1)]
-        self.assertEqual(start(names), start(names[::-1]))
-
-    def test_older_heartbeat_cannot_shorten_a_lease(self) -> None:
-        self.world.add_request("r-1")
-        runner = self.world.runner()
-        runner.cycle()
-        runner.renew("machine-a", NOW + 5000)
-        runner.renew("machine-a", NOW + 600)
-        self.world.now = NOW + 700
-        actions = runner.cycle()
-        self.assertNotIn(ActionKind.CLOSE_WORK, [action.kind for action in actions])
-
-    def test_recovered_close_cannot_discard_a_renewed_worker(self) -> None:
-        self.world.add_request("r-1")
-        runner = self.world.runner()
-        runner.cycle()
-        self.world.now += 700
-        with (
-            patch.object(runner, "_perform", side_effect=KeyboardInterrupt),
-            self.assertRaises(KeyboardInterrupt),
-        ):
-            runner.cycle()
-        restarted = self.world.runner()
-        restarted.renew("machine-a", self.world.now + 600)
-        restarted.cycle()
-        self.world.now += 60
-        restarted.cycle()
-        self.assertEqual(len(self.world.starts("builder")), 1)
-
-    def test_replay_ignores_mapping_key_order_in_list_facts(self) -> None:
-        self.world.know("repository/web-shop/collision.open", [{"right": "b", "left": "a"}], "episode")
-        self.world.runner().cycle()
-        self.assertTrue(replay(self.world.connection, 1).matches)
+    def test_record_of_a_decision_gives_the_same_actions_for_any_key_order(self) -> None:
+        item = Subject("repository", "web-shop", WATCHING)
+        fact = Fact([{"right": "b", "left": "a"}], observed_at=NOW, basis="episode")
+        facts = {
+            f"{item.key}/batch_plan.ready": Fact([], observed_at=NOW),
+            f"{item.key}/collision.open": fact,
+        }
+        state = State((item,))
+        actions = decide(FLOW, state, facts, NOW)
+        self.assertIn("W4", [action.rule for action in actions])
+        again = decide(FLOW, decode_state(encode(state)), decode_facts(encode(facts)), NOW)
+        self.assertEqual(encode(again), encode(actions))
 
 
 if __name__ == "__main__":
