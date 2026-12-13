@@ -13,7 +13,8 @@ A request is accepted completely or refused completely. A refusal lists every er
 2. Each slice has an estimate from 1 to `max_minutes` and at most `max_files` expected files.
 3. Keys and ids are unique, ids are not in the queue, `after` names a slice or a queued task, and there is no cycle.
 4. `expand_contract` needs one `expand` slice, one or more `migrate` slices that depend on it, and one `contract` slice that
-   depends on all of them.
+   depends on all of them. Validation indexes the contraction's dependencies once and reports missing migrations
+   in request order.
 5. A `parent` must be queued and not in a locked state. A slice waits for running tasks whose areas overlap its own.
 
 Ready slices keep the order of the request, so the same facts always give the same plan. Each text ends with one

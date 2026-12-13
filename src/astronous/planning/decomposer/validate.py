@@ -91,10 +91,11 @@ def _three_step_errors(slices: Sequence[Mapping[str, Any]], keys: list[str]) -> 
         ]
     after = {key: slice_after(raw) for key, raw in zip(keys, slices, strict=True)}
     expand, contract = by_phase["expand"][0], by_phase["contract"][0]
+    required = set(after[contract])
     for key in by_phase["migrate"]:
         if expand not in after[key]:
             errors.append(f"{key}: a migrate slice must depend on the expansion {expand}")
-        if key not in after[contract]:
+        if key not in required:
             errors.append(f"{contract}: the contraction must depend on every migration; {key} is missing")
     return errors
 
