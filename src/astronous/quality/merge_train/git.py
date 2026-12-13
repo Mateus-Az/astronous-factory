@@ -11,6 +11,9 @@ from astronous.quality.merge_train.errors import InfrastructureError
 
 TIMEOUT_S = 600
 _TARGET_REF = "refs/merge-train/target"
+# An agent can write to the settings of the clone, and both of these name programs that Git starts.
+_NO_WATCHER = ("-c", "core.fsmonitor=false")
+_NO_HOOKS = ("-c", "core.hooksPath=/dev/null")
 # The user's Git configuration may add each of these to every match, and then no two are equal.
 _BARE_MATCHES = ("--no-line-number", "--no-column", "--no-color", "--no-heading", "--no-break")
 
@@ -180,9 +183,11 @@ class Repository:
     def _start_raw(
         self, arguments: Sequence[str], stdin: bytes, environment: Mapping[str, str] | None = None
     ) -> subprocess.CompletedProcess[bytes]:
+        # Only a push keeps its hooks: some projects upload large files there.
+        settings = _NO_WATCHER if arguments[0] == "push" else (*_NO_WATCHER, *_NO_HOOKS)
         try:
             return subprocess.run(
-                ["git", "-C", str(self._path), *arguments],
+                ["git", *settings, "-C", str(self._path), *arguments],
                 input=stdin,
                 capture_output=True,
                 timeout=TIMEOUT_S,

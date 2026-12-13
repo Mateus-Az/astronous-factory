@@ -78,6 +78,20 @@ class LaneTest(ShopTest):
         self.assertEqual(self.shop.train().assemble().code, ExitCode.DONE)
         self.assertFalse((lane / "fixture").exists())
 
+    def test_hook_and_watcher_of_the_clone_never_run_in_the_lane(self) -> None:
+        programs, trace = self.shop.root / "programs", self.shop.root / "ran"
+        programs.mkdir()
+        for name in ("post-checkout", "watch"):
+            (programs / name).write_text(f"#!/bin/sh\ntouch {trace}\nexit 1\n")
+            (programs / name).chmod(0o755)
+        self.shop.deliver("a")
+        self.shop.git("config", "core.hooksPath", str(programs))
+        self.shop.git("config", "core.fsmonitor", str(programs / "watch"))
+        trace.unlink(missing_ok=True)
+        repository = Repository(self.shop.root / "clone", "origin", "main")
+        repository.check_out(self.shop.root / "lane", "main")
+        self.assertFalse(trace.exists())
+
     def test_submodule_moved_by_the_build_does_not_block_the_lane(self) -> None:
         self.shop.git("update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},library")
         self.shop.git("commit", "-q", "-m", "library")

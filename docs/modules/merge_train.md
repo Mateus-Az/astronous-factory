@@ -48,6 +48,7 @@ Call `assemble` once per lane. In Python: `MergeTrain(settings, state_dir, candi
 
 - Needs Git 2.38 or later, one clone per project, and a worktree per lane that nobody else uses.
 - Rejecting or withdrawing a batch invalidates the one stacked on it, which is stacked and tested again.
+- Hooks of the clone run only on the push; what a checkout hook prepared belongs in the runner.
 - The runner starts in the directory of the caller: give its files by absolute path. If the train itself is killed, a runner it
   started keeps working in the lane; stop it before running `assemble` again.
 - Approval names a batch, not a commit: read `status` right before approving. Run logs stay until you remove them.
