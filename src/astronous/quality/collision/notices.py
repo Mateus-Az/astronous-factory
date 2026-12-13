@@ -75,7 +75,12 @@ def _text(collisions: list[Collision]) -> str:
     lines = []
     for collision in collisions[:_LISTED_COLLISIONS]:
         lines.append(collision.summary)
-        lines += [f"  {side}: {text[:_EVIDENCE_LENGTH]}" for side, text in collision.evidence.items()]
+        lines += [f"  {side}: {_cut(text)}" for side, text in collision.evidence.items()]
     if hidden := len(collisions) - _LISTED_COLLISIONS:
         lines += [f"and {hidden} more in the same file"] if hidden > 0 else []
     return "\n".join([*lines, collisions[0].advice])
+
+
+def _cut(text: str) -> str:
+    """Cut by bytes, the unit in which `messaging` limits a text."""
+    return text.encode()[:_EVIDENCE_LENGTH].decode(errors="ignore")

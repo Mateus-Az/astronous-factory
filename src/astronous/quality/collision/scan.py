@@ -112,7 +112,7 @@ class _Scan:
             except _READ_FAILURES:
                 touched.add(name)  # reading it again reports why
                 continue
-            if moved and not moved.isdisjoint(record.files):
+            if moved and not {printable(path) for path in moved}.isdisjoint(record.files):
                 touched.add(name)
             kept[name] = BranchRecord(record.repository, base, record.files)
         return touched
@@ -161,7 +161,9 @@ class _Scan:
         try:
             if ours.repository is theirs.repository:
                 self._compare(ours, theirs)
-            elif theirs.repository.contains(ours.fork_points[0]):
+            elif theirs.repository.contains(ours.fork_points[0]) or ours.repository.contains(
+                theirs.fork_points[0]
+            ):
                 raise UnreadableBranchError(
                     "the branches are in separate clones of one project; fetch both into one repository "
                     "and list them by `ref`"

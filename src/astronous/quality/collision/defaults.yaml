@@ -13,12 +13,13 @@ max_file_bytes: 2000000          # larger files are compared by position only
 max_line_length: 1000            # so are files with a longer line: they are generated
 git_timeout_seconds: 120
 
-# Files where every branch adds entries and the merge keeps both additions. Two branches adding different entries
+# Files where every branch adds entries and the merge keeps both additions; keep it equal to `union_files` of merge_train,
+# or a branch leaves a batch with a conflict nobody was warned about. Two branches adding different entries
 # is normal; adding the same entry is not. The first group of `entry` names the entry.
 append_only:
   - files: [CHANGELOG.md, THIRD_PARTY_NOTICES.md]
     entry: '^\s*[-*]\s+(\S.*?)\s*$'
-  - files: ['requirements*.txt', '*.lst']
+  - files: ['requirements*.txt']
     entry: '^\s*([\w.-]+)'
 
 # How to find functions and comments. `blocks` is `braces` or `indent`. Other files are compared by line distance.

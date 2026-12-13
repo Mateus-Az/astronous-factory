@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import tempfile
+import time
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -15,8 +16,10 @@ from astronous.common.errors import ConfigError, StateError
 from astronous.quality import collision
 from astronous.quality.collision.compare import Classifier, SharedFile
 from astronous.quality.collision.git import Git
-from astronous.quality.collision.model import Branch, Report
-from astronous.quality.collision.pieces import Line, Piece
+from astronous.quality.collision.model import Branch, Report, Unchecked
+from astronous.quality.collision.notices import Notice
+from astronous.quality.collision.pieces import Line, Piece, PieceIndex
+from astronous.quality.collision.repository import _parse_hunks
 from astronous.quality.collision.source import read_source
 from astronous.quality.collision.symbols import LineReader
 
@@ -231,6 +234,44 @@ class BranchPairTest(RepositoryTest):
         found = {(item.path, item.kind) for item in self.scan().collisions}
         self.assertEqual(found, {("new.hpp", "git_conflict"), ("image.bin", "git_conflict")})
 
+    def test_blank_line_edit_that_conflicts_in_git_is_reported(self) -> None:
+        self.edit(self.a, "}\n\nPanel::Panel", "}\nPanel::Panel")
+        self.edit(self.b, "}\n\nPanel::Panel", "}\nint marker = 1;\nPanel::Panel")
+        self.assertEqual(self.kinds(self.scan()), ["git_conflict"])
+
+    def test_uncommitted_file_starting_with_quote_is_hashed_literally(self) -> None:
+        self.write(self.a, '"bad.txt', "one\n")
+        self.write(self.b, '"bad.txt', "two\n")
+        self.write(self.a, "other", "unrelated\n")
+        self.write(self.a, '"other"', "alpha\n")
+        self.write(self.b, '"other"', "alpha\n")
+        report = self.scan()
+        self.assertEqual(report.unchecked, ())
+        self.assertEqual(
+            {(item.path, item.kind) for item in report.collisions}, {('"bad.txt', "git_conflict")}
+        )
+
+    def test_typechange_diff_headers_are_not_parsed_as_code_lines(self) -> None:
+        diff_lines = [
+            "diff --git a/foo.py b/foo.py",
+            "deleted file mode 100644",
+            "--- a/foo.py",
+            "+++ /dev/null",
+            "@@ -1,2 +0,0 @@",
+            "-x = 1",
+            "-y = 2",
+            "diff --git a/foo.py b/foo.py",
+            "new file mode 120000",
+            "--- /dev/null",
+            "+++ b/foo.py",
+            "@@ -0,0 +1 @@",
+            "+target.py",
+        ]
+        hunks = _parse_hunks(diff_lines)
+        self.assertEqual(hunks[0].removed, ("x = 1", "y = 2"))
+        self.assertEqual(hunks[0].added, ())
+        self.assertEqual(hunks[1].added, ("target.py",))
+
 
 class FleetTest(RepositoryTest):
     def test_change_already_in_the_base_collides_with_a_live_branch(self) -> None:
@@ -273,6 +314,17 @@ class FleetTest(RepositoryTest):
         self.assertIn("separate clones", item.reason)
         again = self.scan("a", "clone", changed=(), previous=self.scan("a", "clone"))
         self.assertEqual(again.unchecked, (item,))
+
+    def test_separate_clones_are_unchecked_regardless_of_branch_name_order(self) -> None:
+        git(self.root, "clone", "-q", str(self.main), str(self.root / "older"))
+        self.edit(self.main, "row 1\n", "base moved\n", GUIDE)
+        self.commit(self.main)
+        ahead = self.add_branch("ahead")
+        self.edit(ahead, "step(7);", "step(70);")
+        self.edit(self.root / "older", "step(7);", "step(71);")
+        report = self.scan("ahead", "older", settings=replace(SETTINGS, compare_with_base=False))
+        self.assertEqual(len(report.unchecked), 1)
+        self.assertIn("separate clones", report.unchecked[0].reason)
 
     def test_branch_can_be_a_reference_without_a_worktree(self) -> None:
         self.make_opposite_changes()
@@ -350,6 +402,19 @@ class IncrementalScanTest(RepositoryTest):
         self.full, expected = broken, self.full
         self.assertEqual(self.scan_changed()[0], expected)
 
+    def test_incremental_scan_sees_base_change_to_non_utf8_path(self) -> None:
+        odd = os.fsdecode(b"docs/caf\xe9.txt")
+        self.write(self.main, odd, "row 1\nrow 2\n")
+        self.commit(self.main)
+        branch = self.add_branch("odd")
+        self.write(branch, odd, "row 1\nbranch\n")
+        first = self.scan("odd")
+        self.assertEqual(first.collisions, ())
+        self.write(self.main, odd, "row 1\nbase\n")
+        self.commit(self.main)
+        updated = self.scan("odd", changed=(), previous=first)
+        self.assertEqual(self.kinds(updated), ["git_conflict"])
+
 
 class ClassifierTest(unittest.TestCase):
     """Rules that need no repository."""
@@ -377,6 +442,12 @@ class ClassifierTest(unittest.TestCase):
     def test_rewritten_line_in_an_append_only_file_is_still_a_conflict(self) -> None:
         pieces = self.piece(5, "- one", removed="- old"), self.piece(5, "- two", removed="- old")
         self.assertEqual(self.classify(*pieces, path=CHANGELOG, conflict=True), ["git_conflict"])
+
+    def test_nearest_piece_finds_overlapping_wide_earlier_piece(self) -> None:
+        wide = Piece("", (Line("old", "old"),), (), (1, 100), 0, 100)
+        small = Piece("", (), (Line("x", "x"),), (20, 20), 20, 20)
+        target = Piece("", (), (Line("y", "y"),), (80, 80), 80, 80)
+        self.assertEqual(PieceIndex.of((wide, small)).nearest(target), wide)
 
 
 class SourceTest(unittest.TestCase):
@@ -421,6 +492,13 @@ class SourceTest(unittest.TestCase):
         )
         self.assertEqual(source.code[:5], ('run("s");', "", "", 'call("");', ""))
 
+    def test_unclosed_raw_strings_are_scanned_in_linear_time(self) -> None:
+        text = ('R"(' * 300 + "\n") * 160 + "int x = 1;\n"
+        started = time.process_time()
+        source = read_source(text, "x.cpp", SETTINGS)
+        self.assertLess(time.process_time() - started, 0.2)
+        self.assertEqual(source.code[-2], "int x = 1;")
+
 
 class LineReaderTest(unittest.TestCase):
     def test_lines_that_switch_a_name_off(self) -> None:
@@ -448,6 +526,15 @@ class LineReaderTest(unittest.TestCase):
         reader = LineReader(SETTINGS.symbols)
         self.assertEqual(reader.used("view.items.append(total)"), {"items", "total"})
         self.assertEqual(reader.used("[[nodiscard]] bool ready() const;"), {"ready"})
+        self.assertEqual(reader.used("std::move(ok)"), set())
+
+    def test_branch_that_already_handles_both_sides_of_a_flag_is_not_opposed(self) -> None:
+        reader = LineReader(SETTINGS.symbols)
+        first = LineChanges(added=("if (!view.compact) light(2);",), removed=())
+        second = LineChanges(
+            added=("if (view.compact) light(1);", "if (!view.compact) light(0);"), removed=()
+        )
+        self.assertIsNone(find_opposition(first, second, reader))
 
 
 class NoticesTest(RepositoryTest):
@@ -480,6 +567,18 @@ class NoticesTest(RepositoryTest):
         self.edit(self.a, "    step(2);", "    light(2);\n    step(2);")
         self.edit(self.b, "    step(30);", "    sound(3);\n    step(30);")
         self.assertEqual(self.plan().send, ())
+
+    def test_unchecked_base_comparison_does_not_block_other_branches_notices(self) -> None:
+        delivered = (
+            Notice("collision:a+base:f.cpp", ("a",), ("a", "base"), True, "old", frozenset({"k1"})),
+            Notice("collision:b+base:f.cpp", ("b",), ("b", "base"), True, "old", frozenset({"k2"})),
+        )
+        report = Report(
+            collisions=(),
+            unchecked=(Unchecked(("b", "base"), "merge-base failed"),),
+        )
+        plan = collision.plan_notices(report, delivered, SETTINGS.notice_severity)
+        self.assertEqual([item.topic for item in plan.close], ["collision:a+base:f.cpp"])
 
 
 class SettingsTest(unittest.TestCase):

@@ -62,8 +62,8 @@ class Classifier:
 
     def may_conflict(self, file: SharedFile) -> bool:
         """Tell whether simulating the merge can add anything; most shared files are edited far apart."""
-        if file.opaque:
-            return True
+        if file.opaque or not file.first or not file.second:
+            return True  # a side that only changed blank lines still conflicts in Git when the other touches them
         close = self._pairs_in_conflict_range(file)
         if self._settings.append_only_rule(file.path):
             return any(piece.removed or other.removed for piece, other in close)
@@ -81,11 +81,14 @@ class Classifier:
             whole = _Place(file, "", (), ())
             return [_collision(model.GIT_CONFLICT, whole)] if git_conflict else []
         if not file.first or not file.second:
-            return []
+            whole = _Place(file, "", (), ())
+            return [_collision(model.GIT_CONFLICT, whole)] if git_conflict else []
         if rule := self._settings.append_only_rule(file.path):
             return self._classify_list(file, rule.entry, git_conflict)
         found = [self._classify_place(place, git_conflict) for place in self._places(file, git_conflict)]
         apart = _Place(file, "", file.first, file.second)
+        if not any(piece.changes_code for piece in (*file.first, *file.second)):
+            return [collision for collision in found if collision]  # comments alone raise no warning
         return [collision for collision in found if collision] or [_collision(model.SAME_FILE, apart)]
 
     def _places(self, file: SharedFile, git_conflict: bool) -> list[_Place]:

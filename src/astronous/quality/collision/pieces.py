@@ -64,8 +64,9 @@ class PieceIndex:
         return tuple(other for other in self.pieces[first:last] if piece.distance(other) <= lines)
 
     def nearest(self, piece: Piece) -> Piece:
-        position = bisect_left(self._starts, piece.start)
-        around = self.pieces[max(0, position - 1) : position + 1]
+        first = bisect_left(self._starts, piece.start - self._longest)
+        last = bisect_right(self._starts, piece.end)
+        around = self.pieces[max(0, first - 1) : last + 1]
         return min(around, key=piece.distance)
 
 

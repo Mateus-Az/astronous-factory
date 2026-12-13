@@ -58,7 +58,7 @@ def read_source(text: str, path: str, settings: Settings) -> Source:
 def _without_text(text: str, language: Language) -> str:
     """Drop comments and reduce literals to `""` or `"s"`, keeping every line break so numbers stay valid."""
     pattern = re.compile(
-        rf'(?P<block>/\*)|(?P<comment>{re.escape(language.line_comment)}.*)|\bR"(?P<tag>\w*)\([\s\S]*?\)(?P=tag)"'
+        rf'(?P<block>/\*)|(?P<comment>{re.escape(language.line_comment)}.*)|(?P<raw>\bR"(?P<tag>\w*)\()'
         r"|\"\"\"[\s\S]*?\"\"\"|'''[\s\S]*?'''|\"(?:\\.|[^\"\\\n])*\"|`(?:\\.|[^`\\])*`"
         # A quote after a digit, `<` or `&` is a digit separator or a lifetime, not the start of a literal.
         r"|(?<![0-9A-Fa-f<&])'(?:\\.|[^'\\\n])*'"
@@ -67,12 +67,22 @@ def _without_text(text: str, language: Language) -> str:
     kept: list[str] = []
     position = copied = 0
     last_close = text.rfind("*/")
+    unclosed: set[str] = (
+        set()
+    )  # Closers known to be absent after this point; searching again would be quadratic.
     while match := pattern.search(text, position):
         start, position = match.span()
         if match["block"]:
             if last_close < position:
                 continue
             position = text.index("*/", position) + 2
+        elif match["raw"]:
+            closer = f'){match["tag"]}"'
+            end = -1 if closer in unclosed else text.find(closer, position)
+            if end < 0:
+                unclosed.add(closer)
+                continue
+            position = end + len(closer)
         kept += [text[copied:start], _reduced(text[start:position], bool(match["block"] or match["comment"]))]
         copied = position
     return "".join([*kept, text[copied:]])

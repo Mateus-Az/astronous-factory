@@ -99,11 +99,15 @@ class Repository:
 
 def _parse_hunks(lines: Sequence[str]) -> tuple[Hunk, ...]:
     hunks: list[tuple[int, list[str], int, list[str]]] = []
+    inside = False  # Header lines of a file section are not code, even when they start with `-` or `+`.
     for line in lines:
-        if match := _HUNK.match(line):
+        if line.startswith("diff --git "):
+            inside = False
+        elif match := _HUNK.match(line):
             hunks.append((int(match[1]), [], int(match[2]), []))
-        elif hunks and line[:1] == "-":
+            inside = True
+        elif inside and line[:1] == "-":
             hunks[-1][1].append(line[1:])
-        elif hunks and line[:1] == "+":
+        elif inside and line[:1] == "+":
             hunks[-1][3].append(line[1:])
     return tuple(Hunk(old, tuple(removed), new, tuple(added)) for old, removed, new, added in hunks)
