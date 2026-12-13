@@ -1,0 +1,114 @@
+# Packaged defaults. Override any key in $ASTRONOUS_HOME/config/secrets_gate.yaml.
+# Lists replace the default list; `rules` merge by name; `disabled_rules` removes rules by name.
+base_ref: origin/main
+max_file_mb: 2
+binary_probe_bytes: 4096
+waiver_max_days: 90
+# Shortest value taken for a credential after a name such as `token =`; logs use the lower one
+# because a short value printed in a log is still a leak.
+min_literal_length: 16
+min_literal_length_in_logs: 6
+skip_directories: [.git, node_modules, __pycache__, build, .cache, .venv, dist]
+
+placeholder_pattern: 'your[_-]|example|sample|placeholder|changeme|dummy|fake|redacted|x{4,}|\*{4,}|<[^>]*>|\bTODO\b'
+environment_read_pattern: 'os\.environ|getenv|process\.env|\$\{?\w|%\w+%'
+reserved_email_domains: [example.com, example.org, example.net, localhost]
+# Suffixes also cover retina image names, which look like an address.
+reserved_email_suffixes: [.local, .invalid, .test, .example, .png, .jpg, .gif, .svg, .webp]
+automated_email_names: [git, noreply, no-reply]
+
+sensitive_file_patterns:
+  - '(?:^|/)\.env(?:\.[\w.-]+)?$'
+  - '(?:^|/)auth\.json$'
+  - '(?:^|/)\.credentials\.json$'
+  - '(?:^|/)credentials[\w.-]*\.json$'
+  - '(?:^|/)service-account[\w.-]*\.json$'
+  - '(?:^|/)id_(?:rsa|ed25519|ecdsa)$'
+  - '(?:^|/)\.npmrc$'
+  - '(?:^|/)\.aws/credentials$'
+  - '\.(?:pem|key|p12)$'
+template_file_patterns:
+  - '\.env\.(?:example|sample|template)$'
+# A backup suffix is removed before the name is judged, so `auth.json.bak-3` is as sensitive as `auth.json`.
+backup_suffix_pattern: '(?:\.bak[\w-]*|\.old|\.orig|~)$'
+
+actions:
+  secret: remove it from the file and from history, then rotate the credential
+  sensitive_file: do not version this file
+  personal_data: remove it or mask it
+
+# Order is priority when two matches overlap. `group` is the part of the match that is the value.
+# `needs` lists lowercase words one of which must be on the line; it keeps a large scan fast.
+rules:
+  - name: base64-attachment
+    category: secret
+    mask_only: true
+    pattern: 'data:[\w/+.-]+;base64,[A-Za-z0-9+/=]{200,}'
+    needs: [base64]
+  - name: private-key
+    category: secret
+    pattern: '-----BEGIN [A-Z ]*PRIVATE KEY-----'
+    needs: [private key]
+  - name: github-token
+    category: secret
+    pattern: '\bgh[pousr]_[A-Za-z0-9]{36,}|\bgithub_pa[t]_\w{22,}'
+    check: live_value
+    needs: [gh, github_pa]
+  - name: aws-access-key
+    category: secret
+    pattern: '\b(?:AKIA|ASIA)[0-9A-Z]{16}\b'
+    check: live_value
+    needs: [akia, asia]
+  - name: google-api-key
+    category: secret
+    pattern: '\bAIza[\w-]{35}\b'
+    check: live_value
+    needs: [aiza]
+  - name: sk-api-key
+    category: secret
+    pattern: '\bsk-(?:ant-|proj-)?[\w-]{32,}'
+    check: live_value
+    needs: [sk-]
+  - name: slack-token
+    category: secret
+    pattern: '\bxox[abprs]-[\w-]{20,}'
+    check: live_value
+    needs: [xox]
+  - name: huggingface-token
+    category: secret
+    pattern: '\bhf_[A-Za-z0-9]{30,}'
+    check: live_value
+    needs: [hf_]
+  - name: jwt
+    category: secret
+    pattern: '\beyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,}'
+    check: live_value
+    needs: [eyj]
+  - name: url-credential
+    category: secret
+    pattern: '\b[a-z][a-z0-9+.-]*://[^\s/:@''"]+:([^\s/@''"]+)@[^\s/''"]+'
+    group: 1
+    check: url_password
+    needs: ['://']
+  - name: bearer-token
+    category: secret
+    pattern: '\bBearer\s+([A-Za-z0-9._~+/=-]{16,})'
+    group: 1
+    check: literal_value
+    needs: [bearer]
+  - name: credential-assignment
+    category: secret
+    pattern: '(?i)(?:api[_-]?key|secret|token|passw(?:or)?d|bearer|private[_-]?key)[\w.-]*["'']?\s*[:=]\s*["'']?([A-Za-z0-9][A-Za-z0-9_\-+/=.~]*)'
+    group: 1
+    check: literal_value
+    needs: [api, secret, token, passw, bearer, private]
+  - name: email
+    category: personal_data
+    pattern: '[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}'
+    check: email_address
+    needs: ['@']
+  - name: phone-number
+    category: personal_data
+    pattern: '(?i)\b(?:tel|phone|mobile|cell|whatsapp)\w*\W{0,3}?(\+?\d{0,3}[\s.-]?\(?\d{2,3}\)?[\s.-]?\d{4,5}[\s.-]?\d{4})\b'
+    group: 1
+    needs: [tel, phone, mobile, cell, whatsapp]
