@@ -14,7 +14,11 @@ GIT_TIMEOUT_SECONDS = 60
 def _git(path: Path, *arguments: str) -> str | None:
     command = ["git", "--no-optional-locks", "-C", str(path), *arguments]
     # A variable such as GIT_DIR, set inside a hook, would answer about another repository.
-    environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    environment = {
+        name: value
+        for name, value in os.environ.items()
+        if not name.startswith("GIT_") or name.startswith("GIT_CONFIG")
+    }
     try:
         done = subprocess.run(
             command,

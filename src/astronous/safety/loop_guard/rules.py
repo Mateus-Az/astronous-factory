@@ -60,12 +60,14 @@ def evaluate(steps: Sequence[Step], memory: Memory, observation: Observation, co
 
 
 def _exists(observation: Observation) -> bool:
-    return observation.worktree is not None and observation.worktree.exists
+    return (
+        observation.worktree is not None and bool(observation.worktree.path) and observation.worktree.exists
+    )
 
 
-def _repeat_limit(first: Step, config: Config) -> int:
-    limit = config.read_repeat_limit if first.read_tool else config.repeat_limit
-    return limit * config.waiting_multiplier if first.waiting else limit
+def _repeat_limit(step: Step, config: Config) -> int:
+    limit = config.read_repeat_limit if step.read_tool else config.repeat_limit
+    return limit * config.waiting_multiplier if step.waiting else limit
 
 
 def _identical_run(window: Sequence[Step], indexes: list[int]) -> int:
@@ -82,24 +84,24 @@ def _identical_run(window: Sequence[Step], indexes: list[int]) -> int:
 def _repeat_signal(
     window: Sequence[Step], indexes: list[int], observation: Observation, config: Config
 ) -> Signal | None:
-    first, last = window[indexes[0]], window[indexes[-1]]
-    if first.writes or last.result is None:
+    last = window[indexes[-1]]
+    if last.writes or last.result is None:
         return None
     if any(step.writes for step in window[indexes[-1] + 1 :]):
         return None
-    if observation.next_call is not None and observation.next_call.call != first.call:
+    if observation.next_call is not None and observation.next_call.call != last.call:
         return None
-    limit, count = _repeat_limit(first, config), _identical_run(window, indexes)
+    limit, count = _repeat_limit(last, config), _identical_run(window, indexes)
     if count < limit:
         return None
     if observation.next_call is not None:
         action = Action.BLOCK
-    elif count >= limit + config.interrupt_margin and not first.waiting:
+    elif count >= limit + config.interrupt_margin and not last.waiting:
         action = Action.INTERRUPT
     else:
         action = Action.WARN
-    reason = f"the same call gave the same result {count} times: {first.label}"
-    return Signal(Kind.SAME_CALL, action, count, reason, call=first.call, result=last.result)
+    reason = f"the same call gave the same result {count} times: {last.label}"
+    return Signal(Kind.SAME_CALL, action, count, reason, call=last.call, result=last.result)
 
 
 def _same_call(window: Sequence[Step], observation: Observation, config: Config) -> list[Signal]:

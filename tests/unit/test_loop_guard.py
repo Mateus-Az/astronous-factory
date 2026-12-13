@@ -656,5 +656,20 @@ class CommandLineTest(unittest.TestCase):
         self.assertNotIn(TASK, json.loads(counts.read_text()))
 
 
+class ReviewRegressionTest(GuardTestCase):
+    def test_diff_signature_drives_no_change_without_a_worktree_path(self) -> None:
+        for number in range(16):
+            self.step(command=f"run {number}", result=f"out {number}")
+        verdict = self.guard.check(self.event(command="", diff_signature="sig-1"), worktree=None)
+        self.assertEqual((verdict.action, verdict.kind), (Action.WARN, Kind.NO_CHANGE))
+
+    def test_earlier_waiting_or_writing_step_does_not_disable_later_same_call_loop(self) -> None:
+        self.step(command="check-build", result="waiting in queue")
+        for _ in range(5):
+            self.step(command="check-build", result="identical failure output")
+        verdict = self.check()
+        self.assertEqual((Action.INTERRUPT, Kind.SAME_CALL), (verdict.action, verdict.kind))
+
+
 if __name__ == "__main__":
     unittest.main()

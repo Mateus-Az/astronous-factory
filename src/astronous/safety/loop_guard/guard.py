@@ -102,7 +102,7 @@ class LoopGuard:
 
     def _inspect(self, event: Event, worktree: Path | None) -> tuple[Worktree | None, str]:
         if worktree is None:
-            return None, ""
+            return (Worktree("", True, event.diff_signature), "") if event.diff_signature else (None, "")
         exists = worktree.is_dir()
         if event.diff_signature or not exists:
             return Worktree(str(worktree), exists, event.diff_signature), ""
