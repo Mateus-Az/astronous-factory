@@ -50,8 +50,27 @@ export function createQuality(container) {
 }
 
 export function createCost(container) {
-  return slowly("/api/cost", ({ report, activity }) => show(container,
+  return slowly("/api/cost", ({ report, activity }) => show(container, costReport(report),
+    section("Agents started", `in the last ${format.number(activity.decisions)} decisions`, activity.started.length ? table(["Role", numeric("Started")], activity.started.map((item) => [format.sentence(item.id.replace(":", ", ")), format.number(item.count)])) : empty("No agent started in this window."))));
+}
+
+function costReport(report) {
+  if (report?.source === "database") return tokenReport(report);
+  return [
     title("Cost", report ? `${format.money(report.total, report.currency)} since ${format.at(report.since)}${report.is_partial ? ", some usage has no price" : ""}` : "no price is known yet"),
     report ? h("div", { class: "columns" }, ["projects", "accounts", "models"].map((group) => section(format.sentence(group), null, report[group]?.length ? table([format.sentence(group).slice(0, -1), numeric("Cost"), numeric("Tokens"), ""], report[group].map((item) => [code(item.id), format.money(item.cost, report.currency), format.short(item.tokens), meter(item.cost, report.total)])) : missing(group)))) : missing("cost"),
-    section("Agents started", `in the last ${format.number(activity.decisions)} decisions`, activity.started.length ? table(["Role", numeric("Started")], activity.started.map((item) => [format.sentence(item.id.replace(":", ", ")), format.number(item.count)])) : empty("No agent started in this window."))));
+  ];
+}
+
+const tokens = (value) => (value == null ? "no reading" : format.short(value));
+
+// Without a usage summary no price is known, so this shows tokens only.
+function tokenReport(report) {
+  const lost = report.without_delivery, requests = report.requests;
+  return [
+    title("Cost", `${tokens(report.tokens)}${report.tokens == null ? "" : " tokens"} since ${format.at(report.since)}, no price is known; ${format.number(report.jobs_without_reading)} of ${format.number(report.jobs)} agent jobs have no reading`),
+    h("div", { class: "columns" }, ["providers", "accounts", "models", "roles"].map((group) => section(format.sentence(group), null, table([format.sentence(group).slice(0, -1), numeric("Tokens"), numeric("From cache"), ""], report[group].map((item) => [code(item.id), tokens(item.tokens), tokens(item.cache_read), meter(item.tokens ?? 0, report.tokens)]))))),
+    section("Without a delivery", "failed jobs and cancelled requests", h("p", {}, lost.share == null ? "no reading" : `${tokens(lost.tokens)} tokens, ${format.percent(lost.tokens, report.tokens)} of all; ${format.number(lost.failed_jobs)} failed jobs, ${format.number(lost.cancelled_requests)} cancelled requests`)),
+    section("Rounds per request", requests.count ? `${requests.mean_rounds} on average over ${format.number(requests.count)}` : null, requests.items.length ? table(["Request", numeric("Rounds"), numeric("Tokens")], requests.items.map((item) => [code(item.id), format.number(item.rounds), tokens(item.tokens)])) : empty("No request had an agent yet.")),
+  ];
 }

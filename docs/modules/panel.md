@@ -40,7 +40,7 @@ Keys: `1` to `5` open a screen, `/` searches, `j` and `k` move, `Enter` opens, `
 | Requests | Search and filters over all requests; path, decisions with rule, facts and reason, jobs, evidence |
 | Capacity | Machines, accounts with used share and forecast, every limit, fullest first |
 | Quality | Passed and returned checks in the recent decisions; reviewers, mutation and evaluation when reported |
-| Cost | Cost per project, account and model when reported; agents started |
+| Cost | Cost per project, account and model when reported, or else tokens per provider, account, model and role, rounds per request and the share without a delivery; agents started |
 
 Reviewers, mutation, evaluation, cost and the quota forecast come from optional `GET /v1/reports/<name>` routes. A
 coordinator without them answers 404 and the page says that it does not report them; it never shows zero instead.

@@ -28,7 +28,8 @@ The workers read the quota of each account when its adapter declares
 most room below its ceiling (`limits.week: 85%`). For `status` it also keeps a row each time the share or the quota cycle
 changes, for 14 days, and lets `forecast` tell the pace from the last 6 hours, where a share without a new row was held, or else,
 with the `length` of the window, from its average. This needs no file below: the
-logs, prices and the stores of this page serve the command and the panel.
+logs, prices and the stores of this page serve the command and the panel. Without them the cost page of the panel
+[counts the tokens in the database](coordinator.md), with no price.
 
 ## Configuration
 `$ASTRONOUS_HOME/config/usage.yaml` over `defaults.yaml` (next to the code). One source reads one log layout:
