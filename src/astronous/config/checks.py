@@ -222,8 +222,8 @@ def _warn_about_placeholders(root: Reader, parts: Parts, policy: Policy) -> None
         adapter = parts.adapters.get(name)
         if adapter is None:
             continue
-        start = str(adapter.settings.get("start", ""))
-        if lost := [f"{{{field}}}" for field in varies if f"{{{field}}}" not in start]:
+        given = f"{adapter.settings.get('start', '')} {adapter.settings.get('environment', '')}"
+        if lost := [f"{{{field}}}" for field in varies if f"{{{field}}}" not in given]:
             root.child("adapters").child(name).warn(
                 "start",
                 f"does not name {' and '.join(lost)}, so what the model policy decides there never reaches "

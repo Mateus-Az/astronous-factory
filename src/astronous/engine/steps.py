@@ -3,7 +3,7 @@
 Pure. Which rule applies is chosen in `decide`.
 """
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import replace
 
 from astronous.engine.actions import PLACED, RETRIED, Action, ActionKind
@@ -169,15 +169,12 @@ def _order_job(situation: Situation, rule: Rule, slot: str) -> Step:
         "session": next((work.session for work in tries if work.session), ""),
         "facts": situation.evidence(rule),
     }
-    note: JsonValue = ""
     if kind in PLACED:
         place = find_place(situation, rule, tries)
         if isinstance(place, Blocked):
             return place
         arguments |= place
-        offer = place["offer"]
-        note = offer.get("note", "") if isinstance(offer, Mapping) else ""
-    key, reason = job.key(situation, turn), "; ".join(filter(None, (situation.explain(rule), str(note))))
+    key, reason = job.key(situation, turn), situation.explain(rule)
     return (build_action(situation, rule, Order(ActionKind(kind), key, reason, rule.to, arguments)),)
 
 

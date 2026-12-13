@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Any
 
+from astronous.common.errors import ConfigError
 from astronous.config.model import Account, Project, Provider, Resources
 from astronous.coordinator.capacity import FACTORY, Fleet
 from astronous.coordinator.specs import find_gate
@@ -24,7 +25,7 @@ AGENT = "agent"
 OFFERS_KEPT = 10
 
 Offer = dict[str, Any]
-"""`id`, `machine`, `uses`, and for an agent `account`, `provider`, `model`, `effort` and `note`."""
+"""`id`, `machine`, `uses`, and for an agent `account`, `provider`, `model`, `effort` and `policy`."""
 
 Recent = Mapping[str, tuple[tuple[str, str, float], ...]]
 """Account to (project, role, minutes ago) of the work it did lately."""
@@ -51,7 +52,8 @@ class Choice:
     model: str
     effort: str
     accounts: tuple[str, ...]
-    note: str = ""
+    policy: str = ""
+    """What the policy decided, which is not always what runs."""
 
 
 @dataclass(frozen=True)
@@ -131,14 +133,18 @@ class Offers:
             project=task.project,
             account=task.account or None,
         )
-        decision = choose(request, self.policy, (), available)
+        try:
+            decision = choose(request, self.policy, (), available)
+        except ConfigError as error:
+            # Rules that leave no model are a reason to wait that a person can read and fix.
+            return (), str(error)
         provider = configuration.providers.get(decision.provider)
         if provider and decision.model in provider.models and decision.account:
             accounts = self._alternatives(task, decision.account, available[provider.name])
-            return (self._noted(decision, provider, decision.model, accounts),), ""
+            return (_choice(decision, provider, decision.model, accounts),), ""
         if decision.action != RUN and decision.rules:
             # A person fixed the provider for this kind of work; no other one may take it.
-            return (), f"{decision.reason}; {self._closed_accounts()}"
+            return (), "; ".join(filter(None, (decision.reason, self._closed_accounts())))
         return self._unlisted_choices(task, decision, available)
 
     def _unlisted_choices(
@@ -151,8 +157,6 @@ class Offers:
             name: [model for model in provider.models if not vetoes.is_vetoed(model)]
             for name, provider in self.fleet.configuration.providers.items()
         }
-        if not any(allowed.values()):
-            return (), f"the model policy forbids every configured model ({', '.join(decision.rules)})"
         providers = self.fleet.configuration.providers.values()
         choices = []
         for provider in sorted(providers, key=lambda item: (self.policy.provider_rank(item.name), item.name)):
@@ -160,23 +164,14 @@ class Offers:
             if open_accounts and allowed[provider.name]:
                 best = min(open_accounts, key=lambda account: (self._projected(account), account.name))
                 accounts = self._alternatives(task, best.name, available[provider.name])
-                choices.append(self._noted(decision, provider, allowed[provider.name][0], accounts))
+                choices.append(_choice(decision, provider, allowed[provider.name][0], accounts))
         own = [choice for choice in choices if choice.accounts == (task.account,)]
-        return tuple(own or choices), "" if choices else self._closed_accounts()
-
-    def _noted(self, decision: Decision, provider: Provider, model: str, accounts: tuple[str, ...]) -> Choice:
-        """Add what `why` shows: the decision of the policy and what the command receives of it."""
-        adapter = self.fleet.configuration.adapters.get(provider.adapter)
-        start = str(adapter.settings.get("start", "")) if adapter else ""
-        received = ", ".join(
-            f"{word} {value}" if f"{{{word}}}" in start else f"no {word}"
-            for word, value in (("model", model), ("effort", decision.effort))
-        )
-        note = (
-            f"policy decided {decision.provider} {decision.model} at {decision.effort} ({decision.origin}); "
-            f"the command of {provider.name} receives {received}"
-        )
-        return Choice(provider, model, decision.effort, accounts, note)
+        if choices:
+            return tuple(own or choices), ""
+        excluded = ", ".join(sorted(name for name, models in allowed.items() if not models))
+        veto = f"the model policy forbids every model of {excluded} ({', '.join(decision.rules)})"
+        reasons = (veto if excluded else "", self._closed_accounts())
+        return (), "; ".join(filter(None, reasons)) or "no configured provider has an account"
 
     def _alternatives(self, task: Task, first: str, accounts: Iterable[PolicyAccount]) -> tuple[str, ...]:
         """Return the chosen account and, unless the task belongs to it, the others by projected use."""
@@ -209,9 +204,10 @@ class Offers:
         )
 
     def _closed_accounts(self) -> str:
+        """Name the accounts that take no work, or return an empty text when all of them are open."""
         names = sorted(self.fleet.configuration.accounts)
-        reasons = [f"{name}: {self.fleet.account_obstacle(name)}" for name in names]
-        return f"no account takes work ({'; '.join(reasons)})"
+        reasons = [f"{name}: {why}" for name in names if (why := self.fleet.account_obstacle(name))]
+        return f"no account takes work ({'; '.join(reasons)})" if reasons else ""
 
     def _describe_machines(self) -> str:
         closed = "; ".join(f"{name}: {reason}" for name, reason in sorted(self._obstacles.items()))
@@ -246,6 +242,11 @@ class Offers:
         return {f"machine:{machine}/{name}": count for name, count in uses.items() if name in capacity}
 
 
+def _choice(decision: Decision, provider: Provider, model: str, accounts: tuple[str, ...]) -> Choice:
+    decided = f"{decision.provider} {decision.model} at {decision.effort} ({decision.origin})"
+    return Choice(provider, model, decision.effort, accounts, decided)
+
+
 def _agent_offer(task: Task, choice: Choice, account: str, machine: str, uses: Mapping[str, int]) -> Offer:
     pools = (FACTORY, f"project:{task.project}", f"provider:{choice.provider.name}", f"account:{account}")
     return {
@@ -255,6 +256,6 @@ def _agent_offer(task: Task, choice: Choice, account: str, machine: str, uses: M
         "provider": choice.provider.name,
         "model": choice.model,
         "effort": choice.effort,
-        "note": choice.note,
+        "policy": choice.policy,
         "uses": {**dict.fromkeys(pools, 1), **uses},
     }
