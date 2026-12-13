@@ -12,8 +12,10 @@ from astronous.config.rules import parse_model_policy
 from astronous.coordinator.capacity import AccountStatus, Fleet, MachineStatus, Pools, all_limits
 from astronous.coordinator.fairness import Candidate, Share, order
 from astronous.coordinator.placement import Offers, Task
+from astronous.coordinator.planning import describe_candidate
 from astronous.coordinator.quota import judge
-from tests.unit.test_coordinator_world import HEARTBEAT, WorldTest, make_configuration
+from astronous.engine.subjects import BUILDER_SLOT, Subject, Work, WorkStatus
+from tests.unit.test_coordinator_world import FLOW, HEARTBEAT, WorldTest, make_configuration
 
 NOW = 1_000_000.0
 GB = 1024**3
@@ -52,11 +54,26 @@ class FairnessTest(unittest.TestCase):
             Candidate("new", "web-shop", since=hour),
             Candidate("old", "web-shop", since=0.0),
             Candidate("urgent", "web-shop", since=2 * hour, priority=5),
-            Candidate("returned", "web-shop", since=3 * hour, returned=True),
+            Candidate("returned", "web-shop", since=3 * hour, has_started=True),
             Candidate("running", "web-shop", since=4 * hour, in_progress=True),
         ]
         names = [item.subject for item in order(candidates, {})]
         self.assertEqual(names, ["running", "returned", "urgent", "old", "new"])
+
+    def test_started_then_tried_to_start_then_new(self) -> None:
+        def describe(name: str, stage: str, since: float, has_started: bool) -> Candidate:
+            work = Work(name, BUILDER_SLOT, 1, "-", 1, WorkStatus.FAILED, has_started=has_started)
+            subject = Subject("request", name, stage, since=since, repository="web-shop", work=(work,))
+            return describe_candidate(FLOW, subject)
+
+        candidates = [
+            describe("new", "queue", 1.0, False),
+            describe("not-launched", "build", 2.0, False),
+            describe("reviewed", "review", 3.0, True),
+            describe("came-back", "queue", 4.0, True),
+        ]
+        names = [item.subject.partition("/")[2] for item in order(candidates, {})]
+        self.assertEqual(names, ["reviewed", "came-back", "not-launched", "new"])
 
 
 class CapacityTest(WorldTest):

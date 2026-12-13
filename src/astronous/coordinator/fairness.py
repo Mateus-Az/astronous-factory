@@ -1,7 +1,7 @@
 """In which order waiting work gets the next places. Pure: the same candidates give the same order.
 
-Work in progress goes first, because finishing frees more than starting. Then projects take turns by weight, and
-inside a project waiting time and priority are added up, so that nothing waits forever.
+Work in progress goes first, because finishing frees more than starting. Then projects take turns by weight, and inside
+a project what already started goes first, then waiting time and priority are added up, so that nothing waits forever.
 """
 
 import heapq
@@ -20,13 +20,13 @@ class Candidate:
     project: str
     since: float
     priority: int = 0
-    returned: bool = False
+    has_started: bool = False
     in_progress: bool = False
 
     @property
     def turn(self) -> Turn:
         """Position inside the project. It does not depend on the present time, so it never has to be recomputed."""
-        return (not self.returned, self.since - self.priority * SECONDS_PER_POINT, self.subject)
+        return (not self.has_started, self.since - self.priority * SECONDS_PER_POINT, self.subject)
 
 
 @dataclass(frozen=True)

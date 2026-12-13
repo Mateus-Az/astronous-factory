@@ -18,7 +18,14 @@ from astronous.coordinator.ledger import Cycle
 from astronous.coordinator.memory import Memory
 from astronous.coordinator.orders import release_held
 from astronous.coordinator.placement import Offers, Task
-from astronous.coordinator.planning import Decision, Due, decide_in_order, in_turn, is_news
+from astronous.coordinator.planning import (
+    Decision,
+    Due,
+    decide_in_order,
+    describe_candidate,
+    in_turn,
+    is_news,
+)
 from astronous.coordinator.rows import SubjectRow, select_facts, select_jobs, select_subjects, watched_subject
 from astronous.coordinator.snapshot import describe_task, read_fleet
 from astronous.coordinator.store import Change, Store
@@ -27,6 +34,7 @@ from astronous.engine.facts import LIMIT, Fact
 from astronous.engine.flow import Flow
 from astronous.engine.records import encode
 from astronous.engine.situation import required_facts
+from astronous.engine.subjects import Subject
 
 _log = logging.getLogger(__name__)
 CANDIDATES = 50
@@ -97,7 +105,9 @@ class Cycles:
         if prepared.has_ended(key):
             self._memory.forget(key)
         else:
-            self._memory.wait(decision.subject, prepared.rows.get(key), prepared.candidate(key), waits[0])
+            self._memory.wait(
+                decision.subject, prepared.rows.get(key), prepared.candidate(decision.subject), waits[0]
+            )
 
 
 class _Preparation:
@@ -149,12 +159,12 @@ class _Preparation:
         positioned = [self._describe(item.subject.key, position) for position, item in enumerate(ordered)]
         return decide_in_order(positioned, facts, self._offer, self._used, self.now)
 
-    def candidate(self, key: str) -> Candidate:
-        row = self.rows.get(key)
+    def candidate(self, subject: Subject) -> Candidate:
+        row = self.rows.get(subject.key)
         if row is None:
-            return Candidate(key, self._active.project_of(key), self.now, in_progress=True)
-        is_new = row.stage == self._flow(key).subjects[row.kind].initial and row.kind == "request"
-        return Candidate(key, row.project, row.since, row.priority, row.round > 1, not is_new)
+            return Candidate(subject.key, subject.repository, self.now, in_progress=True)
+        # The subject carries its position in this cycle; the priority a person gave is in the row.
+        return describe_candidate(self._flow(subject.key), subject, row.priority)
 
     def has_ended(self, key: str) -> bool:
         row = self.rows.get(key)
@@ -190,7 +200,7 @@ class _Preparation:
             subject = row.to_subject(self._jobs[key], position)
         else:
             subject = watched_subject(key, self.project_of(key), self._jobs[key])
-        return Due(subject, self._flow(key), self.candidate(key))
+        return Due(subject, self._flow(key), self.candidate(subject))
 
     def _offer(self, key: str, job: str, used: Mapping[str, int]) -> Fact:
         row = self.rows[key]

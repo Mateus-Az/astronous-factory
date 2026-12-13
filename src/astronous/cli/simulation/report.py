@@ -10,13 +10,11 @@ from astronous.cli.simulation.world import World
 from astronous.common.errors import ConfigError
 from astronous.config.model import Configuration
 from astronous.config.problems import unknown
-from astronous.coordinator.fairness import Candidate
-from astronous.coordinator.planning import Due, decide_in_order, in_turn
+from astronous.coordinator.planning import Due, decide_in_order, describe_candidate, in_turn
 from astronous.engine.actions import Action, ActionKind
 from astronous.engine.facts import OFFERS
 from astronous.engine.flow import Flow
 from astronous.engine.situation import required_facts
-from astronous.engine.subjects import Subject
 
 START = 1_000_000.0
 """Any moment will do; 0 would mean "never" to the engine."""
@@ -91,23 +89,14 @@ def _decide(flow: Flow, world: World, now: float) -> list[Action]:
     keys = {key for subject in state.subjects for key in required_facts(flow, subject)}
     facts = world.facts((key for key in keys if not key.startswith(f"{OFFERS}/")), now)
     dues = in_turn(
-        [Due(subject, flow, _candidate(flow, subject)) for subject in state.subjects], state.reserved, {}
+        [Due(subject, flow, describe_candidate(flow, subject)) for subject in state.subjects],
+        state.reserved,
+        {},
     )
     decisions = decide_in_order(
         dues, facts | world.limits(now), partial(world.offer, now), state.reserved, now
     )
     return [action for decision in decisions for action in decision.actions]
-
-
-def _candidate(flow: Flow, subject: Subject) -> Candidate:
-    waits_for_start = subject.stage == flow.subjects[subject.kind].initial
-    return Candidate(
-        subject.key,
-        subject.repository,
-        subject.since,
-        returned=subject.round > 1,
-        in_progress=not waits_for_start,
-    )
 
 
 def _report(

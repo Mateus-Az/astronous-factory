@@ -93,6 +93,19 @@ def decide_in_order(
     return decisions
 
 
+def describe_candidate(flow: Flow, subject: Subject, priority: int = 0) -> Candidate:
+    """Say what decides the turn of a request or a batch: what started goes on before something new starts."""
+    waits_to_start = subject.is_new and subject.stage == flow.subjects[subject.kind].initial
+    return Candidate(
+        subject.key,
+        subject.repository,
+        subject.since,
+        priority,
+        has_started=not subject.is_new,
+        in_progress=not waits_to_start,
+    )
+
+
 def in_turn(dues: Iterable[Due], in_use: Mapping[str, int], weights: Mapping[str, int]) -> list[Due]:
     """Sort by who gets the next place."""
     found = {due.subject.key: due for due in dues}

@@ -15,8 +15,9 @@ it, and Git, builds and captures are jobs.
 4. **Limits.** `factory`, `project:`, `provider:`, `account:` and `machine:<id>/<resource>`. An agent uses all of them, a command only its
    machine. A machine takes nothing while its worker is silent for three heartbeats, or below `keep_free`. What its owner keeps with
    `hold` has a limit of 0 until the worker reports that it is free, and the reason is in `status`.
-5. **Fair order.** Work in progress first, then the project with the least in use for its weight; inside it returned work, then waiting
-   time, with one point of priority worth 30 minutes. A freed place wakes a few candidates, not the whole queue.
+5. **Fair order.** Work in progress first, which includes a request that is back in the queue after its builder ran; then the project with the
+   least in use for its weight; inside it requests that really started, then waiting time, with one point of priority worth 30 minutes. A
+   freed place wakes a few candidates, not the whole queue.
 6. **Accounts.** `model_policy` chooses. A task keeps its account and its conversation; new tasks go to the one with the most projected room: percent
    left below the nearest ceiling of its windows, less what the running agents may use. At a ceiling (`limits.week: 85%`) it takes no work
    until a reading or the renewal says otherwise. A switch
