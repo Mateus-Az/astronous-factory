@@ -5,6 +5,19 @@ from an error tracker, a metric over its budget, a scheduled check) into **at mo
 again adds to that request; a cause that returns after its request closed opens a new one marked as a regression; a limit stops
 floods. It sends requests to a port (a sink) and decides nothing with a language model.
 
+## In the running factory
+
+Name a source in `$ASTRONOUS_HOME/config/signals.yaml` and `astronous start` reads it: each cause becomes a request, with no person in
+between, and goes through the same checks and the same approval as any other. Without sources the coordinator only looks, once a
+minute, for what `astronous signals ingest` left, for example from a build server. The file is read at the start, and a mistake in it
+stops the start.
+
+- A request whose cause is gone is cancelled, unless it is already in a batch.
+- A cause is closed when its request is merged. Seen again after that, it opens a regression.
+- A request that a person cancelled does not come back while its cause stays. `astronous signals close REQUEST_ID` allows it again.
+- A full queue leaves the rest in the outbox. A project that does not exist is reported in the log and dropped.
+- A cause seen again is counted in `astronous signals status` and not told to the request.
+
 ## Five minutes
 
 Work in an empty folder. State lives under `$ASTRONOUS_HOME/signals`.
@@ -37,7 +50,7 @@ python -m astronous.observability.signals status
 "request_id": "sig-01578c123b50-1"
 ```
 
-The request waits in the outbox, one file per operation, named by its stable id. The coordinator (or any consumer) takes it from there.
+The request waits in the outbox, one file per operation, named by its stable id. The coordinator takes it from there.
 
 ```sh
 ls "$ASTRONOUS_HOME/signals/outbox"

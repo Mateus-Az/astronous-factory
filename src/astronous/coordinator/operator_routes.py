@@ -51,20 +51,7 @@ class OperatorRoutes:
         return [Route(method, path, Role.OPERATOR, operation) for method, path, operation in found]
 
     def create_request(self, call: Call) -> Reply:
-        new = intake.parse_request(call.body)
-        active = self._runtime.active
-        project = active.configuration.projects.get(new.project)
-        if not project:
-            raise not_found(f"project {new.project}")
-        if new.risk and new.risk not in active.policy.risk_levels:
-            raise invalid(
-                f"the risk {new.risk!r} is not known", f"Use one of {', '.join(active.policy.risk_levels)}"
-            )
-        limit = active.configuration.factory.queued_requests
-        flow = active.flows[project.name]
-        name, is_new = self._runtime.store.change_durably(
-            lambda change: intake.create_request(change, project, flow, new, limit)
-        )
+        name, is_new = intake.submit(self._runtime, call.body)
         shown = self._read(queries.show_request, name)
         return Reply(201 if is_new else 200, {"id": name, "stage": shown["stage"]})
 

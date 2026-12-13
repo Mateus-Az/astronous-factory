@@ -10,6 +10,7 @@ from typing import Any
 from astronous.config.model import Project
 from astronous.coordinator.errors import RefusalError, invalid, not_found
 from astronous.coordinator.rows import REQUEST, dump, select_subjects, store_fact
+from astronous.coordinator.runtime import Runtime
 from astronous.coordinator.store import Change
 from astronous.engine.facts import Fact
 from astronous.engine.flow import Flow
@@ -65,6 +66,26 @@ def parse_request(data: Mapping[str, Any]) -> NewRequest:
         risk=risk,
         request_id=request_id,
     )
+
+
+def submit(runtime: Runtime, data: Mapping[str, Any]) -> tuple[str, bool]:
+    """Check a new request against the configuration and store it; return its id and whether it is new.
+
+    Raises:
+        RefusalError: A field is wrong, the project or the risk is not known, or the queue is full.
+    """
+    new = parse_request(data)
+    active = runtime.active
+    project = active.configuration.projects.get(new.project)
+    if not project:
+        raise not_found(f"project {new.project}")
+    if new.risk and new.risk not in active.policy.risk_levels:
+        raise invalid(
+            f"the risk {new.risk!r} is not known", f"Use one of {', '.join(active.policy.risk_levels)}"
+        )
+    limit = active.configuration.factory.queued_requests
+    flow = active.flows[project.name]
+    return runtime.store.change_durably(lambda change: create_request(change, project, flow, new, limit))
 
 
 def create_request(

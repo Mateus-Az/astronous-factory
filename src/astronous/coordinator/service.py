@@ -20,6 +20,7 @@ from astronous.coordinator.operator_routes import OperatorRoutes
 from astronous.coordinator.retention import remove_old
 from astronous.coordinator.runtime import Runtime
 from astronous.coordinator.server import Door, Server, open_server
+from astronous.coordinator.signal_reader import SignalReader
 from astronous.coordinator.worker_routes import WorkerRoutes
 
 _log = logging.getLogger(__name__)
@@ -56,6 +57,7 @@ class Coordinator:
             self.runtime = Runtime(self._configuration, self._home, self._clock)
             try:
                 announcer = Announcer(self.runtime, self._home, self._clock)
+                signals = SignalReader(self.runtime, self._home, self._clock)
                 self._code_hosts = CodeHosts(self.runtime, self._home, self._clock)
                 self._server = self._open_server()
             except BaseException:
@@ -70,12 +72,14 @@ class Coordinator:
         ]
         for thread in self._threads:
             thread.start()
-        # A daemon, because a slow channel must not hold back the end; a message cut short is sent again.
-        self._announcing = threading.Thread(
-            target=announcer.run, args=(self.runtime.stopping,), name="notices", daemon=True
-        )
-        if announcer.is_wanted:
-            self._announcing.start()
+        # Daemons, because a slow program of a person must not hold back the end; what is cut short is repeated.
+        self._companions = [
+            threading.Thread(target=part.run, args=(self.runtime.stopping,), name=name, daemon=True)
+            for name, part in (("notices", announcer), ("signals", signals))
+            if part.is_wanted
+        ]
+        for thread in self._companions:
+            thread.start()
         self._code_hosts.start()
         return self
 
@@ -86,8 +90,8 @@ class Coordinator:
         for thread in self._threads:
             thread.join()
         self._code_hosts.stop()
-        if self._announcing.is_alive():
-            self._announcing.join(1.0)
+        for thread in self._companions:
+            thread.join(1.0)
         self.runtime.store.close()
         self._lock.__exit__(None, None, None)
 

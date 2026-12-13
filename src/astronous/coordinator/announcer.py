@@ -11,8 +11,8 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from astronous.common.clock import Clock
-from astronous.common.errors import AstronousError
 from astronous.coordinator.queries import OPEN_QUESTIONS
+from astronous.coordinator.repeat import repeat
 from astronous.coordinator.runtime import Runtime
 from astronous.observability.notices import Matter, load_settings, notify
 from astronous.observability.notices.store import Layout
@@ -40,12 +40,7 @@ class Announcer:
         return bool(self._settings.people)
 
     def run(self, stop: threading.Event) -> None:
-        while not stop.is_set():
-            try:
-                self.tell()
-            except (AstronousError, OSError, sqlite3.Error) as error:
-                _log.error("nobody could be told what waits: %s", error)
-            stop.wait(EVERY_S)
+        repeat(self.tell, EVERY_S, stop, "nobody could be told what waits")
 
     def tell(self) -> None:
         now = self._clock()

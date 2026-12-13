@@ -34,6 +34,13 @@ it, and Git, builds and captures are jobs.
 | `capacity`, `fairness`, `placement` | limits, order and offers, all pure |
 | `intake`, `queries`, `activation`, `blobs`, `retention` | requests, reading, flows, evidence files, cleaning |
 
+Three threads beside the decisions speak to the outside, each only when its file in `config/` asks for it: [notices](notices.md) tells
+people what waits, [host](host.md) connects issues and pull requests, [signals](signals.md) turns outside causes into requests. A slow
+or broken one delays no decision. They use the same checks as the operator routes.
+
+`GET /v1/reports/{quota,cost,quality}` gives the [panel](panel.md) what was measured: the last forecast and summary of
+[usage](usage.md), and how the reviews of this factory went. A report nobody measured is 404 and not zero.
+
 ## API
 
 `service.serve(loaded, home, stop)` runs until the event `stop` is set. State lives in `$ASTRONOUS_HOME`: `state.db`, `evidence/`,

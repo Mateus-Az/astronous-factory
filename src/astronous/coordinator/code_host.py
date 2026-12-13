@@ -95,8 +95,6 @@ class CoordinatorFactory:
         yield from found
 
     def _request(self, event: Event) -> None:
-        active = self._runtime.active
-        project = active.configuration.projects[self._project]
         wanted = _DONE_WHEN.search(event.text)
         body = {
             "project": self._project,
@@ -105,12 +103,7 @@ class CoordinatorFactory:
             "done_when": (wanted[1].strip() if wanted else "") or DONE_WHEN,
             "request_id": event.request,
         }
-        new = intake.parse_request(body)
-        limit = active.configuration.factory.queued_requests
-        flow = active.flows[project.name]
-        self._runtime.store.change_durably(
-            lambda change: intake.create_request(change, project, flow, new, limit)
-        )
+        intake.submit(self._runtime, body)
 
 
 class CodeHosts:
