@@ -1,0 +1,50 @@
+# model_policy
+
+Picks provider, account, model and effort for one task from measured results, with the owner's fixed rules on top. Package
+`astronous.routing.model_policy`. No language model is involved: the same facts give the same decision.
+
+## How it decides
+
+Each step may only refine the one before it. Rules are never overridden by data.
+
+1. **Owner rules.** `required` rules force a provider, model or effort; `forbidden` rules veto models whose name contains a listed
+   term (`unless_requested` lets an owner request lift it). Contradicting rules are refused.
+2. **History.** A setting (provider, model, effort) qualifies with at least `min_samples` records of the same kind and role and a
+   first-try rate of at least `quality_floor` (`strict_quality_floor` at the last risk level). Every started task counts, failures
+   included. The lowest median tokens wins (minutes if any lacks tokens), then minutes, rate, priority.
+3. **Default matrix.** Without a qualified setting, `defaults[role][risk]` applies, forced fields written over it.
+4. **Exploration.** One task in `exploration_every`, chosen by a hash of its id, runs one effort step lower, so history can learn
+   whether less is enough. Never at the strict risk, on a retry, or when an effort is forced.
+5. **Retry.** From attempt 2, effort climbs one step on `ladders.effort`; at the top, the model climbs on `ladders.model`.
+6. **Diff size.** A review with a known diff moves to the top model when it is large or critical, to the bottom one when it is
+   small and the risk is not strict.
+7. **Accounts.** The available account with the lowest use is picked. If the provider has none, a measured alternative is used
+   unless an owner rule blocks the switch; otherwise the decision is `wait`.
+
+## Configuration
+
+`$ASTRONOUS_HOME/config/model_policy.yaml`, else the bundled `default_policy.yaml`. Kinds, roles and risks are free names; the bundled file shows every key.
+
+```yaml
+risk_levels: [low, medium, high]    # the last is the strict level
+default_risk: medium
+efforts: [low, medium, high, max]
+ladders: {effort: [low, medium, high], model: [model-small, model-large]}
+required: [{id: payments-strong, when: {kind: [payments]}, force: {model: model-large, effort: max}}]
+forbidden: [{id: no-tiny-reviewers, when: {role: [code-reviewer]}, models: [model-tiny]}]
+```
+Account state is a file, `{provider-a: [{account: account-a, available: true, used: 40}]}`; a provider not listed is usable.
+
+## API and command line
+
+```python
+decision = choose(Request(kind="web", role="builder", task_id="t1"), load_policy(path), read_history(path), availability)
+```
+
+`model_policy {choose,record,table,check} [--policy FILE] [--history FILE]`; `choose` prints JSON. Exit: 0 run, 1 refused, 2 wait.
+History is one JSON record per line, written by `record` or `append_outcome`.
+## Limits
+
+- The model ladder is one list for all providers; a provider that lacks a ladder model needs its own rule.
+- Switching provider uses only settings measured for the same kind and role.
+- Quality is a plain rate with a minimum sample size, not a confidence interval.
