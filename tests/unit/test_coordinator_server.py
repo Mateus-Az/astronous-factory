@@ -9,9 +9,11 @@ import unittest
 from typing import Any
 from unittest import mock
 
+from astronous.cli.client import Client
 from astronous.common.errors import ConfigError, StateError
 from astronous.config.model import Loaded
 from astronous.coordinator.service import Coordinator, serve
+from astronous.worker.client import Address, Connection, RefusedError
 from tests.unit.test_coordinator_world import BASE, WorldTest, commit, make_configuration, make_result
 
 REQUEST = {
@@ -119,6 +121,18 @@ class ServerTest(WorldTest):
         connection.request("GET", path, headers={"Authorization": "Bearer secret-of-the-operator"})
         self.assertEqual(connection.getresponse().read(), content)
         self.assertEqual(self.open("operator").call("GET", "/v1/evidence/..%2Fstate.db")[0], 400)
+
+    def test_the_clients_of_both_sides_carry_an_attachment(self) -> None:
+        content = bytes(range(256))
+        sha256 = hashlib.sha256(content).hexdigest()
+        operator = Client("127.0.0.1", self.coordinator.port, "secret-of-the-operator")
+        operator.put("attachments", sha256, content=content)
+        address = Address.parse(f"http://127.0.0.1:{self.coordinator.port}")
+        worker = Connection(address, "secret-of-the-worker", "machine-a")
+        self.addCleanup(worker.close)
+        self.assertEqual(worker.get_attachment(sha256), content)
+        with self.assertRaises(RefusedError):
+            worker.get_attachment("0" * 64)
 
     def test_waiting_claim_receives_a_job_as_soon_as_it_is_decided(self) -> None:
         worker_session = self.join()

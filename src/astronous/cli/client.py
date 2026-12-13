@@ -34,6 +34,10 @@ class Client:
         """Send a change. A lost reply leaves open whether it happened; every route accepts the same body again."""
         return self._send("POST", _address(path), json.dumps(body).encode())
 
+    def put(self, *path: str, content: bytes) -> JsonObject:
+        """Send the content of a file. Sending it again is harmless."""
+        return self._send("PUT", _address(path), content)
+
     def _send(self, method: str, address: str, body: bytes | None) -> JsonObject:
         connection = http.client.HTTPConnection(self.host, self.port, timeout=self.timeout)
         headers = {"Authorization": f"Bearer {self.secret}", "Content-Type": "application/json"}

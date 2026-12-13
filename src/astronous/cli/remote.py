@@ -1,8 +1,11 @@
 """Commands that ask the coordinator. Each one is a request, and a text made from the answer."""
 
 import getpass
+import hashlib
 import secrets
 import sys
+from collections.abc import Sequence
+from pathlib import Path
 
 from astronous.cli import render
 from astronous.cli.client import Client, CoordinatorError, connect
@@ -10,6 +13,7 @@ from astronous.cli.context import Answer, Context
 from astronous.common.errors import ConfigError
 from astronous.config import load, load_factory
 from astronous.config.problems import unknown
+from astronous.coordinator.intake import MAX_ATTACHMENT_BYTES
 
 _ROUTES = {
     ("pause", "account"): ("accounts", "pause"),
@@ -24,7 +28,7 @@ _ROUTES = {
 def submit(context: Context) -> Answer:
     options = context.options
     key = options.id or f"r-{secrets.token_hex(5)}"
-    body = {
+    body: dict[str, object] = {
         "project": options.project,
         "title": options.title,
         "text": sys.stdin.read() if options.text == "-" else options.text or options.title,
@@ -35,13 +39,36 @@ def submit(context: Context) -> Answer:
         "risk": options.risk,
         "request_id": key,
     }
+    files = _read_attachments(options.attach)
+    if files:
+        body["attachments"] = [{"name": name, "sha256": sha256} for name, sha256, _ in files]
     try:
-        sent = _client(context).post("requests", body=body)
+        client = _client(context)
+        for _, sha256, content in files:
+            client.put("attachments", sha256, content=content)
+        sent = client.post("requests", body=body)
     except CoordinatorError as error:
         raise CoordinatorError(
             f"{error}\nto send it again without making a second request, add: --id {key}"
         ) from error
     return Answer(sent, f"{sent.get('id', '-')} is in {sent.get('stage', '-')}")
+
+
+def _read_attachments(paths: Sequence[Path]) -> list[tuple[str, str, bytes]]:
+    """Return name, SHA-256 and content of every file, so that nothing is sent when one of them cannot be."""
+    files = []
+    for path in paths:
+        try:
+            with path.open("rb") as stream:
+                content = stream.read(MAX_ATTACHMENT_BYTES + 1)
+        except OSError as error:
+            raise ConfigError(f"the attachment {path} cannot be read: {error}") from error
+        if len(content) > MAX_ATTACHMENT_BYTES:
+            raise ConfigError(
+                f"{path} is too large; an attachment may have up to {MAX_ATTACHMENT_BYTES} bytes"
+            )
+        files.append((path.name, hashlib.sha256(content).hexdigest(), content))
+    return files
 
 
 def edit(context: Context) -> Answer:

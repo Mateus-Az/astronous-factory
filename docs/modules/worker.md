@@ -43,6 +43,8 @@ under `unavailable`.
 
 - Text on the screen is never an answer. A builder that says `READY` without a new commit, a verdict about another commit, or a variant
   without new evidence is `invalid_output`. A file that came with the commit is not evidence.
+- The files attached to a request are downloaded into `attachments/` of the folder of each agent job, read-only, checked against their
+  hash, and named in the prompt as data. The agent may read that folder; command jobs do not get the files.
 - An agent also receives the rules and skills a person wrote ([rulebook](rulebook.md)), read from this machine. After the steps of `gate`
   pass, the rules that block are checked on the change: a broken one fails the gate with its file, line and text, and one without an
   answer is `invalid_output`, so it is tried again and the work does not go back.

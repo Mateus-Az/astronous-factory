@@ -23,7 +23,7 @@ from astronous.safety.loop_guard import load_config as load_loop_guard
 from astronous.safety.secrets_gate import Gate
 from astronous.safety.secrets_gate import load_settings as load_secret_rules
 from astronous.worker.client import Address, Connection, RefusedError, UnreachableError
-from astronous.worker.context import Tools
+from astronous.worker.context import Tools, no_attachments
 from astronous.worker.copies import Copies
 from astronous.worker.facts import FactBoard, RepositoryWatch
 from astronous.worker.folders import JobFolders, SessionTrees
@@ -70,14 +70,19 @@ def run(settings: WorkerSettings, stop: threading.Event) -> None:
     root = settings.home / "worker" / _folder_name(settings.machine)
     address, secret = Address.parse(settings.url), _read_secret(settings.secret_file)
     with _only_worker(root / "worker.lock"):
-        machine, parts = build(root)
+
+        def connect() -> Connection:
+            return Connection(address, secret, settings.machine)
+
+        def fetch_attachment(sha256: str) -> bytes:
+            with closing(connect()) as link:
+                return link.get_attachment(sha256)
+
+        machine, parts = build(root, fetch_attachment=fetch_attachment)
         machine.go_on()
         observer = Observer(
             machine, parts, RepositoryWatch(parts.tools.repositories), _loop_guard(root), _OBSERVE_S
         )
-
-        def connect() -> Connection:
-            return Connection(address, secret, settings.machine)
 
         threads = [
             _thread("claim", lambda: _with(connect(), lambda link: _claim_until(machine, link, stop))),
@@ -108,7 +113,9 @@ def _look_after_copies(copies: Copies, stop: threading.Event) -> None:
         stop.wait(_COPIES_S)
 
 
-def build(root: Path, clock: Clock = boot_clock) -> tuple[Machine, Parts]:
+def build(
+    root: Path, clock: Clock = boot_clock, fetch_attachment: Callable[[str], bytes] = no_attachments
+) -> tuple[Machine, Parts]:
     """Wire the real parts of one machine whose files live in `root`."""
     root.mkdir(parents=True, exist_ok=True)
     home, roles = root.parents[1], load_roles()
@@ -129,6 +136,7 @@ def build(root: Path, clock: Clock = boot_clock) -> tuple[Machine, Parts]:
         quota=QuotaBoard(),
         clock=clock,
         wall_clock=system_clock,
+        fetch_attachment=fetch_attachment,
     )
     parts = Parts(tools, Spool(root / "spool", clock), Sensors(root), FactBoard(), Mailbox(system_clock))
     return Machine(root, parts), parts

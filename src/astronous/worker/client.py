@@ -73,6 +73,12 @@ class Connection:
             headers = {"Content-Length": str(path.stat().st_size)}
             self._request("PUT", f"evidence/{sha256}", stream, headers, _UPLOAD_TIMEOUT_S)
 
+    def get_attachment(self, sha256: str) -> bytes:
+        status, payload = self._exchange("GET", f"attachments/{sha256}", None, {}, _UPLOAD_TIMEOUT_S)
+        if status >= 300:
+            _read_answer(status, payload)
+        return payload
+
     def close(self) -> None:
         if self._http is not None:
             self._http.close()
@@ -86,6 +92,11 @@ class Connection:
     def _request(
         self, method: str, route: str, body: Any, headers: Mapping[str, str], timeout_s: float
     ) -> dict[str, Any]:
+        return _read_answer(*self._exchange(method, route, body, headers, timeout_s))
+
+    def _exchange(
+        self, method: str, route: str, body: Any, headers: Mapping[str, str], timeout_s: float
+    ) -> tuple[int, bytes]:
         connection = self._open(timeout_s)
         sent = {"Authorization": f"Bearer {self._secret}", **headers}
         try:
@@ -95,7 +106,7 @@ class Connection:
         except (OSError, http.client.HTTPException) as error:
             self.close()
             raise UnreachableError(f"no answer from the coordinator to {route}: {error!r}") from error
-        return _read_answer(response.status, payload)
+        return response.status, payload
 
     def _open(self, timeout_s: float) -> http.client.HTTPConnection:
         if self._http is not None and self._http.sock is not None and _has_input(self._http.sock):

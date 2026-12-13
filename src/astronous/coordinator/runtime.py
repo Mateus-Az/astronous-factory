@@ -73,6 +73,8 @@ class Runtime:
         self.boot = make_token()
         self.store = Store(Database(home / "state.db", self.boot), clock)
         self.blobs = BlobStore(home / "evidence")
+        # LIMIT: attachments are never removed; remove them with their request when the disk they take matters.
+        self.attachments = BlobStore(home / "attachments")
         self.memory = Memory()
         self.bells = Bells()
         self.stopping = threading.Event()

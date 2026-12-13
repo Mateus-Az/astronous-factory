@@ -27,6 +27,10 @@ from astronous.worker.supervise import Limits, StopSignal, Watch, supervise
 from astronous.worker.workspace import Repositories, Repository
 
 
+def no_attachments(sha256: str) -> bytes:
+    raise AdapterError("this worker cannot fetch attachments")
+
+
 class StoppedError(AdapterError):
     """The job was told to end before it had started anything."""
 
@@ -49,6 +53,8 @@ class Tools:
     clock: Clock
     """Counts sleep; see `lease.boot_clock`."""
     wall_clock: Clock
+    fetch_attachment: Callable[[str], bytes] = no_attachments
+    """Content of a file attached to a request, by its SHA-256."""
 
 
 @dataclass(frozen=True)

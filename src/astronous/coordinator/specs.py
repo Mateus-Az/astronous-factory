@@ -133,6 +133,7 @@ def _input(assignment: Assignment) -> dict[str, Any]:
         "risk": subject.state.get("risk", ""),
         "round": subject.round,
         "findings": list(subject.record.get("feedback", ())),
+        **({"attachments": plan["attachments"]} if "attachments" in plan else {}),
         **assignment.briefing,
     }
 

@@ -51,6 +51,7 @@ def _open(change: Change, active: Active, row: SubjectRow, slices: Sequence[Slic
             depends_on=tuple(names[key] for key in item.after),
             priority=row.priority,
             risk=_risk(item, row, active),
+            attachments=tuple((file["name"], file["sha256"]) for file in row.plan.get("attachments", ())),
         )
         limit = configuration.factory.queued_requests
         names[item.key], _ = create_request(change, configuration.projects[row.project], flow, new, limit)
@@ -69,6 +70,7 @@ def _open(change: Change, active: Active, row: SubjectRow, slices: Sequence[Slic
         "text": f"{last.title}\n{last.text}\n\nThe other parts of this request are on the base already: {done}.",
         "done_when": f"{last.done_when}\n{row.plan['done_when']}",
         "asked": row.plan["text"],
+        **({"attachments": row.plan["attachments"]} if "attachments" in row.plan else {}),
     }
     replace_request(change, row, request, {"plan": plan, SLICE_OF: row.id})
 

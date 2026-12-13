@@ -19,6 +19,9 @@ from astronous.engine.state.model import Branch, Request, to_record
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 DEFAULT_PROFILE = "default"
 MAX_PRIORITY = 1000
+MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
+MAX_ATTACHMENTS = 20
+_NAME_BYTES = 200
 EDIT = "edit"
 """Rule and action under which a change by a person is journaled. The engine did not decide it."""
 _EDITABLE = ("text", "done_when", "areas", "depends_on", "risk")
@@ -35,6 +38,8 @@ class NewRequest:
     priority: int = 0
     risk: str = ""
     request_id: str = ""
+    attachments: tuple[tuple[str, str], ...] = ()
+    """Name and SHA-256 of each file, whose content the coordinator already has."""
 
 
 def parse_request(data: Mapping[str, Any]) -> NewRequest:
@@ -68,6 +73,7 @@ def parse_request(data: Mapping[str, Any]) -> NewRequest:
         priority=priority,
         risk=risk,
         request_id=request_id,
+        attachments=_attachments(data.get("attachments", [])),
     )
 
 
@@ -83,6 +89,8 @@ def submit(runtime: Runtime, data: Mapping[str, Any]) -> tuple[str, bool]:
     if not project:
         raise not_found(f"project {new.project}")
     _require_known_risk(new.risk, active.policy.risk_levels)
+    for name, sha256 in new.attachments:
+        require_attachment_size(name, runtime.attachments.find(sha256).stat().st_size)
     limit = active.configuration.factory.queued_requests
     flow = active.flows[project.name]
     return runtime.store.change_durably(lambda change: create_request(change, project, flow, new, limit))
@@ -130,7 +138,9 @@ def create_request(
         repository=project.repository,
         base_ref=project.base,
     )
-    plan = {"text": new.text, "done_when": new.done_when}
+    plan: dict[str, Any] = {"text": new.text, "done_when": new.done_when}
+    if new.attachments:
+        plan["attachments"] = [{"name": file, "sha256": sha256} for file, sha256 in new.attachments]
     record = {"request": to_record(request), "plan": plan, NUMBER: _next_number(connection, project.name)}
     profile = f"{project.name}/{choose_profile(project, new.areas)}"
     connection.execute(
@@ -297,6 +307,37 @@ def cancel_request(change: Change, request: str, version: int, reason: str) -> s
     )
     change.due.add(key)
     return str(row["stage"])
+
+
+def require_attachment_size(name: str, size: int) -> None:
+    """Refuse an attachment over the limit.
+
+    Raises:
+        RefusalError: It has more than `MAX_ATTACHMENT_BYTES` bytes.
+    """
+    if size > MAX_ATTACHMENT_BYTES:
+        message = f"{name} has {size} bytes; an attachment may have up to {MAX_ATTACHMENT_BYTES} bytes"
+        raise RefusalError(413, "too_large", message)
+
+
+def _attachments(found: object) -> tuple[tuple[str, str], ...]:
+    if not isinstance(found, list) or len(found) > MAX_ATTACHMENTS:
+        raise invalid(f"`attachments` must be a list of up to {MAX_ATTACHMENTS} files")
+    files = []
+    for item in found:
+        name, sha256 = (item.get("name"), item.get("sha256")) if isinstance(item, Mapping) else (None, None)
+        if not (isinstance(name, str) and _is_file_name(name) and isinstance(sha256, str)):
+            raise invalid("each attachment needs a `name` that is a plain file name, and its `sha256`")
+        files.append((name, sha256))
+    if len({name for name, _ in files}) != len(files):
+        raise invalid("two attachments have the same name", "Rename one of them")
+    return tuple(files)
+
+
+def _is_file_name(name: str) -> bool:
+    if name in ("", ".", "..") or "/" in name or not name.isprintable():
+        return False
+    return len(name.encode()) <= _NAME_BYTES
 
 
 def _names(data: Mapping[str, Any], name: str) -> tuple[str, ...]:

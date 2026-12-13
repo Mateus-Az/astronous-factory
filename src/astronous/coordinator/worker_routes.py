@@ -29,7 +29,11 @@ class WorkerRoutes:
             Route("POST", "/v1/machines/{machine}/claim", Role.WORKER, self.claim),
             Route("POST", "/v1/machines/{machine}/sync", Role.WORKER, self.sync),
             Route("PUT", "/v1/evidence/{sha256}", Role.WORKER, self.store_evidence, is_upload=True),
+            Route("GET", "/v1/attachments/{sha256}", Role.WORKER, self.show_attachment),
         ]
+
+    def show_attachment(self, call: Call, sha256: str) -> Reply:
+        return Reply(200, file=self._runtime.attachments.find(sha256))
 
     def join(self, call: Call, machine: str) -> Reply:
         self._require_machine(machine)
