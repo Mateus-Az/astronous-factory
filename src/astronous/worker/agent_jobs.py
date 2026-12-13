@@ -6,11 +6,13 @@ from pathlib import Path
 from typing import Any
 
 from astronous.adapters import Assignment, Cause, Observation
-from astronous.common.errors import AdapterError
+from astronous.common.errors import AdapterError, AstronousError
+from astronous.knowledge.rulebook import Request
 from astronous.quality.roles import Expectations, validate_output
 from astronous.worker.context import JobContext, run
 from astronous.worker.model import Outcome, answered, failed
 from astronous.worker.prompt import OUTPUT_FILE, build_prompt
+from astronous.worker.proof import settle_review
 from astronous.worker.workspace import retried
 
 _MAX_OUTPUT_BYTES = 1 << 20
@@ -61,7 +63,7 @@ def _prepare(context: JobContext) -> Assignment:
     output.unlink(missing_ok=True)
     return Assignment(
         directory=tree.resolve(),
-        input=build_prompt(job, context.tools.roles, context.path, diff),
+        input=build_prompt(job, context.tools.roles, context.path, diff) + _owner_rules(context, tree),
         session=session,
         model=job.model,
         effort=job.effort,
@@ -70,6 +72,20 @@ def _prepare(context: JobContext) -> Assignment:
         wrap=context.settings.wrap,
         environment={"ASTRONOUS_OUTPUT": str(output), "ASTRONOUS_MESSAGES": str(messages)},
     )
+
+
+def _owner_rules(context: JobContext, tree: Path) -> str:
+    """Return the rules and skills a person wrote for this work. They are orders, so they are not quoted as data."""
+    job = context.job
+    request = Request(
+        project=job.project,
+        role=job.role,
+        stage="build" if _is_builder(context) else "review",
+        paths=tuple(str(area) for area in job.input.get("areas") or ()),
+        provider=job.provider,
+    )
+    text = context.tools.owner.text_for(request, tree.resolve())
+    return f"\n{text}" if text else ""
 
 
 def _adopt_session_tree(context: JobContext, tree: Path) -> str:
@@ -99,7 +115,11 @@ def _judge(context: JobContext, seen: Observation, values: dict[str, Any]) -> Ou
     if checked.normalized is None:
         return _invalid(seen, "; ".join(checked.errors), values)
     if not _is_builder(context):
-        return answered(Cause.OK, _review(checked.normalized), **values)
+        try:
+            verdict = settle_review(context, raw, checked.normalized)
+        except AstronousError as error:
+            return failed(Cause.LAUNCH, f"this machine could not check the findings: {error}", **values)
+        return answered(Cause.OK, _review(verdict), **values)
     return _judge_build(context, seen, checked.normalized, values)
 
 

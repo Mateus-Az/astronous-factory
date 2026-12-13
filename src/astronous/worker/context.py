@@ -14,7 +14,9 @@ from astronous.adapters import (
 )
 from astronous.common.clock import Clock
 from astronous.common.errors import AdapterError
+from astronous.knowledge.rulebook import OwnerRules
 from astronous.observability.output_digest import Settings as DigestSettings
+from astronous.quality.findings import Settler
 from astronous.quality.roles import RolesConfig
 from astronous.safety.secrets_gate import Gate
 from astronous.worker.folders import JobFolder, JobFolders, SessionTrees
@@ -37,6 +39,8 @@ class Tools:
     roles: RolesConfig
     gate: Gate
     digest: DigestSettings
+    owner: OwnerRules
+    settler: Settler
     clock: Clock
     """Counts sleep; see `lease.boot_clock`."""
     wall_clock: Clock

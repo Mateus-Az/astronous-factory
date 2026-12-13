@@ -2,6 +2,7 @@
 
 import fcntl
 import logging
+import os
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -12,7 +13,10 @@ from pathlib import Path
 
 from astronous.common.clock import Clock, system_clock
 from astronous.common.errors import AstronousError, ConfigError
+from astronous.knowledge.rulebook import OwnerRules
 from astronous.observability.output_digest import load_settings as load_digest_settings
+from astronous.quality.findings import Settler
+from astronous.quality.findings import load_settings as load_findings_settings
 from astronous.quality.roles import load_config as load_roles
 from astronous.safety.loop_guard import LoopGuard, StateStore
 from astronous.safety.loop_guard import load_config as load_loop_guard
@@ -35,6 +39,8 @@ LOG = logging.getLogger(__name__)
 _GROUPING_S = 0.01
 """Results that end together travel together."""
 _OBSERVE_S = 30.0
+_STOP_CHECK_S = 0.5
+"""Longest time until a worker that waits for its next heartbeat notices that it has to end."""
 _CLOSE_S = 5.0
 
 
@@ -85,13 +91,17 @@ def run(settings: WorkerSettings, stop: threading.Event) -> None:
 def build(root: Path, clock: Clock = boot_clock) -> tuple[Machine, Parts]:
     """Wire the real parts of one machine whose files live in `root`."""
     root.mkdir(parents=True, exist_ok=True)
+    home, roles = root.parents[1], load_roles()
+    environ = {**os.environ, "ASTRONOUS_HOME": str(home)}
     tools = Tools(
         repositories=Repositories(root / "repositories"),
         folders=JobFolders(root / "work"),
         sessions=SessionTrees(root / "sessions"),
-        roles=load_roles(),
+        roles=roles,
         gate=Gate(load_secret_rules(), (), date.today()),
         digest=load_digest_settings(),
+        owner=OwnerRules(home),
+        settler=Settler(load_findings_settings(None, environ), roles, environ),
         clock=clock,
         wall_clock=system_clock,
     )
@@ -120,8 +130,11 @@ def _beat_until(machine: Machine, connection: Connection, stop: threading.Event)
             LOG.warning("%s", error)
             stop.wait(RETRY_S)
             continue
-        if machine.wake.wait(pause):
-            time.sleep(_GROUPING_S)
+        next_beat = time.monotonic() + pause
+        while not machine.wake.wait(min(_STOP_CHECK_S, pause)) and time.monotonic() < next_beat:
+            if stop.is_set():
+                return
+        time.sleep(_GROUPING_S)
 
 
 def _claim_until(machine: Machine, connection: Connection, stop: threading.Event) -> None:

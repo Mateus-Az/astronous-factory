@@ -1,11 +1,12 @@
 """Runs the declared steps on one commit and turns them into an answer: passed, failed, or no answer."""
 
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from astronous.adapters import Assignment, Cause, Observation, StepResult
 from astronous.common.errors import AdapterError
+from astronous.knowledge.rulebook import change_since
 from astronous.observability.output_digest import Request as DigestRequest
 from astronous.observability.output_digest import digest
 from astronous.worker.context import JobContext, run
@@ -13,6 +14,7 @@ from astronous.worker.evidence import Found, Request, collect
 from astronous.worker.model import Outcome, answered, failed
 
 _MAX_STEP_BYTES = 16 << 20
+_MAX_FINDINGS = 20
 _MAX_WORDS = 3000
 """Characters of one broken step that travel in the reason; the coordinator keeps 4,000 of a reason."""
 
@@ -35,6 +37,8 @@ class Check:
 def run_command(context: JobContext) -> Outcome:
     """Answer a `command` job: a gate, the tests or the evidence of one commit."""
     check = run_check(context, context.path, context.job.place.start_commit)
+    if context.job.step == "gate" and check.cause is Cause.OK:
+        check = _judge_by_owner_rules(context, check)
     values: dict[str, Any] = {
         "exit_code": check.exit_code,
         "evidence": check.found.evidence,
@@ -43,6 +47,24 @@ def run_command(context: JobContext) -> Outcome:
     if check.gave_answer:
         return answered(check.cause, check.output, **values)
     return Outcome(cause=check.cause, output=check.output, **values)
+
+
+def _judge_by_owner_rules(context: JobContext, check: Check) -> Check:
+    """Apply the rules of a person that block. A rule without an answer says nothing about the work."""
+    base = context.job.place.expected_base
+    context.repository.require([base])
+    report = context.tools.owner.judge(context.job.project, change_since(context.path / "tree", base))
+    output = {**check.output, "rules": asdict(report)}
+    if report.outcome == "passed":
+        return replace(check, output=output)
+    if report.outcome == "blocked":
+        reason = "\n".join(
+            f"{one.path}:{one.line or ''} {one.problem} [{one.rule}] {one.text}"
+            for one in report.findings[:_MAX_FINDINGS]
+        )
+        return replace(check, cause=Cause.EXIT, exit_code=1, output={**output, "reason": reason})
+    reason = "; ".join(f"rule {rule} gave no answer: {why}" for rule, why in report.unanswered.items())
+    return replace(check, cause=Cause.INVALID_OUTPUT, output={**output, "reason": reason})
 
 
 def run_check(context: JobContext, folder: Path, commit: str) -> Check:

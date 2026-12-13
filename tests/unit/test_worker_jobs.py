@@ -11,7 +11,9 @@ from pathlib import Path
 from typing import Any
 
 from astronous.adapters import Cause, parse_definition
+from astronous.knowledge.rulebook import OwnerRules
 from astronous.observability.output_digest import load_settings as load_digest_settings
+from astronous.quality.findings import Settler, build_settings
 from astronous.quality.roles import load_config
 from astronous.safety.secrets_gate import Gate
 from astronous.safety.secrets_gate import load_settings as load_secret_rules
@@ -66,6 +68,8 @@ class JobCase(unittest.TestCase):
             roles=ROLES,
             gate=GATE,
             digest=DIGEST,
+            owner=OwnerRules(self.root / "home"),
+            settler=Settler(build_settings(), ROLES, {"ASTRONOUS_HOME": str(self.root / "home")}),
             clock=boot_clock,
             wall_clock=time.time,
         )

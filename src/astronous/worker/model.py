@@ -56,6 +56,9 @@ class Job:
     workspace: Workspace | None = None
     role: str = ""
     adapter: str = ""
+    provider: str = ""
+    step: str = ""
+    """The job of the flow, such as `gate` or `builder`."""
     account: str = ""
     model: str = ""
     effort: str = ""
@@ -80,11 +83,12 @@ class Job:
         try:
             spec = data["spec"]
             place = spec.get("workspace")
-            texts = ("role", "adapter", "account", "model", "effort", "session", "files")
+            texts = ("role", "adapter", "provider", "account", "model", "effort", "session", "files")
             return cls(
                 key=str(data["key"]),
                 token=str(data["token"]),
                 kind=str(spec["kind"]),
+                step=str(spec.get("job") or ""),
                 project=str(spec.get("project") or ""),
                 subject=str(spec["subject"]),
                 workspace=Workspace.from_dict(place) if place else None,

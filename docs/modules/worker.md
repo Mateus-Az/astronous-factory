@@ -41,6 +41,11 @@ also covers a machine that could not do its part, such as a Git remote that is a
 
 - Text on the screen is never an answer. A builder that says `READY` without a new commit, a verdict about another commit, or a variant
   without new evidence is `invalid_output`. A file that came with the commit is not evidence.
+- An agent also receives the rules and skills a person wrote ([rulebook](rulebook.md)), read from this machine. After the steps of `gate`
+  pass, the rules that block are checked on the change: a broken one fails the gate with its file, line and text, and one without an
+  answer is `invalid_output`, so it is tried again and the work does not go back.
+- With `settle_reviews` of [findings](findings.md) on, each finding of a reviewer is proven again in copies of the commit and its base, and
+  only what holds goes back. A machine that cannot check it fails the attempt, not the work.
 - The worker pushes, never the agent, to `astronous/<request>/<token>`, after `secrets_gate` read every commit. A builder that ends early has
   its commits pushed too, so that another machine can continue.
 - A session resumes in the tree where it worked, only for the same account. Elsewhere the work starts again from the pushed commit.
@@ -62,7 +67,7 @@ Under `$ASTRONOUS_HOME/worker/<machine>/`: `work/` (one folder per job), `spool/
   another attempt, but they spend quota. Run the worker under a service manager that restarts it.
 - `memory` is inferred: a SIGKILL the worker did not send, on a machine whose `wrap` limits memory.
 - `agent.advice` sees only whether the tree changes; tool calls are not read from the events of an agent.
-- An image reviewer receives no images yet: the coordinator has no route to read evidence, so the role answers `unsure`.
+- An image reviewer would receive no images: pictures are taken of the batch, after the reviews. `astronous validate` refuses one.
 - `clean_up` does not remove remote branches, local copies of repositories or processes of other programs.
 - Uncommitted changes are not delivered. Submodules and Git LFS files are not fetched.
 - The measurements are of the whole machine. Inside a container with its own limits, declare those limits as `capacity`.
