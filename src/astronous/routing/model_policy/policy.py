@@ -6,7 +6,7 @@ refused here, so a typo can never turn into silent default behavior later.
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -28,12 +28,18 @@ class Choice:
 
 @dataclass(frozen=True)
 class RequiredRule:
-    """The owner fixes some fields of the choice; `blocks_fallback` forbids switching provider."""
+    """The owner fixes some fields of the choice; `blocks_fallback` forbids switching provider.
+
+    `providers` are tried in order. `fallback` names who may take over after them: empty is nobody,
+    None means the rule does not say.
+    """
 
     id: str
     when: Mapping[str, frozenset[str]]
     force: Mapping[str, str]
     blocks_fallback: bool
+    providers: tuple[str, ...] = ()
+    fallback: tuple[str, ...] | None = None
 
     def matches(self, facts: Mapping[str, str]) -> bool:
         return _matches(self.when, facts)
@@ -83,6 +89,8 @@ class Policy:
     cache_ttl_minutes: float = 60.0
     escalate_after: int = 1
     """Failed attempts that buy one step on the ladders."""
+    cell_providers: Mapping[tuple[str, str], tuple[str, ...]] = field(default_factory=dict)
+    """(role, risk) to the providers of a cell that lists several; its Choice holds the first."""
 
     @property
     def strict_risk(self) -> str:
@@ -135,6 +143,7 @@ def parse_policy(data: object) -> Policy:
         forbidden=tuple(_parse_forbidden(raw, i, risks) for i, raw in enumerate(_items(root, "forbidden"))),
         provider_priority=_names(root.get("provider_priority"), "provider_priority"),
         defaults=_parse_defaults(root.get("defaults"), risks, efforts),
+        cell_providers=_parse_cell_providers(root.get("defaults")),
         min_samples=_count(root.get("min_samples"), "min_samples", minimum=1),
         quality_floor=quality_floor,
         strict_quality_floor=strict_floor,
@@ -151,20 +160,41 @@ def _parse_required(raw: object, index: int, risks: Sequence[str], efforts: Sequ
     where = f"required[{index}]"
     rule = _mapping(raw, where)
     force = _mapping(rule.get("force"), f"{where}.force")
-    unknown = set(force) - set(FORCEABLE)
+    unknown = set(force) - {*FORCEABLE, "providers"}
     if not force or unknown:
         raise ConfigError(
             f"{where}.force must set some of {', '.join(FORCEABLE)}; got {sorted(unknown) or 'nothing'}"
         )
     if "effort" in force:
         _one_of(force["effort"], efforts, f"{where}.force.effort")
-    default_blocks = "provider" in force or "model" in force
+    providers = _parse_providers(force, f"{where}.force") if "providers" in force else ()
+    fallback = _parse_fallback(rule, where)
+    default_blocks = "provider" in force or "model" in force or bool(providers)
+    blocks = rule.get("blocks_fallback", default_blocks) if fallback is None else not fallback
     return RequiredRule(
         id=_rule_id(rule, where),
         when=_parse_when(rule.get("when"), where, risks),
-        force={key: str(value) for key, value in force.items()},
-        blocks_fallback=_flag(rule.get("blocks_fallback", default_blocks), f"{where}.blocks_fallback"),
+        force={key: str(value) for key, value in force.items() if key != "providers"},
+        blocks_fallback=_flag(blocks, f"{where}.blocks_fallback"),
+        providers=providers,
+        fallback=fallback,
     )
+
+
+def _parse_providers(raw: Mapping[str, Any], where: str) -> tuple[str, ...]:
+    if "provider" in raw:
+        raise ConfigError(f"{where} has both provider and providers; keep one")
+    return tuple(dict.fromkeys(_names(raw["providers"], f"{where}.providers")))
+
+
+def _parse_fallback(rule: Mapping[str, Any], where: str) -> tuple[str, ...] | None:
+    if "fallback" not in rule:
+        return None
+    if "blocks_fallback" in rule:
+        raise ConfigError(f"{where} has both fallback and blocks_fallback; keep one")
+    if rule["fallback"] == "none":
+        return ()
+    return tuple(dict.fromkeys(_names(rule["fallback"], f"{where}.fallback")))
 
 
 def _parse_forbidden(raw: object, index: int, risks: Sequence[str]) -> ForbiddenRule:
@@ -208,10 +238,21 @@ def _parse_defaults(
     return matrix
 
 
+def _parse_cell_providers(raw: object) -> Mapping[tuple[str, str], tuple[str, ...]]:
+    """Read the lists of cells that `_parse_defaults` has already validated."""
+    return {
+        (str(role), str(risk)): _parse_providers(cell, f"defaults.{role}.{risk}")
+        for role, cells in _mapping(raw, "defaults").items()
+        for risk, cell in cells.items()
+        if "providers" in cell
+    }
+
+
 def _parse_choice(raw: object, where: str, efforts: Sequence[str]) -> Choice:
     cell = _mapping(raw, where)
+    providers = _parse_providers(cell, where) if "providers" in cell else ()
     return Choice(
-        provider=_text(cell.get("provider"), f"{where}.provider"),
+        provider=providers[0] if providers else _text(cell.get("provider"), f"{where}.provider"),
         model=_text(cell.get("model"), f"{where}.model"),
         effort=_one_of(cell.get("effort"), efforts, f"{where}.effort"),
     )
