@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "astronous-factory"
+version = "0.1.0"
+description = "A deterministic software factory for many coding agents"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["PyYAML>=6.0"]
+
+[project.optional-dependencies]
+dev = ["ruff==0.14.0", "mypy==1.18.2", "types-PyYAML>=6.0"]
+
+[project.scripts]
+astronous = "astronous.cli.main:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+astronous = ["**/*.yaml", "**/*.md"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B", "SIM", "C4", "C90", "RET", "PTH", "S602", "S605", "T10", "ERA"]
+ignore = ["E501"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.mypy]
+strict = true
+files = ["src"]
+mypy_path = "src"
+namespace_packages = false

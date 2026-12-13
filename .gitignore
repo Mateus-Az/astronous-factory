@@ -1,0 +1,11 @@
+__pycache__/
+*.egg-info/
+node_modules/
+dist/
+build/
+.venv/
+.ruff_cache/
+*.log
+*.tmp
+.env*
+local/
