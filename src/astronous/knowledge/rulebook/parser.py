@@ -129,4 +129,8 @@ def _add_rule_options(command: argparse.ArgumentParser) -> None:
 
 def _add_project_folder(command: argparse.ArgumentParser) -> None:
     command.add_argument("--project")
-    command.add_argument("--folder", type=Path, help="a copy of the project, to count the rules it carries")
+    command.add_argument(
+        "--folder",
+        type=Path,
+        help="a copy of the project, to count the rules it carries and the files it has",
+    )

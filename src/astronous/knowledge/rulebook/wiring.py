@@ -204,6 +204,21 @@ def project_files(folder: Path) -> tuple[Path, tuple[str, ...]] | None:
     return git.root, tuple(path for path in git.tree_paths() if path.startswith(prefix))
 
 
+def local_project_files(home: Path) -> dict[str, tuple[str, ...]]:
+    """Return the files of each configured project whose repository is a Git worktree on this machine."""
+    projects = _section(read_yaml(home / _CONFIGURATION, {}), "projects")
+    found: dict[str, tuple[str, ...]] = {}
+    for name, entry in projects.items():
+        repository = entry.get("repository") if isinstance(entry, dict) else None
+        if not isinstance(repository, str):
+            continue
+        folder = Path(repository).expanduser()
+        tree = project_files(folder) if folder.is_dir() else None
+        if tree:
+            found[str(name)] = tree[1]
+    return found
+
+
 def known_names(home: Path) -> Mapping[str, tuple[str, ...]]:
     """Return the projects, roles and providers the factory knows, to notice a name that is written wrong."""
     roles = config_path("roles", {"ASTRONOUS_HOME": str(home)})

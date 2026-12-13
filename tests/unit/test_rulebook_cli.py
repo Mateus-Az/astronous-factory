@@ -393,5 +393,37 @@ class LoadTest(CliCase):
             read.assert_not_called()
 
 
+class PathPatternTest(CliCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.shop = self.make_repository()
+        self.write("home/rulebook/rules/nowhere.md", "---\npath: nowhere/**\n---\nFor the nowhere folder.\n")
+        self.write("home/rulebook/rules/sources.md", "---\npath: src/**\n---\nFor the sources.\n")
+
+    def test_a_path_pattern_that_matches_no_file_is_named_with_the_rule(self) -> None:
+        printed = self.run_cli("check", "--folder", str(self.shop))
+        self.assertIn(
+            "note: rules/nowhere: the path pattern 'nowhere/**' matches no file of the project", printed
+        )
+        self.assertNotIn("rules/sources:", printed)
+
+    def test_a_rule_of_a_project_is_checked_through_the_repository_of_that_project(self) -> None:
+        self.write("home/astronous.yaml", f"projects: {{web-shop: {{repository: {self.shop}}}}}\n")
+        self.write("home/rulebook/rules/nowhere.md", "---\nproject: web-shop\npath: nowhere/**\n---\nx\n")
+        for arguments in (("check",), ("check", "--project", "web-shop")):
+            printed = self.run_cli(*arguments)
+            self.assertIn(
+                "note: rules/nowhere: the path pattern 'nowhere/**' matches no file of the project", printed
+            )
+            self.assertNotIn("rules/sources:", printed)
+
+    def test_a_rule_of_a_project_without_a_configuration_uses_the_folder_given(self) -> None:
+        self.write("home/rulebook/rules/nowhere.md", "---\nproject: web-shop\npath: nowhere/**\n---\nx\n")
+        self.assertIn(
+            "note: rules/nowhere: the path pattern 'nowhere/**' matches no file",
+            self.run_cli("check", "--folder", str(self.shop)),
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

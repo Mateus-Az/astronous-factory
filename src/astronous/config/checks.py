@@ -1,7 +1,9 @@
-"""Finds what no single section shows: a job that fits no machine, a flow without its gates, work nobody may do."""
+"""Finds what no single section shows: a job that fits no machine, a flow without its gates, work nobody may do, a path that names no file."""
 
+import fnmatch
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 
 from astronous.common.errors import AstronousError, ConfigError
 from astronous.config.model import Account, Adapter, Gate, Machine, Project, Provider, Resources
@@ -10,6 +12,8 @@ from astronous.config.rules import parse_model_policy
 from astronous.engine.actions import ActionKind
 from astronous.engine.facts import declared_job
 from astronous.engine.flow import Flow
+from astronous.knowledge.rulebook.model import Item
+from astronous.knowledge.rulebook.paths import ProjectFiles, missing, warning
 from astronous.quality.roles import load_config
 from astronous.routing.model_policy.policy import ANY_ROLE, Policy
 
@@ -31,7 +35,7 @@ class Parts:
     projects: Mapping[str, Project]
 
 
-def check_parts(root: Reader, parts: Parts) -> None:
+def check_parts(root: Reader, parts: Parts, home: Path) -> None:
     """Refuse contradictions and warn about what will leave work waiting."""
     if root.child("machines").is_sound():
         _check_capacity(root, parts)
@@ -39,6 +43,7 @@ def check_parts(root: Reader, parts: Parts) -> None:
     _check_project_gates(root.child("projects"), parts)
     _check_reviewers(root.child("projects"), parts)
     _check_ceilings(root, parts)
+    _warn_about_paths(root, parts, home)
     _warn_about_accounts(root, parts)
     _warn_about_conversations(root, parts)
     _warn_about_policy(root, parts)
@@ -158,6 +163,77 @@ def _gate_jobs(flow: Flow) -> frozenset[str]:
     stages = (stage for subject in flow.subjects.values() for stage in subject.stages.values())
     jobs = {rule.job for stage in stages for rule in stage.rules if rule.do is ActionKind.RUN}
     return frozenset(jobs - WORKER_JOBS)
+
+
+def _warn_about_paths(root: Reader, parts: Parts, home: Path) -> None:
+    """Warn about a rule, a skill or a profile area that fits no file: nobody receives it, or no request picks it."""
+    items, problem = _rulebook_items(home)
+    if problem:
+        root.child("rules").warn("rulebook", problem)
+    has_paths = any(item.scope.path for item in items)
+    if has_paths or any(project.profiles for project in parts.projects.values()):
+        sources = {
+            project.name: files
+            for project in parts.projects.values()
+            if (files := _project_files(project.repository)) is not None
+        }
+        _warn_about_profile_areas(root, parts, sources)
+        _warn_about_rule_paths(root, items, ProjectFiles(sources))
+
+
+def _warn_about_profile_areas(root: Reader, parts: Parts, sources: Mapping[str, tuple[str, ...]]) -> None:
+    """Name an area that fits no file of its project: it never picks the profile for that file."""
+    profiles = root.child("projects")
+    for project in parts.projects.values():
+        files = sources.get(project.name)
+        if files is None:
+            continue
+        entry = profiles.child(project.name).child("profiles")
+        for name, areas in project.profiles.items():
+            for area in areas:
+                if not any(fnmatch.fnmatchcase(path, area) for path in files):
+                    entry.child(name).warn("areas", warning(area))
+
+
+def _warn_about_rule_paths(root: Reader, items: Iterable[Item], sources: ProjectFiles) -> None:
+    """Name a rule or skill path that fits no file of its projects: no request reaches it."""
+    for item in items:
+        paths = sources.for_scope(item.scope.project)
+        if paths is None:
+            continue
+        for pattern in missing(item.scope.path, paths):
+            root.warn("", f"{item.key}: the path pattern {warning(pattern)}")
+
+
+def _rulebook_items(home: Path) -> tuple[tuple[Item, ...], str]:
+    """Return the rules and skills a person has, and why they could not be read, if they could not."""
+    from astronous.knowledge.rulebook.folders import read_rulebook
+    from astronous.knowledge.rulebook.loader import read_item
+    from astronous.knowledge.rulebook.model import RulebookError
+    from astronous.knowledge.rulebook.wiring import read_settings
+
+    try:
+        settings = read_settings(home)
+    except ConfigError as error:
+        return (), f"is not read, so no rule path is checked: {error}"
+    items = []
+    for key, files in read_rulebook(settings.folder or home / "rulebook").items.items():
+        try:
+            items.append(read_item(key, files))
+        except RulebookError:
+            continue
+    return tuple(items), ""
+
+
+def _project_files(repository: str) -> tuple[str, ...] | None:
+    """Return the files of a project that is a Git worktree on this disk; None when the machine does not have it."""
+    from astronous.knowledge.rulebook.wiring import project_files
+
+    folder = Path(repository).expanduser()
+    if not repository or not folder.is_dir():
+        return None
+    found = project_files(folder)
+    return found[1] if found else None
 
 
 def _warn_about_conversations(root: Reader, parts: Parts) -> None:

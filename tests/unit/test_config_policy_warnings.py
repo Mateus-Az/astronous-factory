@@ -1,6 +1,8 @@
 """Loading warns about what the model policy decides and the rest of the file would silently drop."""
 
+import subprocess
 import unittest
+from pathlib import Path
 
 from astronous.config import load
 from tests.unit.test_cli_config import THREE_PROJECTS, ConfigurationTest
@@ -62,6 +64,80 @@ class ModelPolicyWarningTest(ConfigurationTest):
             '"--effort={effort}"]\n    input: stdin\n    environment: {EFFORT: "{effort}"}',
         )
         self.assertNotIn("adapters.agent-events.start", found)
+
+
+class ProfileAreaWarningTest(ConfigurationTest):
+    """A profile area that names no file of a repository on this disk would leave every request at `default`."""
+
+    def make_shop(self, *files: str) -> Path:
+        shop = self.home / "shop"
+        for path in files:
+            (shop / path).parent.mkdir(parents=True, exist_ok=True)
+            (shop / path).write_text("", encoding="utf-8")
+        subprocess.run(["git", "-C", str(shop), "init", "-q"], check=True)
+        subprocess.run(["git", "-C", str(shop), "add", "."], check=True)
+        return shop
+
+    def configuration(self, shop: Path, profiles: str) -> Path:
+        text = THREE_PROJECTS.replace(
+            "repository: ssh://git.example/web-shop.git", f"repository: {shop}"
+        ).replace(
+            'profiles: {ui: {areas: ["src/ui/**"]}, server: {areas: ["src/server/**"]}}',
+            profiles,
+        )
+        return make_home(self.home, text)
+
+    def test_an_area_that_matches_no_file_is_named_and_one_that_matches_is_not(self) -> None:
+        shop = self.make_shop("src/ui/form.ts")
+        path = self.configuration(
+            shop,
+            'profiles: {ui: {areas: ["src/ui/**"]}, server: {areas: ["nowhere/**"]}}',
+        )
+        found = "\n".join(load(path).warnings)
+        self.assertIn("projects.web-shop.profiles.server.areas: 'nowhere/**' matches no file", found)
+        self.assertNotIn("projects.web-shop.profiles.ui.areas", found)
+
+    def test_a_star_crosses_a_folder_as_it_does_when_the_profile_is_chosen(self) -> None:
+        shop = self.make_shop("src/ui/form.ts")
+        path = self.configuration(
+            shop,
+            'profiles: {cross: {areas: ["src/*"]}, folder: {areas: ["src/ui"]}}',
+        )
+        found = "\n".join(load(path).warnings)
+        self.assertNotIn("projects.web-shop.profiles.cross", found)
+        self.assertIn("projects.web-shop.profiles.folder.areas: 'src/ui' matches no file", found)
+
+    def test_a_file_added_between_two_loads_removes_the_warning(self) -> None:
+        shop = self.make_shop("README.md")
+        path = self.configuration(shop, 'profiles: {ui: {areas: ["src/ui/**"]}}')
+        self.assertIn("projects.web-shop.profiles.ui.areas", "\n".join(load(path).warnings))
+        (shop / "src" / "ui").mkdir(parents=True)
+        (shop / "src" / "ui" / "form.ts").write_text("", encoding="utf-8")
+        subprocess.run(["git", "-C", str(shop), "add", "."], check=True)
+        self.assertNotIn("projects.web-shop.profiles.ui.areas", "\n".join(load(path).warnings))
+
+
+class RulePathWarningTest(ConfigurationTest):
+    """A rule of a project whose path names no file is never delivered, and `validate` says so."""
+
+    def test_a_rule_path_that_matches_no_file_is_named_and_one_that_matches_is_not(self) -> None:
+        shop = self.home / "shop"
+        (shop / "src" / "ui").mkdir(parents=True)
+        (shop / "src" / "ui" / "form.ts").write_text("", encoding="utf-8")
+        subprocess.run(["git", "-C", str(shop), "init", "-q"], check=True)
+        subprocess.run(["git", "-C", str(shop), "add", "."], check=True)
+        text = THREE_PROJECTS.replace("repository: ssh://git.example/web-shop.git", f"repository: {shop}")
+        path = make_home(self.home, text)
+        (self.home / "rulebook" / "rules").mkdir(parents=True)
+        (self.home / "rulebook" / "rules" / "nowhere.md").write_text(
+            "---\nproject: web-shop\npath: nowhere/**\n---\nx\n", encoding="utf-8"
+        )
+        (self.home / "rulebook" / "rules" / "sources.md").write_text(
+            "---\nproject: web-shop\npath: src/ui/**\n---\nx\n", encoding="utf-8"
+        )
+        found = "\n".join(load(path).warnings)
+        self.assertIn("rules/nowhere: the path pattern 'nowhere/**' matches no file", found)
+        self.assertNotIn("rules/sources", found)
 
 
 if __name__ == "__main__":
