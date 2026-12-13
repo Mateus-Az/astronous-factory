@@ -121,6 +121,7 @@ A named set of commands that pass or fail.
 | `uses` | `{}` | What it takes from its machine |
 | `timeout` | `20m` | Longer than this is a failed attempt |
 | `unavailable` | `[]` | Exit codes of a step that mean "the machine failed, not the code", such as `[2, 75]`. See below |
+| `ran` | | File in the project where the steps list the tests they ran; see [precheck](modules/precheck.md) |
 
 **A check that calls another machine.** A step that fails sends the work back to its builder. When the step runs its build elsewhere, give the
 codes with which it says that the other machine did not answer:
@@ -194,6 +195,10 @@ rules:
   visual_check: {captures: shots, scenes: [{id: cart}]}   # judge the frames of the evidence gate; off without it
   precheck: {}                                     # look at the diff before a gate runs its steps; off without it
 ```
+
+When the change requires tests (`mirrors` of [precheck](modules/precheck.md)), every step of the gate gets their names in
+`ASTRONOUS_REQUIRED_TESTS`, one per line. A gate with `ran: <file in the project>` also fails when its steps pass and a
+required name is not a line of that file.
 
 [context_pack](modules/context_pack.md) says what each prompt contains, [lessons](modules/lessons.md) how a person confirms one, and
 [decomposer](modules/decomposer.md) what a person is asked before a request is cut. The running factory reads `cleanup`, `collision`,

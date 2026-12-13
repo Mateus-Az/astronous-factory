@@ -64,4 +64,5 @@ def _report(verdict: Verdict) -> dict[str, Any]:
         "verdict": verdict.outcome.value,
         "summary": verdict.summary,
         "checks": [replace(check, items=check.items[:_MAX_ITEMS]).to_dict() for check in found],
+        **({"required_tests": list(verdict.required_tests)} if verdict.required_tests else {}),
     }

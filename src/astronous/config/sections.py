@@ -172,7 +172,10 @@ def _parse_gate(name: str, entry: Reader) -> Gate:
         variants=entry.names("variants"),
         files=entry.text("files", ""),
         unavailable=entry.exit_codes("unavailable"),
+        ran=entry.text("ran", ""),
     )
+    if gate.ran.startswith("/") or ".." in gate.ran.split("/"):
+        entry.refuse("ran", "must be a path inside the project")
     entry.check_placeholders("files", gate.files, ("variant",))
     if len(gate.variants) > 1 and gate.files and "{variant}" not in gate.files:
         entry.refuse("files", "needs {variant}, or one variant would count as the evidence of another")

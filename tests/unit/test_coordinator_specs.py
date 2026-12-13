@@ -19,7 +19,7 @@ class SpecTest(WorldTest):
         for job in ("gate", "evidence"):
             gate = find_gate(world.configuration, world.configuration.projects["web-shop"], job)
             assert gate
-            gates[gate.name] = replace(gate, unavailable=(75,))  # type: ignore[index]
+            gates[gate.name] = replace(gate, unavailable=(75,), ran="ran.txt" if rules else "")  # type: ignore[index]
         worker, found = world.join(), {}
         observe_base(worker)
         world.request("cart")
@@ -38,11 +38,13 @@ class SpecTest(WorldTest):
         self.assertEqual(specs["gate"]["precheck"], CHECKS["precheck"])
         self.assertEqual(specs["evidence"]["visual_check"], CHECKS["visual_check"])
         self.assertNotIn("precheck", specs["tests"])
+        self.assertEqual(specs["gate"]["ran"], "ran.txt")
         self.assertEqual(self.watched["collision"], {})
 
     def test_checks_nobody_declared_reach_no_job(self) -> None:
         specs = self.specs()
         self.assertNotIn("precheck", specs["gate"])
+        self.assertNotIn("ran", specs["gate"])
         self.assertNotIn("visual_check", specs["evidence"])
         self.assertIsNone(self.watched["collision"])
 
