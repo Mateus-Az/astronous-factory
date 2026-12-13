@@ -1,0 +1,10 @@
+# Change any of these in $ASTRONOUS_HOME/config/panel.yaml.
+listen: 127.0.0.1:7411
+hosts: []          # extra `Host` names, when people reach the page by another name
+expose: false      # must be true to listen outside this computer; put a TLS proxy in front
+person: ""         # who answers; must be in `people` of astronous.yaml. Empty: the system user
+stuck_after: 2h    # time in one stage after which a request is listed as stuck
+session: 12h       # how long a login lasts
+path: [queue, build, gate, review, batch, tests, evidence, approval, main]
+final_stages: [main, cancelled]
+waits_for_person: [approval, escalated]
