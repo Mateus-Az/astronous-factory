@@ -484,6 +484,64 @@ class AvailabilityTest(ChooserCase):
         self.assertEqual("wait", decision.action)
 
 
+class ProviderListTest(ChooserCase):
+    CLOSED = [Account("a1", available=False)]
+
+    def rule(self, **changes: Any) -> dict[str, Any]:
+        force = {"providers": ["provider-a", "provider-b"], "model": "model-mid", "effort": "high"}
+        return {"id": "hard-work", "force": force, **changes}
+
+    def test_next_listed_provider_runs_the_same_model_and_effort(self) -> None:
+        decision = self.decide(availability={"provider-a": self.CLOSED}, required=[self.rule()])
+        self.assertEqual(
+            ("run", "provider-b", "model-mid", "high", False),
+            (decision.action, decision.provider, decision.model, decision.effort, decision.fallback),
+        )
+
+    def test_cell_may_list_providers(self) -> None:
+        cell = {"providers": ["provider-a", "provider-b"], "model": "model-mid", "effort": "high"}
+        defaults = {"*": dict.fromkeys(policy_data()["risk_levels"], cell)}
+        decision = self.decide(availability={"provider-a": self.CLOSED}, defaults=defaults)
+        self.assertEqual(("run", "provider-b"), (decision.action, decision.provider))
+
+    def test_task_stays_on_the_listed_provider_of_its_account(self) -> None:
+        availability = {"provider-b": [Account("b1")]}
+        request = build_request(account="b1")
+        decision = self.decide(request, availability=availability, required=[self.rule()])
+        self.assertEqual(("provider-b", "b1"), (decision.provider, decision.account))
+
+    def test_exhausted_list_waits_and_names_the_rule(self) -> None:
+        availability = {"provider-a": self.CLOSED, "provider-b": [Account("b1", available=False)]}
+        history = outcomes(("provider-c", "model-mid", "high"), 8, 0)
+        rule = self.rule(fallback="none")
+        decision = self.decide(history=history, availability=availability, required=[rule])
+        self.assertEqual("wait", decision.action)
+        self.assertIn("hard-work", decision.reason)
+
+    def test_only_a_listed_fallback_takes_over(self) -> None:
+        availability = {"provider-a": self.CLOSED, "provider-b": [Account("b1", available=False)]}
+        history = outcomes(("provider-c", "model-mid", "high"), 5, 0)
+        history += outcomes(("provider-d", "model-mid", "high"), 8, 0)
+        rule = self.rule(fallback=["provider-c"])
+        decision = self.decide(history=history, availability=availability, required=[rule])
+        self.assertEqual(("run", "provider-c", True), (decision.action, decision.provider, decision.fallback))
+
+    def test_rule_without_a_list_leaves_the_decision_as_before(self) -> None:
+        rule = {"id": "one", "force": {"provider": "provider-a"}}
+        told = self.decide(required=[rule]).as_dict()
+        self.assertFalse({"providers", "limit"} & set(told))
+
+    def test_ambiguous_lists_are_refused(self) -> None:
+        both = {"id": "x", "force": {"provider": "provider-a", "providers": ["provider-b"]}}
+        twice = self.rule(fallback="none", blocks_fallback=False)
+        for rule in (both, twice):
+            with self.assertRaises(ConfigError):
+                self.decide(required=[rule])
+        other = {"id": "y", "force": {"provider": "provider-b"}}
+        with self.assertRaises(ConfigError):
+            self.decide(required=[self.rule(), other])
+
+
 class PolicyValidationTest(unittest.TestCase):
     def refused(self, mutate: Any) -> None:
         data = copy.deepcopy(policy_data())

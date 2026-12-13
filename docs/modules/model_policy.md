@@ -8,7 +8,7 @@ Picks provider, account, model and effort for one task from measured results, wi
 Each step may only refine the one before it. Rules are never overridden by data.
 
 1. **Owner rules.** `required` rules force a provider, model or effort; `forbidden` rules veto models whose name contains a listed
-   term (`unless_requested` lets an owner request lift it). Contradicting rules are refused.
+   term (`unless_requested` lets an owner request lift it). Contradicting rules are refused. See *Several providers* below.
 2. **History.** A setting (provider, model, effort) qualifies with at least `min_samples` records of the same kind and role and a
    first-try rate of at least `quality_floor` (`strict_quality_floor` at the last risk level). Every started task counts, failures
    included. The lowest median tokens wins (minutes if any lacks tokens), then minutes, rate, priority.
@@ -31,6 +31,25 @@ Each step may only refine the one before it. Rules are never overridden by data.
      otherwise the decision is `wait`.
 
    Using several accounts must respect each provider's terms. Only a person enables an account; this module never does.
+
+## Several providers
+
+A `defaults` cell or the `force` of a `required` rule may say `providers: [a, b]` instead of `provider: a`. The same model and effort
+go to the first one that can take the work, tried in that order; a task keeps the provider of its own account while that account is open.
+
+```yaml
+required:
+  - {id: hard-work, when: {risk: [high]}, force: {providers: [provider-a, provider-b], model: model-large, effort: high},
+     fallback: none}
+```
+
+- A rule with `providers` blocks switching to anyone else, as a rule with `provider` does; `blocks_fallback: false` lifts that.
+- `fallback: none` says the same in words. `fallback: [c, d]` lets those providers take over, in that order, when no named one can; each
+  keeps the effort, and the model if it lists it, else runs its first model that no rule vetoes. `fallback` replaces `blocks_fallback`;
+  a rule that blocks wins over one that lists. The command line, which knows no provider's models, switches only to a setting
+  measured with the forced model.
+- A cell with `providers` and no rule tries them first and then switches as without the list.
+- When the work waits, `status` names the rule.
 
 ## In the running factory
 
@@ -83,6 +102,7 @@ History is one JSON record per line, written by `record` or `append_outcome`, wh
 read back (empty text, negative or non-finite number). Numbers in the policy, the history and the account file must be finite. `attempt` is 1 or more.
 ## Limits
 
+- `validate` and `reload` check only the first provider of a `providers` list in a cell, and none of the list of a rule or of `fallback`.
 - The model ladder is one list for all providers; a provider that lacks a ladder model needs its own rule.
 - Switching provider uses only settings measured for the same kind and role.
 - The caller keeps `running` and `recent` up to date; two requests decided in the same instant without it still tie.

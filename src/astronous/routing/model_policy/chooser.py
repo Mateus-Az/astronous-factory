@@ -16,7 +16,7 @@ from astronous.common.errors import ConfigError
 from astronous.routing.model_policy.availability import Availability, Pick, Want, is_usable, pick_account
 from astronous.routing.model_policy.history import GroupStats, Outcome, group_outcomes
 from astronous.routing.model_policy.policy import ANY_ROLE, Choice, Policy
-from astronous.routing.model_policy.rules import Constraints, resolve_constraints
+from astronous.routing.model_policy.rules import Constraints, Limit, resolve_constraints
 
 RUN = "run"
 WAIT = "wait"
@@ -59,7 +59,10 @@ class Discarded:
 @dataclass(frozen=True)
 class Decision:
     """`origin` names the step that settled the choice: rule, history, default, exploration,
-    escalation, post-diff or fallback. A `wait` decision carries what would have run."""
+    escalation, post-diff or fallback. A `wait` decision carries what would have run.
+
+    `providers` are those the owner listed for this work, in the order they are tried; `limit` is set
+    when a rule says who may take over after them."""
 
     action: str
     kind: str
@@ -77,10 +80,15 @@ class Decision:
     basis: GroupStats | None
     discarded: tuple[Discarded, ...]
     fallback: bool
+    providers: tuple[str, ...] = ()
+    limit: Limit | None = None
 
     def as_dict(self) -> dict[str, Any]:
         """Return a JSON-ready form; rates are rounded for reading."""
         rounded: dict[str, Any] = _rounded(asdict(self))
+        for name in ("providers", "limit"):
+            if not rounded[name]:
+                del rounded[name]
         return rounded
 
 
@@ -91,6 +99,7 @@ class _Plan:
     notes: tuple[str, ...]
     basis: GroupStats | None
     discarded: tuple[Discarded, ...]
+    providers: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -147,7 +156,8 @@ def _initial_plan(context: _Context) -> _Plan:
     best = min(eligible, key=_cost_order(context, eligible))
     cost = "tokens" if _all_have_tokens(eligible) else "minutes"
     reason = f"lowest median {cost} among {len(eligible)} setting(s) that pass first try"
-    return _Plan(Choice(best.provider, best.model, best.effort), "history", (reason,), best, shown)
+    choice = Choice(best.provider, best.model, best.effort)
+    return _Plan(choice, "history", (reason,), best, shown, context.constraints.providers)
 
 
 def _on_own_provider(context: _Context, eligible: list[GroupStats]) -> list[GroupStats]:
@@ -170,6 +180,9 @@ def _quality_floor(context: _Context) -> float:
 def _why_not_eligible(context: _Context, stats: GroupStats) -> str | None:
     policy = context.policy
     floor = _quality_floor(context)
+    named = context.constraints.providers
+    if named and stats.provider not in named:
+        return "provider is not named by the owner rule"
     if stats.samples < policy.min_samples:
         return f"{stats.samples} of {policy.min_samples} samples needed"
     if stats.first_try_rate < floor:
@@ -207,13 +220,20 @@ def _last_if_missing(value: float | None) -> float:
 
 def _default_plan(context: _Context, discarded: tuple[Discarded, ...]) -> _Plan:
     matrix = context.policy.defaults
-    cell = matrix.get(context.request.role, matrix[ANY_ROLE])[context.risk]
-    forced = context.constraints.forced
-    choice = replace(cell, **forced)
+    role = context.request.role if context.request.role in matrix else ANY_ROLE
+    cell = matrix[role][context.risk]
+    forced, named = context.constraints.forced, context.constraints.providers
     origin, reason = (
-        ("rule", "owner rule fixes the choice") if forced else ("default", "no measured setting qualifies")
+        ("rule", "owner rule fixes the choice")
+        if forced or named
+        else ("default", "no measured setting qualifies")
     )
-    return _Plan(_avoid_vetoed_model(context, choice), origin, (reason,), None, discarded)
+    if not named and "provider" not in forced:
+        named = context.policy.cell_providers.get((role, context.risk), ())
+    if named:
+        cell = replace(cell, provider=named[0])
+    choice = replace(cell, **forced)
+    return _Plan(_avoid_vetoed_model(context, choice), origin, (reason,), None, discarded, named)
 
 
 def _avoid_vetoed_model(context: _Context, choice: Choice) -> Choice:
@@ -326,16 +346,37 @@ def _adjust_to_diff(context: _Context, plan: _Plan) -> _Plan:
 
 def _settle(context: _Context, plan: _Plan) -> Decision:
     provider = plan.choice.provider
-    if is_usable(provider, context.availability):
-        return _run(context, plan, provider)
+    if plan.providers:
+        plan = replace(plan, providers=_in_turn(context, plan))
+    for name in plan.providers or (provider,):
+        if is_usable(name, context.availability):
+            return _run(context, plan if name == provider else _moved(plan, name), name)
     alternative = None if context.constraints.blocks_fallback else _alternative(context)
     if alternative is None:
         note = f"{provider} has no usable account and no alternative is allowed"
+        if limit := context.constraints.limit:
+            note = f"{note} by rule {', '.join(limit.rules)}"
         return _decision(context, replace(plan, notes=(*plan.notes, note)), WAIT, None)
     choice = Choice(alternative.provider, alternative.model, alternative.effort)
     note = f"{provider} has no usable account: switched to measured {alternative.provider}"
     switched = replace(plan, choice=choice, origin="fallback", notes=(*plan.notes, note), basis=alternative)
     return _run(context, switched, choice.provider)
+
+
+def _in_turn(context: _Context, plan: _Plan) -> tuple[str, ...]:
+    """Order the listed providers: the one of the task's own account, then the planned one, then the rest."""
+
+    def is_not_own(provider: str) -> bool:
+        accounts = context.availability.get(provider, ())
+        return not any(item.name == context.request.account and item.available for item in accounts)
+
+    return tuple(sorted(dict.fromkeys((plan.choice.provider, *plan.providers)), key=is_not_own))
+
+
+def _moved(plan: _Plan, provider: str) -> _Plan:
+    note = f"listed providers: {provider} takes the place of {plan.choice.provider}"
+    choice = replace(plan.choice, provider=provider)
+    return replace(plan, choice=choice, notes=(*plan.notes, note), basis=None)
 
 
 def _run(context: _Context, plan: _Plan, provider: str) -> Decision:
@@ -353,11 +394,19 @@ def _alternative(context: _Context) -> GroupStats | None:
         for stats in context.groups
         if stats.first_try_rate >= floor and is_usable(stats.provider, context.availability)
     ]
-    usable = _on_own_provider(context, usable)
-    if not usable:
-        return None
+    if (limit := context.constraints.limit) and limit.fallback:
+        order = limit.fallback
+        usable = [stats for stats in usable if stats.provider in order]
+        return min(
+            _on_own_provider(context, usable),
+            key=lambda s: (order.index(s.provider), -s.first_try_rate, s.model, s.effort),
+            default=None,
+        )
+    rank = context.policy.provider_rank
     return min(
-        usable, key=lambda s: (-s.first_try_rate, context.policy.provider_rank(s.provider), s.model, s.effort)
+        _on_own_provider(context, usable),
+        key=lambda s: (-s.first_try_rate, rank(s.provider), s.model, s.effort),
+        default=None,
     )
 
 
@@ -380,6 +429,8 @@ def _decision(context: _Context, plan: _Plan, action: str, account: str | None) 
         basis=plan.basis,
         discarded=plan.discarded,
         fallback=plan.origin == "fallback",
+        providers=plan.providers,
+        limit=context.constraints.limit,
     )
 
 
