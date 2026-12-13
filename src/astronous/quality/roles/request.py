@@ -9,6 +9,7 @@ from astronous.quality.roles.errors import RoleError
 from astronous.quality.roles.vocabulary import RISKS
 
 _HEX = re.compile(r"[0-9a-fA-F]+")
+_UNSAFE_IN_INSTRUCTION = re.compile(r"[\x00-\x1f\x7f`]")
 
 
 @dataclass(frozen=True)
@@ -66,6 +67,9 @@ def request_from_mapping(data: Mapping[str, Any]) -> PromptRequest:
     if tip_sha and not _HEX.fullmatch(tip_sha):
         raise RoleError("tip_sha must be a hexadecimal commit id")
     previous = data.get("previous_round")
+    result_file = _text(data, "result_file")
+    if _UNSAFE_IN_INSTRUCTION.search(result_file):
+        raise RoleError("result_file must be a plain path: no line breaks, control characters or backticks")
     return PromptRequest(
         role=_text(data, "role"),
         round_number=round_number,
@@ -86,7 +90,7 @@ def request_from_mapping(data: Mapping[str, Any]) -> PromptRequest:
         previous_round=_previous_round(previous) if previous else None,
         batch_summary=_optional_mapping(data, "batch_summary"),
         required_scenes=_strings(data, "required_scenes"),
-        result_file=_text(data, "result_file"),
+        result_file=result_file,
     )
 
 

@@ -189,7 +189,7 @@ def _finding(item: dict[str, Any], where: str, allow_zero_line: bool, errors: Er
             errors.append(f"{where}: missing {name}{suffix}")
     finding["line"] = line_number(item.get("line"), allow_zero_line, where, errors)
     finding["false_delivery"] = item.get("false_delivery") is True
-    if item.get("false_delivery") not in (None, True, False):
+    if item.get("false_delivery") is not None and not isinstance(item["false_delivery"], bool):
         errors.append(f"{where}: false_delivery must be a boolean")
     return finding
 

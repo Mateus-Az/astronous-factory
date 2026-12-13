@@ -145,7 +145,11 @@ def _criteria(request: PromptRequest, config: RolesConfig, warnings: list[str]) 
 
 
 def _delivery(request: PromptRequest, config: RolesConfig, warnings: list[str]) -> str:
-    return (request.delivery_text or "(missing)")[: config.limits.max_delivery_chars]
+    text, limit = request.delivery_text or "(missing)", config.limits.max_delivery_chars
+    if len(text) > limit:
+        warnings.append(f"delivery text truncated at {limit} of {len(text)} characters")
+        return f"{text[:limit]}\n[... truncated at {limit} characters]"
+    return text
 
 
 def _diff(request: PromptRequest, config: RolesConfig, warnings: list[str]) -> str:

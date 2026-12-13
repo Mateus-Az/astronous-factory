@@ -11,7 +11,8 @@ refuses a verdict with no anchor, a contradiction, or an old commit. It never ca
 - `assemble`: round 1 gets the full text; round 2 or later adds "check only the diff since the reviewed commit" with the
   open and refuted findings; at the round limit it asks the agent to report no convergence.
 - Request, delivery, diff and images sit in data blocks whose marker has a new random suffix per prompt, so text that
-  copies the marker cannot close its block. Diff files outside `scope_areas` become a warning and a block.
+  copies the marker cannot close its block. Diff files outside `scope_areas` become a warning and a block. A cut
+  diff or delivery text says so in a warning. `result_file` sits outside a block, so it may not hold line breaks or backticks.
 - `validate` takes the last JSON object with a `verdict` key and returns every error at once. A finding needs an anchor
   (`reproduction`, `criterion` or `rule`). `CHANGES` needs a `high` finding of reach `default` or `false_delivery`;
   `APPROVE` allows none. A defect already in the base goes in `observations`.
@@ -22,7 +23,8 @@ refuses a verdict with no anchor, a contradiction, or an old commit. It never ca
 
 ## Configuration
 Defaults are in `roles.yaml` next to the code; `$ASTRONOUS_HOME/config/roles.yaml` is merged over it (roles by name).
-Texts come from `--texts-dir`, then `texts_dir`, then the bundled ones.
+Texts come from `--texts-dir`, then `texts_dir`, then the bundled ones. A relative `texts_dir` is read next to the file
+that names it. A role name or alias is letters, digits, `_` or `-`, and names exactly one role.
 
 ```yaml
 limits: {round_limit: 3, max_findings: 6}
@@ -46,5 +48,5 @@ CLI: `python -m astronous.quality.roles {list|check|assemble|validate}`. `valida
 
 ## Limits
 - Verdict words, field names and the three contracts (`review`, `builder`, `approver`) are fixed; the rest is data.
-- Paths with spaces are not recognized in diff headers; scenes match the image path, not its label.
+- Scenes match the image path, not its label. A `line` in a verdict is a plain decimal number of at most 15 digits.
 - The static check is an English text heuristic; set `static_check` words for another language.

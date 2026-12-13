@@ -92,7 +92,7 @@ def _assemble(arguments: argparse.Namespace, config: RolesConfig) -> tuple[Any, 
     if not isinstance(data, dict):
         raise RoleError(f"{arguments.input} must hold one mapping")
     if data.get("diff_path") and not data.get("diff_text"):
-        data["diff_text"] = Path(data["diff_path"]).read_text(encoding="utf-8")
+        data["diff_text"] = Path(str(data["diff_path"])).read_text(encoding="utf-8")
     request = request_from_mapping(data)
     texts = load_texts(config.role(request.role), config, arguments.texts_dir)
     result = assemble(config, request, texts, lambda: secrets.token_hex(8))

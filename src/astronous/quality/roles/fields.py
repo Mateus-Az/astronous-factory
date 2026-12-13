@@ -1,8 +1,10 @@
 """Small readers that normalize one field of a verdict and report what is wrong with it."""
 
+import re
 from typing import Any
 
 Errors = list[str]
+_DIGITS = re.compile(r"[0-9]{1,15}")
 
 
 def clean(value: object) -> str:
@@ -48,10 +50,8 @@ def _with_text(
 def line_number(value: object, allow_zero: bool, where: str, errors: Errors) -> int:
     """Return the line as an integer; text such as "12" is accepted, `true` and `1.5` are not."""
     minimum = 0 if allow_zero else 1
-    try:
-        number = int(str(value).strip())
-    except ValueError:
-        number = None
+    text = str(value).strip()
+    number = int(text) if _DIGITS.fullmatch(text) else None
     if number is None or number < minimum:
         errors.append(f"{where}: line must be an integer >= {minimum}")
         return 0
