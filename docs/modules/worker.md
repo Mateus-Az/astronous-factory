@@ -11,6 +11,10 @@ astronous worker machine-a --url http://127.0.0.1:7410 --secret ~/.astronous/sec
 Everything else comes from the coordinator when the worker joins: capacity, what must stay free, `wrap`, adapters and the homes of the
 enabled accounts. In code: `astronous.worker.service.run(WorkerSettings(machine, url, secret_file, home), stop)`.
 
+The exception is what belongs to the machine: when it starts, the worker reads `config/loop_guard.yaml`,
+[`config/output_digest.yaml`](output_digest.md) and [`config/secrets_gate.yaml`](secrets_gate.md) of its home. A wrong value
+stops it with a message that names the file; a change to one of them needs a restart.
+
 ## How it works
 
 1. **Free capacity.** For each resource, the smaller of `capacity - uses of the jobs held` and `measured - keep_free`. Free processor time,

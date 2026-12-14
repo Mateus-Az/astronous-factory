@@ -76,21 +76,30 @@ def load_settings(
     """Return the settings: bundled defaults, then `$ASTRONOUS_HOME/config/output_digest.yaml`, then `overrides`.
 
     Raises:
-        ConfigError: A key is unknown, or a value has the wrong shape or is not a valid pattern.
+        ConfigError: A key is unknown, or a value has the wrong shape or is not a valid pattern. A wrong value in the
+            user's file is reported with the name of the file, even when `overrides` replaces it.
     """
     merged: dict[str, Any] = dict(read_yaml(BUNDLED_CONFIG, {}))
     user_file = config_path("output_digest", environ)
     user = read_yaml(user_file, {}) or {}
     if not isinstance(user, dict):
         raise ConfigError(f"output_digest: {user_file} must hold a mapping of settings")
-    for layer in (user, overrides or {}):
-        unknown = sorted(set(layer) - set(merged))
-        if unknown:
-            raise ConfigError(
-                f"output_digest: unknown setting(s) {', '.join(unknown)}; see docs/modules/output_digest.md"
-            )
-        merged.update(layer)
-    return _build(merged)
+    try:
+        merged = _overlay(merged, user)
+        if user:
+            _build(merged)
+    except (ConfigError, TypeError, ValueError, RuntimeError) as error:
+        raise ConfigError(f"{user_file}: {error}") from error
+    return _build(_overlay(merged, overrides or {}))
+
+
+def _overlay(base: Mapping[str, Any], layer: Mapping[str, Any]) -> dict[str, Any]:
+    unknown = sorted(set(layer) - set(base))
+    if unknown:
+        raise ConfigError(
+            f"output_digest: unknown setting(s) {', '.join(unknown)}; see docs/modules/output_digest.md"
+        )
+    return {**base, **layer}
 
 
 def _build(values: Mapping[str, Any]) -> Settings:

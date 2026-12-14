@@ -73,15 +73,22 @@ def load_settings(user_path: Path | None = None) -> Settings:
     """Merge the user's file over the packaged defaults.
 
     Raises:
-        ConfigError: A key is unknown, a value is invalid, or a file is not valid YAML.
+        ConfigError: A key is unknown, a value is invalid, or a file is not valid YAML. The message names the file.
     """
     defaults = dict(read_yaml(DEFAULTS_PATH, {}))
     user = (read_yaml(user_path, {}) if user_path else {}) or {}
     if not isinstance(user, dict):
         raise ConfigError(f"{user_path} must be a mapping of settings; see the packaged defaults.yaml")
+    try:
+        return _overlay(defaults, user)
+    except (ConfigError, TypeError, ValueError, OverflowError) as error:
+        raise ConfigError(f"{user_path}: {error}") from error
+
+
+def _overlay(defaults: Mapping[str, Any], user: Mapping[str, Any]) -> Settings:
     unknown = sorted(set(user) - set(defaults) - {"disabled_rules"})
     if unknown:
-        raise ConfigError(f"{user_path}: unknown key(s) {unknown}; valid keys are {sorted(defaults)}")
+        raise ConfigError(f"unknown key(s) {unknown}; valid keys are {sorted(defaults)}")
     merged = {**defaults, **user}
     for rule in _mappings(user, "rules"):
         _require_rule_keys(rule)
