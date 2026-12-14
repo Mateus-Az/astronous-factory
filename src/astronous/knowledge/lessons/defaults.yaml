@@ -1,0 +1,32 @@
+# Defaults of the lessons module. A file at $ASTRONOUS_HOME/config/lessons.yaml overrides any key.
+max_rule_chars: 240
+collect: true       # the running factory proposes a lesson for each rejection; nobody reads it until a person confirms it
+max_proposals: 200  # with this many waiting, only those already there count again
+search:
+  limit: 5
+  max_chars: 1800
+  weights: {file: 4, environment: 3, topic: 2, text: 1}
+audit:
+  obsolete_after_days: 30
+  stalled_after_days: 14
+  triage_above: 20
+  ineffective_after: 2
+# First matching cause wins. `extract` turns a failure record into a proposal for its cause.
+causes:
+  - name: machine
+    pattern: "killed|no space left|connection (closed|reset|timed out|refused)|cannot allocate"
+    rule: "A machine error (disk, memory, connection) is not your code: check the machine and retry before changing anything."
+  - name: missing-test
+    pattern: "did not run|was not run|not tested"
+    rule: "The gate could not run these tests: run them yourself and paste the result in your delivery."
+  - name: duplicate
+    pattern: "redefinition|redeclaration|duplicate|conflict"
+    rule: "A merge produced a repeated name or a conflict: look for the repeated name and for conflicts with the main branch before delivering."
+  - name: broken-test
+    pattern: "failed in|broke"
+    rule: "This test has already blocked a batch: run it before delivering when you touch its area."
+    per_target: true
+  - name: flaky
+    pattern: "flaky|intermittent"
+    rule: "A flaky test: repeat it before blaming your change."
+    per_target: true

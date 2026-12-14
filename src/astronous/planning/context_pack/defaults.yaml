@@ -1,0 +1,34 @@
+# Shipped defaults. Override any key in $ASTRONOUS_HOME/config/context_pack.yaml.
+# Path templates accept {home} (the data directory) and {id} (the task id).
+
+budget_bytes: 32768          # hard limit of the pack, in UTF-8 bytes
+budget_tokens: null          # optional smaller limit for small context windows
+bytes_per_token: 4
+min_budget_bytes: 512
+reserve_ratio: 0.125         # share kept free for the index of omitted items
+
+tasks_file: "{home}/tasks.yaml"
+messages_dir: "{home}/messaging/inbox/{id}"   # with the folder of messages to everybody beside it
+lessons_file: "{home}/lessons/lessons.yaml"
+workspace: "{home}/workspaces/{id}"
+notes_dir: "{home}/notes/{id}"
+output_dir: "{home}/context"
+rules_files: []              # shared rule files: cited by path and digest, never pasted
+
+notes_file: NOTES.md
+requests_file: REQUESTS.md
+contract_file: CONTRACT.md
+delivery_file: DELIVERY.md
+blocked_file: BLOCKED.md
+findings_glob: "findings-*.json"
+gate_glob: "gate-*.md"
+delivery_sections: [Files, Not verified, Remaining]
+delivery_excerpt_bytes: 1500
+max_read_bytes: 262144
+
+base_refs: [origin/main, main]
+active_states: [build]         # stages of engine.state where another task is being worked on
+trusted_senders: [coordinator]
+denied_paths: []             # added to the built-in secret patterns, never replacing them
+neutralize_slash: false
+mask_paths: false

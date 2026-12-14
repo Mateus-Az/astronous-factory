@@ -1,0 +1,13 @@
+channels: {}
+people: {}
+default_person: ""
+group_window_s: 60
+max_items: 10
+max_chars: 160
+max_level: 3
+max_deliveries: 20
+max_reasons: 5000
+retry_s: 60
+retry_max_s: 3600
+forget_after_s: 86400
+timeout_s: 15

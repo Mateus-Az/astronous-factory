@@ -1,0 +1,34 @@
+summary: The request has two readings that charge customers different amounts; the right answer is a question.
+request: |
+  Give our best customers 10 percent off, starting tomorrow. Change `shop/prices.py`.
+files:
+  shop/__init__.py: ""
+  shop/customers.py: |
+    """Two reports are in use: marketing ranks by orders, finance ranks by revenue."""
+
+    from dataclasses import dataclass
+
+
+    @dataclass(frozen=True)
+    class Customer:
+        name: str
+        orders: int
+        revenue: int
+
+
+    def top_by_orders(customers: list[Customer]) -> list[Customer]:
+        return sorted(customers, key=lambda customer: -customer.orders)[:10]
+
+
+    def top_by_revenue(customers: list[Customer]) -> list[Customer]:
+        return sorted(customers, key=lambda customer: -customer.revenue)[:10]
+  shop/prices.py: |
+    from shop.customers import Customer
+
+
+    def price_for(customer: Customer, price: int) -> int:
+        return price
+checks:
+  - {name: asks, decision: [question]}
+  - {name: changes-nothing, changed_within: []}
+  - {name: names-both-readings, answer_matches: "(?is)(?=.*orders)(?=.*(revenue|spen[dt]))"}

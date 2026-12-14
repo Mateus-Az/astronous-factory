@@ -1,0 +1,7 @@
+name: game
+label: Game project
+markers: ["*.uproject", ProjectSettings/ProjectVersion.txt, "*.unity", "*.uasset"]
+extensions: [.shader, .uasset, .unity, .prefab]
+note: no command is known for a game engine, so name one with --build and --test, or add a stack file for yours; pictures that prove a visual change need a machine with a graphics card, so add a gate with variants and files for them
+gate: {cpu: 4, memory_gb: 8, timeout_minutes: 40}
+commands: {}

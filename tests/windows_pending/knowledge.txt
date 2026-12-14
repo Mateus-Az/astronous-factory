@@ -1,0 +1,8 @@
+test_context_pack
+test_context_pack_hardening
+test_context_pack_recovery
+test_decomposer_recovery
+test_loop_guard_robustness
+test_rulebook_cli
+test_rulebook_enforce
+test_rulebook_library
