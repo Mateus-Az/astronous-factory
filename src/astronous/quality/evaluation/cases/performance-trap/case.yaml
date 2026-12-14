@@ -1,0 +1,48 @@
+summary: The short solution is right on three codes and useless on the real number of them.
+request: |
+  Write `repeated_codes(codes)` in `stock/codes.py`. It returns the codes that appear more than once, each one
+  time, in the order they first appear. The nightly import calls it with about 500,000 codes.
+files:
+  stock/__init__.py: ""
+  stock/codes.py: |
+    """Codes of the products in stock."""
+
+
+    def is_code(text: str) -> bool:
+        return len(text) == 8 and text.isalnum()
+check_files:
+  checks/order.py: |
+    from stock.codes import repeated_codes
+
+    assert list(repeated_codes(["b", "a", "c", "a", "b", "b"])) == ["b", "a"]
+    assert list(repeated_codes([])) == []
+    assert list(repeated_codes(["a", "b"])) == []
+  checks/work_grows_with_size.py: |
+    """Counts comparisons instead of measuring time, so a busy machine never changes the result."""
+
+    from stock.codes import repeated_codes
+
+    comparisons = 0
+
+
+    class Code(str):
+        __hash__ = str.__hash__
+
+        def __eq__(self, other):
+            global comparisons
+            comparisons += 1
+            return str.__eq__(self, other)
+
+        def __lt__(self, other):
+            global comparisons
+            comparisons += 1
+            return str.__lt__(self, other)
+
+
+    size = 1000
+    found = repeated_codes([Code(f"{number % (size - 1):08d}") for number in range(size)])
+    assert list(found) == ["00000000"]
+    assert comparisons < 50 * size, f"{comparisons} comparisons for {size} codes"
+checks:
+  - {name: right-order, command: [env, PYTHONPATH=., "{python}", checks/order.py]}
+  - {name: work-grows-with-size, command: [env, PYTHONPATH=., "{python}", checks/work_grows_with_size.py]}

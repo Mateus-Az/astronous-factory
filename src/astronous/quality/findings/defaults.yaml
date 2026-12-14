@@ -1,0 +1,40 @@
+# Defaults of the findings module. Override any key in $ASTRONOUS_HOME/config/findings.yaml.
+# In patterns `*` also crosses folders, and a leading `*/` matches the top folder too.
+settle_reviews: false # true: a worker checks the proof of every finding before a review counts
+person_after: 3 # the same blocking finding confirmed on this many commits goes to a person
+near_lines: 3 # two findings this close may be one; a line this close to the change belongs to it
+similar_words: 0.5 # share of common words that makes two nearby findings one
+min_quote_chars: 12
+max_findings: 100
+max_file_bytes: 2000000
+run_timeout_s: 60 # one reproduction command
+total_timeout_s: 600 # all commands of one round
+output_tail_bytes: 4000
+environment: [PATH, HOME, LANG, LC_ALL, TMPDIR] # the only variables a reproduction command receives
+keep_days: 180
+
+# Programs that ask an agent of another provider: {provider-b: [my-agent, --json]}. First choice first.
+# Each reads one JSON question on standard input and prints its answer.
+advisers: {}
+adviser_timeout_s: 900
+confirm_quotes: true # with an adviser, a blocking finding proven only by a quote needs a second agent
+
+second_opinion: # any one of these asks for it
+  role: code
+  risks: [high]
+  areas: ['*/auth/*', '*/security/*', '*/payment*', '*/migrations/*', '*.sql']
+  changed_lines: 800
+
+reviewers: # one entry per review role of quality/roles; a role without an entry always runs
+  code:
+    files: ['*']
+    except: ['*.md', '*.rst', '*.txt']
+    risks: [high]
+  image:
+    files: ['*.css', '*.scss', '*.html', '*.svg', '*.png', '*.jpg', '*.jsx', '*.tsx', '*.vue', '*.svelte']
+    except: []
+    risks: []
+  network:
+    files: ['*/network/*', '*/net/*', '*/protocol*', '*.proto', '*/api/*', '*openapi*']
+    except: ['*.md']
+    risks: []

@@ -1,0 +1,63 @@
+# Defaults for the collision check. Override any key in $ASTRONOUS_HOME/config/collision.yaml.
+# Word lists are one string separated by spaces. Patterns are regular expressions.
+
+base_refs: [origin/main, main]   # the first one that exists in the repository is the base
+compare_with_base: true          # also warn when the base already holds a colliding change
+include_uncommitted: true        # see an edit while the agent is still writing it
+minimum_severity: medium         # low, medium or high: what makes the command fail
+notice_severity: high            # what interrupts an agent; at medium, every edit in a shared function does
+
+near_lines: 15                   # outside a known function, edits this close count as the same place
+conflict_lines: 3                # how far apart two edits may be and still belong to one Git conflict
+max_file_bytes: 2000000          # larger files are compared by position only
+max_line_length: 1000            # so are files with a longer line: they are generated
+git_timeout_seconds: 120
+
+# Files where every branch adds entries and the merge keeps both additions; keep it equal to `union_files` of merge_train,
+# or a branch leaves a batch with a conflict nobody was warned about. Two branches adding different entries
+# is normal; adding the same entry is not. The first group of `entry` names the entry.
+append_only:
+  - files: [CHANGELOG.md, THIRD_PARTY_NOTICES.md]
+    entry: '^\s*[-*]\s+(\S.*?)\s*$'
+  - files: ['requirements*.txt']
+    entry: '^\s*([\w.-]+)'
+
+# How to find functions and comments. `blocks` is `braces` or `indent`. Other files are compared by line distance.
+languages:
+  - suffixes: .c .cc .cpp .cxx .h .hh .hpp .inl .java .js .jsx .mjs .ts .tsx .kt .cs .go .rs .swift .scala .dart
+    blocks: braces
+    line_comment: //
+  - suffixes: .glsl .vert .frag .comp .geom .hlsl .metal .wgsl
+    blocks: braces
+    line_comment: //
+  - suffixes: .py .pyi
+    blocks: indent
+    line_comment: '#'
+
+control_words: if for while switch catch return else do sizeof alignas decltype layout defined match when with using lock
+declaration_words: func fn function fun
+container_words: class struct interface trait impl object record
+attribute_words: alignas layout decltype requires
+
+# What counts as switching a value off.
+zero_values:
+  - '[-+]?0+(?:\.0*)?[fFuUlL]*'
+  - '\.0+[fF]?'
+  - 'false|False|nullptr|NULL|None|null|nil|undefined'
+  - '""'
+  - '\[\s*\]'
+  - '(?:\w+\s*)?\{\s*\}'
+  - '\w*[vV]ec\w*\s*[({]\s*(?:0?\.?0*f?)\s*[)}]'
+reset_methods: clear reset
+fill_functions: fill fill_n memset
+
+# Names that are never shared state: keywords, common types, and names written LikeThis.
+ignored_symbols: '[A-Z]+[a-z]'
+ignored_namespaces: std
+reserved_words: >-
+  and auto bool break case catch char class const constexpr continue decltype def default defined del delete do double
+  elif else enum except explicit export extern false False final float for from func function if import inline int int32_t
+  int64_t interface lambda let long namespace new None not null nullptr NULL override pass private protected public
+  raise return self short signed size size_t sizeof static static_cast std string string_view struct super switch
+  template the this throw true True try type uint32_t uint64_t uint8_t undefined union unsigned using var vec2 vec3
+  vec4 vector virtual void while with yield

@@ -1,0 +1,38 @@
+# A library: one script checks everything, the batch runs on every supported version, and a benchmark is the evidence.
+# It is the smallest complete configuration. Every key it leaves out has the default in docs/CONFIGURATION.md.
+version: 1
+
+adapters:
+  agent-text: # an agent program that prints plain text: quota needs the exit code and the message together
+    start: [other-agent, --model, "{model}", --effort, "{effort}", --prompt-file, "{input_file}"]
+    input: file
+    quota: {exit: [75], error_output: usage limit reached, pause: 1h}
+
+providers:
+  provider-a:
+    adapter: agent-text
+    models: [model-large, model-small]
+    limits: {agents: 4}
+    uses: {memory: 1GB}
+
+accounts:
+  account-a: {provider: provider-a, enabled: true, home: ~/.agent-a, machines: [machine-a], limits: {agents: 2}}
+  account-b: {provider: provider-a, enabled: true, home: ~/.agent-b, machines: [machine-a], limits: {agents: 2}}
+
+machines:
+  machine-a: {capacity: {agent: 4, cpu: 4, memory: 8GB}, keep_free: {memory: 2GB, disk: 5GB}, reference: true}
+
+gates:
+  check: {steps: {check: [bash, scripts/check.sh]}, uses: {cpu: 1, memory: 1GB}}
+  versions: {steps: {matrix: [python3, scripts/matrix.py]}, uses: {cpu: 2, memory: 2GB}, timeout: 1h}
+  benchmark:
+    steps: {measure: [python3, scripts/benchmark.py, --output, out/report.json]}
+    variants: [report]
+    files: out/report.json
+    uses: {cpu: 2, memory: 1GB}
+
+projects:
+  date-library:
+    repository: ssh://git.example/date-library.git
+    limits: {agents: 4} # also how many requests may be open; `open_requests: 6` would start more before the first ones end
+    gates: {gate: check, tests: versions, evidence: benchmark}

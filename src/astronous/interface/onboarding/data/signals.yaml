@@ -1,0 +1,21 @@
+ignore_dirs: [.git, node_modules, target, build, dist, out, .venv, venv, env, __pycache__, .tox, .mypy_cache, .ruff_cache, .gradle, .idea, .vscode, vendor, third_party, Pods, .next, .cache, coverage]
+size: {small_files: 200, medium_files: 5000}
+risk:
+  migrations:
+    reason: database migrations change data that cannot be rebuilt from the code
+    paths: ["**/migrations/**", "**/migrate/**", "db/migrate/**", "**/alembic/**", "**/flyway/**", "**/*.sql"]
+  secrets:
+    reason: files that usually hold credentials must never reach an agent's output
+    paths: [".env", ".env.*", "**/*.pem", "**/*.key", "**/id_rsa*", "**/credentials*", "**/secrets/**", "**/*.tfvars"]
+  deployment:
+    reason: these files change what runs in production
+    paths: ["Dockerfile*", "**/Dockerfile*", "docker-compose*.y*ml", "**/*.tf", "k8s/**", "kubernetes/**", "helm/**", "deploy/**", "terraform/**", "**/deploy*.y*ml", ".github/workflows/*deploy*", ".github/workflows/*release*"]
+ci:
+  github-actions: [".github/workflows/*.yml", ".github/workflows/*.yaml"]
+  gitlab-ci: [".gitlab-ci.yml"]
+  circleci: [".circleci/config.yml"]
+  jenkins: [Jenkinsfile]
+  azure-pipelines: [azure-pipelines.yml]
+  travis: [.travis.yml]
+  bitbucket-pipelines: [bitbucket-pipelines.yml]
+agent_instructions: [AGENTS.md, CLAUDE.md, GEMINI.md, CONVENTIONS.md, .cursorrules, .github/copilot-instructions.md, ".cursor/rules/**", ".claude/**"]
