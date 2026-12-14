@@ -1,0 +1,17 @@
+name: cpp
+label: C and C++
+markers: [CMakeLists.txt, meson.build, configure.ac]
+extensions: [.c, .cc, .cpp, .cxx, .h, .hpp]
+prepare_for_test: [configure, build]
+gate: {cpu: 4, memory_gb: 6, timeout_minutes: 40}
+commands:
+  configure:
+    - {argv: [cmake, -S, "{dir}", -B, "{dir}/build"], file: CMakeLists.txt, confidence: 0.85, reason: CMakeLists.txt is present}
+    - {argv: [meson, setup, "{dir}/build", "{dir}"], file: meson.build, confidence: 0.8, reason: meson.build is present}
+  build:
+    - {argv: [cmake, --build, "{dir}/build"], file: CMakeLists.txt, confidence: 0.85, reason: CMake builds in the folder it configured}
+    - {argv: [meson, compile, -C, "{dir}/build"], file: meson.build, confidence: 0.8, reason: Meson builds in the folder it configured}
+  test:
+    - {argv: [ctest, --test-dir, "{dir}/build", --output-on-failure], file: CMakeLists.txt, contains: enable_testing, confidence: 0.85, reason: CMakeLists.txt enables testing}
+    - {argv: [ctest, --test-dir, "{dir}/build", --output-on-failure], file: CMakeLists.txt, contains: add_test, confidence: 0.8, reason: CMakeLists.txt adds tests}
+    - {argv: [meson, test, -C, "{dir}/build"], file: meson.build, confidence: 0.7, reason: Meson runs its own tests}

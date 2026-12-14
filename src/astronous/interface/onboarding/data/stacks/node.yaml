@@ -1,0 +1,20 @@
+name: node
+label: Node.js and TypeScript
+markers: [package.json]
+extensions: [.js, .jsx, .mjs, .cjs, .ts, .tsx]
+managers:
+  - {file: pnpm-lock.yaml, name: pnpm, dir_args: [--dir, "{dir}"], reason: pnpm-lock.yaml is present}
+  - {file: yarn.lock, name: yarn, dir_args: [--cwd, "{dir}"], reason: yarn.lock is present}
+  - {file: bun.lockb, name: bun, dir_args: [--cwd, "{dir}"], reason: bun.lockb is present}
+  - {file: package-lock.json, name: npm, dir_args: [--prefix, "{dir}"], reason: package-lock.json is present}
+default_manager: npm
+default_dir_args: [--prefix, "{dir}"]
+aggregates: [{file: package.json, contains: workspaces}]
+gate: {cpu: 2, memory_gb: 3, timeout_minutes: 20}
+commands:
+  build:
+    - {argv: ["{pm}", "{dir_args}", run, build], file: package.json, script: build, confidence: 0.9, reason: package.json defines a build script}
+  lint:
+    - {argv: ["{pm}", "{dir_args}", run, lint], file: package.json, script: lint, confidence: 0.9, reason: package.json defines a lint script}
+  test:
+    - {argv: ["{pm}", "{dir_args}", run, test], file: package.json, script: test, confidence: 0.9, reason: package.json defines a test script}

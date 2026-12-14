@@ -1,0 +1,27 @@
+# Defaults of the usage module. Override any key in $ASTRONOUS_HOME/config/usage.yaml;
+# mappings merge key by key, lists and scalars are replaced.
+
+# A silence longer than this between two calls of a run is not counted as working time.
+idle_gap_seconds: 600
+
+# Optional JSON file that maps a task name to its kind, for example {"login-page": "ui"}.
+kinds_file: null
+
+# Where to read usage from; see docs/modules/usage.md for the shape of one source.
+sources: []
+
+# USD per million tokens by model-name prefix. Empty means: count tokens, price nothing.
+prices: {}
+
+quota:
+  default_ceiling_pct: 100       # stop using an account at this share of a window
+  ceilings: {}                   # "provider:account" or "provider" -> ceiling, most specific wins
+  window_hours: {short: 5, long: 168}
+  main_window: long              # window used for run attribution, expected accounts and use order
+  critical_hours: 4              # an account that reaches its ceiling sooner than this is critical
+  critical_runs: 2               # ... or one that has fewer typical runs left than this
+  min_useful_margin_pct: 10      # below this headroom an account goes behind the roomier ones
+  series_hours: 6                # recent readings used to measure the pace
+  min_series_minutes: 30         # shorter series are too noisy; the period average is used instead
+  retention_days: 14             # older readings are dropped
+  expected: []                   # "provider:account" listed as unknown while it has no reading

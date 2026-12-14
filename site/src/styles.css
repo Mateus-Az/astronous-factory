@@ -1,0 +1,223 @@
+@import "tailwindcss";
+
+/* A screen tall enough to hold the opening whole. */
+@custom-variant tall (@media (min-height: 40rem));
+
+@font-face {
+  font-family: "Urbanist";
+  src: url("../fonts/Urbanist-latin.woff2") format("woff2");
+  font-weight: 300 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Geist Mono";
+  src: url("../fonts/GeistMono-latin.woff2") format("woff2");
+  font-weight: 400 500;
+  font-display: swap;
+}
+
+@theme {
+  --font-display: "Urbanist", "Avenir Next", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+
+  /* An optics laboratory in daylight: cold white surfaces and petroleum-black text. */
+  --color-bg: #f4f7f7;
+  --color-band: #e9efef;
+  --color-panel: #ffffff;
+  --color-fg: #0b1618;
+  --color-fg-soft: #3b4d51;
+  --color-mute: #586b6f;
+  --color-line: rgb(11 22 24 / 0.1);
+  --color-line-strong: rgb(11 22 24 / 0.22);
+  --color-wash: rgb(11 22 24 / 0.05);
+
+  /*
+   * Cyan is code and warm orange is always a person. `machine` and `person` are dark enough for text on the page;
+   * `cyan` and `orange` are the vivid pair, for areas and strokes only. Green and red only mean passed and failed.
+   */
+  --color-machine: #086f85;
+  --color-person: #a84a08;
+  --color-cyan: #1fb6d4;
+  --color-orange: #ff8a2b;
+  --color-passed: #0c7450;
+  --color-failed: #b3271d;
+
+  --text-display: clamp(2.5rem, 4.3vw, 4.75rem);
+  --text-display--line-height: 1.02;
+  --text-display--letter-spacing: -0.035em;
+  --text-title: clamp(2.125rem, 4.2vw, 4rem);
+  --text-title--line-height: 1.04;
+  --text-title--letter-spacing: -0.035em;
+
+  --shadow-card: 0 1px 1px rgb(11 22 24 / 0.03), 0 10px 28px -14px rgb(11 22 24 / 0.12), 0 36px 72px -52px rgb(11 22 24 / 0.22);
+  --shadow-float: 0 1px 1px rgb(11 22 24 / 0.05), 0 18px 44px -18px rgb(11 22 24 / 0.28);
+  --shadow-instrument: 0 2px 6px rgb(11 22 24 / 0.18), 0 70px 120px -60px rgb(11 22 24 / 0.6);
+
+  --animate-rise: rise 0.9s cubic-bezier(0.16, 1, 0.3, 1) both;
+  /* A row of a rule table lights for a moment when it is read. */
+  --animate-read: read 0.7s ease-out;
+}
+
+@keyframes read {
+  from {
+    background-color: rgb(31 182 212 / 0.28);
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(1rem);
+  }
+}
+
+@layer base {
+  html,
+  body {
+    background: var(--color-bg);
+    color: var(--color-fg);
+  }
+  html {
+    font-family: var(--font-display);
+    scroll-behavior: smooth;
+    scroll-padding-top: 5.5rem;
+    color-scheme: light;
+    -webkit-font-smoothing: antialiased;
+  }
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+  p {
+    text-wrap: pretty;
+  }
+  button,
+  summary {
+    cursor: pointer;
+  }
+  ::selection {
+    background: var(--color-fg);
+    color: var(--color-bg);
+  }
+  :focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 3px;
+  }
+}
+
+@layer components {
+  /* The masks the title reveal puts around each line. Without the room, descenders, accents and marks above the line are cut. */
+  .reveal-line-mask {
+    margin: -0.3em -0.1em;
+    padding: 0.3em 0.1em;
+  }
+}
+
+/*
+ * The film, the photographs, the instrument and the footer are dark on purpose. Inside them the same names mean the dark
+ * palette, so a button or a badge needs no second set of classes.
+ */
+@utility surface-dark {
+  --color-bg: #050b0c;
+  --color-band: #081113;
+  --color-panel: #0b1618;
+  --color-fg: #eef5f6;
+  --color-fg-soft: #c3d0d3;
+  --color-mute: #8fa3a8;
+  --color-line: rgb(214 240 244 / 0.1);
+  --color-line-strong: rgb(214 240 244 / 0.2);
+  --color-wash: rgb(255 255 255 / 0.07);
+  --color-machine: #6fdcf0;
+  --color-person: #ffa24d;
+  --color-cyan: #6fdcf0;
+  --color-orange: #ffa24d;
+  --color-passed: #57dba0;
+  --color-failed: #ff7a66;
+  color: var(--color-fg);
+  color-scheme: dark;
+}
+
+@utility container-page {
+  width: 100%;
+  max-width: 1400px;
+  margin-inline: auto;
+  padding-inline: 20px;
+  @media (width >= 48rem) {
+    padding-inline: 5vw;
+  }
+}
+
+@utility section-y {
+  padding-block: 4.5rem;
+  @media (width >= 48rem) {
+    padding-block: 7.5rem;
+  }
+}
+
+@utility lead-text {
+  max-width: 58ch;
+  font-size: 1.0625rem;
+  line-height: 1.6;
+  color: var(--color-fg-soft);
+  @media (width >= 48rem) {
+    font-size: 1.1875rem;
+  }
+}
+
+/* Not named text-*: the class merger would take it for a colour. */
+@utility label-caps {
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  line-height: 1.35;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* A white card: a diffuse shadow and a hairline that turns cyan and orange at two corners, like the edge of cut glass. */
+@utility card {
+  border: 1px solid transparent;
+  background:
+    linear-gradient(var(--color-panel), var(--color-panel)) padding-box,
+    linear-gradient(135deg, rgb(31 182 212 / 0.6), rgb(11 22 24 / 0.1) 16%, rgb(11 22 24 / 0.1) 84%, rgb(255 138 43 / 0.6)) border-box;
+  box-shadow: var(--shadow-card);
+}
+
+/* Where one part of the page hands over to the next: a hairline of light that disperses, cyan above and orange below. */
+@utility prism-line {
+  height: 2px;
+  background: linear-gradient(180deg, var(--color-cyan) 50%, var(--color-orange) 50%);
+  mask-image: linear-gradient(90deg, transparent, #000 28%, #000 72%, transparent);
+}
+
+/* Darkens the corner of a photograph where its text sits, and nothing else. */
+@utility scrim-left {
+  background: radial-gradient(115% 100% at 0% 100%, rgb(5 11 12 / 0.9), rgb(5 11 12 / 0.66) 38%, rgb(5 11 12 / 0.2) 62%, transparent 80%);
+}
+@utility scrim-right {
+  background: radial-gradient(115% 100% at 100% 100%, rgb(5 11 12 / 0.9), rgb(5 11 12 / 0.66) 38%, rgb(5 11 12 / 0.2) 62%, transparent 80%);
+}
+
+/* While the scenes follow each other down the page, the dark rises from below, as tall as the text it carries. */
+@utility scrim-below {
+  background: linear-gradient(to top, rgb(5 11 12 / 0.94), rgb(5 11 12 / 0.82) 76%, transparent);
+}
+
+/* Until a photograph arrives: an empty plate with one line across it. */
+@utility light-study {
+  background:
+    linear-gradient(90deg, transparent, rgb(214 240 244 / 0.5) 30%, rgb(214 240 244 / 0.5) 70%, transparent) 0 50% / 100% 1px no-repeat,
+    #0b1618;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

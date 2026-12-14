@@ -1,0 +1,40 @@
+# Default policy: safe settings when nothing is measured yet. Copy it to
+# $ASTRONOUS_HOME/config/model_policy.yaml and edit; every name below is an example.
+risk_levels: [low, medium, high]      # weakest to strictest; the last one is the strict level
+default_risk: medium
+efforts: [minimal, low, medium, high, max]
+ladders:                              # a retry climbs one step on these, never past the end
+  effort: [low, medium, high]
+  model: [model-small, model-large]
+escalate_after: 1                     # failed rounds that buy one step: the effort first, then the model
+required: []                          # owner rules that force a provider, model or effort
+forbidden:                            # owner vetoes; a model matches when it contains a listed term
+  - id: no-tiny-models-in-review
+    when: {role: [code, image, approver]}
+    models: [model-tiny]
+provider_priority: [provider-a, provider-b]   # only the last tie-break
+min_samples: 5                        # fewer measured tasks than this: the history is ignored
+quality_floor: 0.75                   # share of tasks that must pass on the first try
+strict_quality_floor: 0.85            # the same, for the strict risk level
+exploration_every: 5                  # 1 task in N tries one effort step lower to measure it; 0 turns it off
+expected_use_per_task: 2              # quota points one running task is expected to use; spreads tasks opened between readings
+affinity_tolerance_pct: 5             # accounts this close to the best may be chosen for a warm prompt cache
+cache_ttl_minutes: 60                 # how long an account keeps a project and role warm
+diff_review:                          # reviewer model follows the real size of the change
+  role: code
+  large_lines: 350
+  small_lines: 120
+  small_files: 5
+defaults:                             # role -> risk -> setting; "*" covers every other role
+  builder:
+    low: {provider: provider-a, model: model-small, effort: medium}
+    medium: {provider: provider-a, model: model-large, effort: medium}
+    high: {provider: provider-a, model: model-large, effort: high}
+  code:
+    low: {provider: provider-a, model: model-small, effort: medium}
+    medium: {provider: provider-a, model: model-small, effort: medium}
+    high: {provider: provider-a, model: model-large, effort: medium}
+  "*":
+    low: {provider: provider-a, model: model-small, effort: medium}
+    medium: {provider: provider-a, model: model-small, effort: medium}
+    high: {provider: provider-a, model: model-large, effort: medium}

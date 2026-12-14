@@ -1,0 +1,44 @@
+# Defaults of cleanup. Override any key in $ASTRONOUS_HOME/config/cleanup.yaml; unknown keys are refused.
+# Relative paths are relative to $ASTRONOUS_HOME. A section left empty (no root, no repository) is skipped.
+
+schedule:                        # for the running factory, which needs `rules.cleanup` to look at all
+  every_minutes: 60
+  apply: false                   # true removes what is proved safe; false only lists it in cleanup/audit.json
+
+facts:
+  file: state/facts.json         # requests and batches, see docs/modules/cleanup.md
+  max_age_minutes: 20            # older facts never authorize a removal
+  finished_stages: [main, cancelled]
+
+git:
+  repository: null               # the main working copy; needed to prove a request branch and to prune
+  main_refs: [origin/main]       # a commit is "in main" when one of these contains it
+  remote: origin                 # a commit missing from every ref of this remote is unpublished work
+  branch_template: "work/{owner}"
+
+worktrees:
+  root: null                     # every directory below it is a candidate
+  protected: []                  # name globs that are never removed, for example "release-*"
+  owner_pattern: '^(?P<owner>.+)$'   # the directory name holds the request id in the group `owner`
+  remove_unowned: false          # remove a clean, published worktree whose request nobody knows
+
+captures:
+  roots: []                      # each directory below a root is named after a request or a batch
+  extensions: [.ppm, .mp4, .png] # the only files ever deleted, heaviest kind first
+  retention_days: 2
+  keep_merged_batches: 3         # the newest merged batches stay: they are the visual reference
+  keep_markers: []               # a folder holding a file with one of these names keeps its whole tree
+  citation_files: []             # files of an unfinished request that name captures to keep
+  free_disk_goal_gb: 20          # below it, files still inside the retention are deleted too
+
+processes:
+  reservations_file: machines/reservations.json
+  remote_command: [ssh, -o, BatchMode=yes, -o, ConnectTimeout=10, "{machine}"]
+  protected_commands: '(^|/|\s)(ssh|sshd|systemd|tmux|screen)(\s|:|$)'   # never signaled with their group
+  owner_grace_seconds: 600       # past the deadline of its owner, a process gets this long before it is an orphan
+  term_wait_seconds: 5           # between SIGTERM and SIGKILL
+  min_age_seconds: 900           # a process in a finished worktree must be older than this
+
+limits:
+  max_items_per_run: 50
+  max_gb_per_run: 40

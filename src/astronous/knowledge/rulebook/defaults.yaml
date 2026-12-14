@@ -1,0 +1,10 @@
+# Defaults of the rulebook module. A file at $ASTRONOUS_HOME/config/rulebook.yaml overrides any key.
+# Where your rules and skills are; null is $ASTRONOUS_HOME/rulebook. It may be your own private Git repository.
+folder: null
+# Size limit, in bytes, of all the rules and skills one agent receives. What does not fit is listed.
+max_bytes: 6000
+# Time limits, in seconds: a command check or a skill script without its own `timeout`, and one pattern over one change.
+command_seconds: 120
+pattern_seconds: 2
+# Projects whose own `.astronous/rules` and `.astronous/skills` count. Agents can write project files: think first.
+trusted_projects: []
