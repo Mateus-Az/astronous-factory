@@ -1,10 +1,3 @@
-test_cli_commands
-test_cli_config
-test_cli_forwarded
-test_cli_home
-test_cli_reload
-test_cli_simulate
-test_config_policy_warnings
 test_coordinator_after
 test_coordinator_areas
 test_coordinator_board
@@ -38,7 +31,3 @@ test_coordinator_waiting
 test_coordinator_world
 test_end_to_end
 test_library_seams
-test_panel
-test_panel_access
-test_panel_contract
-test_usage

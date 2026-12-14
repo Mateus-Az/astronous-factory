@@ -5,14 +5,7 @@ test_evaluation_campaign
 test_findings_system
 test_merge_train
 test_merge_train_surroundings
-test_metrics
 test_mutation
 test_mutation_recovery
-test_notices
-test_notices_guide
-test_output_digest
 test_precheck_surroundings
-test_signals
-test_signals_guide
-test_signals_recovery
 test_visual_check
