@@ -52,7 +52,20 @@ class Repository:
         alternates.write_text(f"{self.path / 'objects'}\n", encoding="utf-8")
         git(tree, "remote", "add", "origin", str(self.path))
         git(tree, "remote", "set-url", "--push", "origin", "/dev/null/only-the-worker-pushes")
+        self._share_merge_rules(tree)
         git(tree, "checkout", "--quiet", "--detach", commit)
+
+    def _share_merge_rules(self, tree: Path) -> None:
+        """Copy the merge drivers and attributes the owner set on the local copy: without them a batch merges as text."""
+        attributes = self.path / "info" / "attributes"
+        if attributes.is_file():
+            shutil.copyfile(attributes, tree / ".git" / "info" / "attributes")
+        found = attempt(
+            self.path, "config", "--local", "--get-regexp", r"^merge\..+\.(name|driver|recursive)$"
+        )
+        for line in found.stdout.splitlines():
+            key, _, value = line.partition(" ")
+            git(tree, "config", key, value)
 
     def identity(self) -> dict[str, str]:
         """Return the author of this machine as variables, for a place that cannot read the user's settings."""

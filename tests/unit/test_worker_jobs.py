@@ -731,6 +731,18 @@ class RepositoryTest(JobCase):
         found = [(self.root / f"tree-{number}" / "n").read_text() for number in range(6)]
         self.assertEqual(found, [str(number) for number in range(6)])
 
+    def test_a_tree_merges_with_the_rules_the_owner_set_on_the_local_copy(self) -> None:
+        ours, theirs = (self.commit(f"side-{text}", {"list.txt": text}, self.base) for text in ("a", "b"))
+        repository = self.tools.repositories.get(str(self.remote))
+        repository.require([ours, theirs])
+        (repository.path / "info").mkdir(exist_ok=True)
+        (repository.path / "info" / "attributes").write_text("list.txt merge=ours-wins\n")
+        git(repository.path, "config", "merge.ours-wins.driver", "true")
+        tree = self.root / "ruled"
+        repository.check_out(ours, tree)
+        merged = git(tree, "merge-tree", "--write-tree", ours, theirs)
+        self.assertEqual(git(tree, "show", f"{merged.splitlines()[0]}:list.txt"), "a")
+
 
 if __name__ == "__main__":
     unittest.main()
