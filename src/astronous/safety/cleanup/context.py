@@ -3,6 +3,7 @@
 import getpass
 import os
 import shutil
+import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -24,7 +25,7 @@ class Services:
     local_start: Callable[[int], float | None] = local_start_time
     free_bytes: Callable[[Path], int] = lambda path: shutil.disk_usage(path).free
     own_pid: int = os.getpid()
-    own_group: int = os.getpgrp()
+    own_group: int = os.getpgrp() if sys.platform != "win32" else os.getpid()
     user: str = getpass.getuser()
 
 
