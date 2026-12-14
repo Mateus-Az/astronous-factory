@@ -1,7 +1,9 @@
 """In which order waiting work gets the next places. Pure: the same candidates give the same order.
 
 Work in progress goes first, because finishing frees more than starting. Then projects take turns by weight, and inside
-a project what already started goes first, then waiting time and priority are added up, so that nothing waits forever.
+a project what already started goes first, then what is nearer to the end: a review is short and lets work out, while
+another build only adds to what waits for a review. Then waiting time and priority are added up, so that nothing waits
+forever.
 """
 
 import heapq
@@ -11,7 +13,7 @@ from dataclasses import dataclass
 SECONDS_PER_POINT = 1800.0
 """One point of priority is worth this much waiting."""
 
-Turn = tuple[bool, float, str]
+Turn = tuple[bool, int, float, str]
 
 
 @dataclass(frozen=True)
@@ -22,11 +24,18 @@ class Candidate:
     priority: int = 0
     has_started: bool = False
     in_progress: bool = False
+    stage: int = 0
+    """How far it is in the flow; a higher one is nearer to the end."""
 
     @property
     def turn(self) -> Turn:
         """Position inside the project. It does not depend on the present time, so it never has to be recomputed."""
-        return (not self.has_started, self.since - self.priority * SECONDS_PER_POINT, self.subject)
+        return (
+            not self.has_started,
+            -self.stage,
+            self.since - self.priority * SECONDS_PER_POINT,
+            self.subject,
+        )
 
 
 @dataclass(frozen=True)

@@ -95,7 +95,8 @@ def decide_in_order(
 
 def describe_candidate(flow: Flow, subject: Subject, priority: int = 0) -> Candidate:
     """Say what decides the turn of a request or a batch: what started goes on before something new starts."""
-    waits_to_start = subject.is_new and subject.stage == flow.subjects[subject.kind].initial
+    declared = flow.subjects[subject.kind]
+    waits_to_start = subject.is_new and subject.stage == declared.initial
     return Candidate(
         subject.key,
         subject.repository,
@@ -103,6 +104,7 @@ def describe_candidate(flow: Flow, subject: Subject, priority: int = 0) -> Candi
         priority,
         has_started=not subject.is_new,
         in_progress=not waits_to_start,
+        stage=0 if waits_to_start else list(declared.stages).index(subject.stage),
     )
 
 

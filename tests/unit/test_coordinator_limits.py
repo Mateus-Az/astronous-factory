@@ -60,6 +60,20 @@ class FairnessTest(unittest.TestCase):
         names = [item.subject for item in order(candidates, {})]
         self.assertEqual(names, ["running", "returned", "urgent", "old", "new"])
 
+    def test_a_review_goes_before_a_build_that_waits_longer(self) -> None:
+        def describe(name: str, stage: str, since: float) -> Candidate:
+            work = Work(name, BUILDER_SLOT, 1, "-", 1, WorkStatus.FINISHED, has_started=True)
+            subject = Subject("request", name, stage, since=since, repository="web-shop", work=(work,))
+            return describe_candidate(FLOW, subject)
+
+        candidates = [
+            describe("build", "build", 1.0),
+            describe("late", "review", 3.0),
+            describe("early", "review", 2.0),
+        ]
+        names = [item.subject.partition("/")[2] for item in order(candidates, {})]
+        self.assertEqual(names, ["early", "late", "build"])
+
     def test_started_then_tried_to_start_then_new(self) -> None:
         def describe(name: str, stage: str, since: float, has_started: bool) -> Candidate:
             work = Work(name, BUILDER_SLOT, 1, "-", 1, WorkStatus.FAILED, has_started=has_started)
