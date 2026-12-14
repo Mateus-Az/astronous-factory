@@ -193,6 +193,7 @@ def parse_projects(section: Reader, flows: Names, gates: Names) -> dict[str, Pro
 
 def _parse_project(name: str, entry: Reader, flows: Names, gates: Names) -> Project:
     limits, chosen, profiles = entry.child("limits"), entry.child("gates"), entry.child("profiles")
+    automatic = entry.child("automatic")
     agents = limits.whole("agents", 10)
     project = Project(
         name=name,
@@ -208,6 +209,7 @@ def _parse_project(name: str, entry: Reader, flows: Names, gates: Names) -> Proj
         workspace=_parse_workspace(name, entry),
         enabled=entry.flag("enabled", True),
         areas=entry.text("areas", "optional"),
+        approves_itself=automatic.flag("approve", False),
     )
     for key in ("repository", "base"):
         if getattr(project, key).startswith("-"):
@@ -216,7 +218,7 @@ def _parse_project(name: str, entry: Reader, flows: Names, gates: Names) -> Proj
     entry.check_choice("areas", project.areas, "value", ("optional", "required"))
     for job, gate in project.gates.items():
         chosen.check_choice(job, gate, "gate", gates)
-    _close(entry, limits)
+    _close(entry, limits, automatic)
     return project
 
 

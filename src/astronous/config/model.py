@@ -121,6 +121,8 @@ class Project:
     enabled: bool = True
     areas: str = "optional"
     """`required` refuses a request that a person sends without areas."""
+    approves_itself: bool = False
+    """The factory answers the approval of a batch whose tests and evidence passed on its commit."""
 
 
 @dataclass(frozen=True)
