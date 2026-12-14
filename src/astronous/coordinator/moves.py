@@ -53,18 +53,27 @@ class Mover:
                 if member.batch == row.id:
                     to = arguments["returned_to"] if member.id in returned else arguments["members_to"]
                     self._move_request(
-                        change, replace(member, batch="" if ended else row.id), str(to), action
+                        change,
+                        replace(member, batch="" if ended else row.id),
+                        str(to),
+                        action,
+                        escalates=True,
                     )
             if ended and not returned:
                 hold_group(change, row, action)
         _store(change, row, action.to, row.commit, row.record, ended)
         change.facts.add(f"repository/{row.project}/batch_plan.ready")
 
-    def _move_request(self, change: Change, row: SubjectRow, to: str, action: Action) -> None:
+    def _move_request(
+        self, change: Change, row: SubjectRow, to: str, action: Action, *, escalates: bool = False
+    ) -> None:
         if to == row.stage:
             change.connection.execute("UPDATE subjects SET batch = ? WHERE id = ?", (row.batch, row.id))
             return
         request = self._apply(from_record(row.state), to, action, change.now)
+        if escalates and request.stage == self.settings.roles.escalation:
+            # Returned too often: a person decides about it. Its batch has to end, or it holds every other member.
+            to = request.stage
         if request.stage != to:
             raise StateError(
                 f"{row.id} stays in {request.stage}: {request.reason or 'its work is not finished'}"

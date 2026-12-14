@@ -369,6 +369,12 @@ class BatchTest(WorldTest):
         self.assertEqual([member["id"] for member in following["members"]], ["request/two"])
 
     def test_culprit_goes_back_and_its_neighbour_stays(self) -> None:
+        self._blame_one_of_two(0, "build")
+
+    def test_culprit_returned_too_often_does_not_hold_its_batch(self) -> None:
+        self._blame_one_of_two(2, "escalated")
+
+    def _blame_one_of_two(self, returns: int, blamed: str) -> None:
         world = self.make_world(
             rules={"state": {"stages": complete_stages()}, "merge_train": {"max_isolated_batch": 2}}
         )
@@ -389,10 +395,16 @@ class BatchTest(WorldTest):
         members = [member["id"] for member in assemble["spec"]["members"]]
         self.assertEqual(sorted(members), ["request/one", "request/two"])
         worker.finish(assemble, "exit", output={"reason": "conflict"})
+        world.runtime.store.change(
+            lambda change: change.connection.execute(
+                "UPDATE subjects SET record = json_set(record, '$.request.reworks', ?) WHERE id = 'request/two'",
+                (returns,),
+            )
+        )
         worker.finish(only_job(self, world, worker), output={"result": "found", "culprits": ["request/two"]})
         world.run()
         self.assertEqual(world.stage("batch/b-1"), "closed")
-        self.assertEqual((world.stage("request/one"), world.stage("request/two")), ("batch", "build"))
+        self.assertEqual((world.stage("request/one"), world.stage("request/two")), ("batch", blamed))
         self.assertEqual(
             world.rows("SELECT batch FROM subjects WHERE id = 'request/one'"), [{"batch": "batch/b-2"}]
         )
