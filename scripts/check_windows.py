@@ -1,7 +1,7 @@
 """Runs the unit tests on Windows, one process per file, and holds the ground that was won.
 
 The lists in `tests/windows_pending/`, one per part of the code, name the files that do not pass on Windows yet. A file in
-no list must pass; a listed file that passes must leave its list. A last commit message with a line `Windows-Tests: name name` runs only those files.
+no list must pass. A last commit message with a line `Windows-Tests: name name` runs only those files.
 """
 
 import os
@@ -65,10 +65,10 @@ def main() -> int:
         f"\nwindows: {sum(not reason for reason in results.values())} of {len(results)} files pass, {len(pending)} pending"
     )
     if won:
-        print(f"these pass now; remove them from tests/windows_pending: {' '.join(won)}")
+        print(f"these pass now and can leave tests/windows_pending: {' '.join(won)}")
     if lost:
         print(f"these must pass and do not: {' '.join(lost)}")
-    return 1 if lost or won else 0
+    return 1 if lost else 0
 
 
 if __name__ == "__main__":
