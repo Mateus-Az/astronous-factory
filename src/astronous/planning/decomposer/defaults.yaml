@@ -1,0 +1,54 @@
+# Defaults for the decomposer. Override any key in $ASTRONOUS_HOME/config/decomposer.yaml.
+# Patterns are regular expressions, matched case-insensitively.
+
+max_minutes: 40       # largest estimate a slice may carry
+max_files: 10         # largest number of files a slice may announce
+
+# In the running factory, a request with this many areas or characters of text goes to the planner; 0 means never.
+broad_from_areas: 0
+broad_from_characters: 0
+
+# A slice that owns one of these paths blocks every other slice under it.
+broad_areas: [src, lib, app, tests, tools, docs]
+surfaces: [ui, api, data, build, tooling, docs]
+risk_levels: [low, medium, high]
+
+# Stages of engine.state. A parent in a locked stage cannot be split; slices wait for tasks they collide with in an active one.
+active_states: [build]
+locked_states: [build, gate, preview, review, rework, batch, tests, evidence, approval, main]
+
+vague_terms:
+  - '\bbetter\b'
+  - '\bimprov\w*'
+  - '\bprettier\b'
+  - '\bnicer\b'
+  - '\boptimi[sz]\w*'
+  - '\bworks? well\b'
+  - '\badequate\b'
+evidence_terms:
+  - '\d'
+  - '\btests?\b'
+  - '\bcommand\b'
+  - '\bimage\b'
+  - '\bzero\b'
+  - '\blogs?\b'
+  - '\bidentical\b'
+  - '\bexit\b'
+  - '\bpass(es|ed)?\b'
+cross_reference_terms:
+  - '\bas in (the )?(previous|\d+(st|nd|rd|th)?) (slice|step|item|task)\b'
+  - '\bditto\b'
+  - '\bas above\b'
+  - '\bsee item\b'
+  - '\bsame (method|approach)\b'
+dependency_line_prefixes: [depends on, dependency, blocked by, blocks, after]
+unverified_terms:
+  - 'no evidence'
+  - 'not verified'
+  - 'unverified'
+  - 'untested'
+
+# Where the queue snapshot is read and where plans are written; null means under $ASTRONOUS_HOME/decomposer.
+queue_file: null
+plans_dir: null
+registry_file: null

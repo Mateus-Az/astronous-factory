@@ -1,0 +1,21 @@
+# Defaults for the mutation check. Override any key in $ASTRONOUS_HOME/config/mutation.yaml,
+# in a request file (--input) or on the command line; later layers win.
+base_ref: HEAD~1
+mode: report              # report: always exit 0; require: exit 1 when a mutation survives
+max_mutations: 12
+time_limit_s: 45
+min_run_timeout_s: 2
+max_target_sources: 25
+heavy_target_pattern: '(^|-)(gpu|e2e|integration)(-|$)|-probe$'
+ignored_paths_pattern: '(^|/)(tests?|fixtures?|docs?|assets?|build|vendor|third_party)/|(^|/)test_[^/]*\.py$|_tests?\.[a-z]+$'
+skipped_lines_pattern: '^\s*(//|/\*|\*(\s|/|$)|#|import\b|from\s+\S+\s+import\b|static_assert\b)|\bprint\(|std::cout|^\s*$'
+languages:
+  python:
+    syntax: python
+    extensions: [.py]
+    compiled: false
+  c_family:
+    syntax: c_like
+    extensions: [.c, .cc, .cpp, .h, .hpp]
+    compiled: true
+    compile_error_pattern: ': error:|undefined reference|ld returned \d+ exit'

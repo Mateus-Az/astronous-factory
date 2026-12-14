@@ -1,0 +1,17 @@
+test_adapters_contract
+test_adapters_rules
+test_state
+test_state_robustness
+test_worker_contest
+test_worker_copies
+test_worker_hold
+test_worker_jobs
+test_worker_loop
+test_worker_no_commands
+test_worker_owner_rules
+test_worker_pack
+test_worker_parts
+test_worker_preview
+test_worker_proof
+test_worker_quota
+test_worker_sandbox

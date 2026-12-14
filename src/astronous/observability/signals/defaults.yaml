@@ -1,0 +1,11 @@
+max_opens_per_window: 10
+window_s: 3600
+max_open: 200
+max_cases: 20000
+add_interval_s: 600
+max_facts: 5000
+max_source_bytes: 1000000
+source_timeout_s: 60
+outbox_max_files: 5000
+sources: []
+budgets: {}

@@ -1,0 +1,4 @@
+End with one JSON object only, and no text after it:
+{"verdict":"APPROVE|CHANGES|DOUBT","summary":"up to 3 sentences","findings":[{"severity":"high|medium","reach":"default|optional|test","axis":"criterion|standard|test|protocol|visual","file":"path","line":123,"problem":"failure scenario","fix":"one sentence","anchor_kind":"reproduction|criterion|rule","anchor":"command, criterion or rule cited","false_delivery":false}],"observations":[{"kind":"preexisting|preference|note","file":"path","line":1,"text":"..."}]}
+The proof is checked again by a program. `reproduction`: one command that fails on this commit, no shell syntax. `rule`: `file: text`, copied word for word. `criterion`: the words of the request. Add `"reached_from":"path:line"` when a changed line makes an older problem reachable.
+CHANGES needs a `high` finding of reach `default`, or `false_delivery` true; APPROVE may have neither. At most 8 findings.

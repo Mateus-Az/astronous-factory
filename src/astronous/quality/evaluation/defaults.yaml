@@ -1,0 +1,19 @@
+cases: [built-in]
+repetitions: 5
+smallest_difference: 0.2   # a smaller change of the pass rate does not matter
+error_rate: 0.05           # chance to call two equal configurations different
+cost_limit: 5.0            # for the whole campaign, in the unit the agent reports
+run_cost_limit: 0.5        # reserved before each run, and charged when the agent reports no cost
+parallel: 4
+max_unavailable: 3         # stop after this many refusals in a row, such as an account limit
+ignored_names: [.git, __pycache__, node_modules, .venv, .pytest_cache, .mypy_cache, .ruff_cache]
+judge_trust: {labels: 20, kappa: 0.6}
+answer_instructions: |
+  Work in the current folder. Nobody can answer you during the work.
+  When you stop, print one JSON object as the last thing you write:
+  {"decision": "done", "text": "what you did, found or need to know", "parts": []}
+  decision is one of:
+  - done: the request is implemented.
+  - already_done: the project already does it; say where. Change nothing.
+  - question: the request can mean different things and the wrong guess would cost; ask. Change nothing.
+  - split: the request is too big for one change; list the smaller requests in parts. Change nothing.

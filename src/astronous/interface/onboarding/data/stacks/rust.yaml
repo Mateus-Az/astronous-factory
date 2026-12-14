@@ -1,0 +1,13 @@
+name: rust
+label: Rust
+markers: [Cargo.toml]
+extensions: [.rs]
+aggregates: [{file: Cargo.toml, contains: "[workspace]"}]
+gate: {cpu: 4, memory_gb: 4, timeout_minutes: 30}
+commands:
+  build:
+    - {argv: [cargo, build, --manifest-path, "{dir}/Cargo.toml"], file: Cargo.toml, confidence: 0.9, reason: Cargo.toml is present}
+  lint:
+    - {argv: [cargo, clippy, --manifest-path, "{dir}/Cargo.toml", --, -D, warnings], file: Cargo.toml, confidence: 0.8, reason: clippy is the usual Cargo linter}
+  test:
+    - {argv: [cargo, test, --manifest-path, "{dir}/Cargo.toml"], file: Cargo.toml, confidence: 0.9, reason: Cargo.toml is present}

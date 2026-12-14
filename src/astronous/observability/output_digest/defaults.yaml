@@ -1,0 +1,81 @@
+# Defaults of output_digest. Put overrides in $ASTRONOUS_HOME/config/output_digest.yaml; any key you set replaces the one here.
+
+# Output at or under both limits passes through untouched. A byte is one UTF-8 byte.
+max_bytes: 8192
+max_lines: 120
+
+# What a summary shows: the first and last lines, and the error lines found in the omitted middle.
+head_lines: 25
+tail_lines: 45
+max_errors: 30
+
+# Where full outputs and the index go. Empty means `$ASTRONOUS_HOME/logs/output_digest`; `~` is expanded.
+log_dir: ""
+
+# Longer lines are cut to this many characters and end with their real length.
+head_width: 400
+error_width: 240
+
+# A summary never exceeds max(max_bytes, min_summary_bytes).
+min_summary_bytes: 4096
+
+# Names used in file names are cleaned to letters, digits, dot, dash and underscore and cut to this length.
+name_max_chars: 48
+
+# The same error seen again inside this window gets a REPEATED line. Only the end of the index is read.
+repeat_window_minutes: 120
+index_tail_bytes: 262144
+
+# Values of ASTRONOUS_OUTPUT_DIGEST that switch the module off (compared in lower case).
+off_values: ["0", "off", "false", "no"]
+
+# Broad on purpose: an extra line is cheap, a hidden error is the defect this module exists to prevent.
+# All lists below are regular expressions, matched case-insensitively unless said otherwise.
+error_patterns:
+  - '\b(error|errors|fatal|fail|failed|failure|failures|exception|panic|abort|aborted|segfault|segmentation fault|timeout|traceback|assertionerror|sanitizer|killed|oom|denied|undefined reference|multiple definition|no such file)\b'
+  - '\*\*\*(Failed|Exception|Timeout|Not Run)'
+  - 'runtime error'
+  - '\b[1-9]\d* tests? failed'
+  - 'errors=[1-9]'
+  - 'exit(ed)? (code|status) [1-9]'
+  - '^not ok \d+'
+  - '^E '
+  - '^E: '
+  - '✗'
+  - 'ninja: build stopped'
+
+# Patterns that add to error_patterns without replacing them.
+extra_error_patterns: []
+
+# A line that matches here is never an error: "0 errors", "-Werror".
+benign_patterns:
+  - '\b0 (errors?|tests? failed|failed)\b'
+  - 'errors?=0\b'
+  - 'failures?=0\b'
+  - 'failed[:=] ?0\b'
+  - '\b0 failures\b'
+  - '-Werror'
+  - '\bnot (a )?(fatal|error)\b'
+
+# Progress lines mention file names such as error_handler.cpp.o; they count only when they match a hard error pattern.
+progress_patterns:
+  - '^\s*\[\d+/\d+\]\s+(Building|Linking|Generating|Running|Install)'
+  - '^\s*Start\s+\d+:'
+  - '^-- (Up-to-date|Installing)'
+
+# Case-sensitive.
+hard_error_patterns:
+  - '\bFAILED\b'
+  - 'error:'
+
+# An error that spans lines: it starts where `start` matches and continues over indented lines;
+# `closing_line` adds the unindented line that ends it (the exception line of a Python traceback).
+blocks:
+  - {start: '^Traceback \(most recent call last\)', closing_line: true}
+  - {start: '^The following tests FAILED', closing_line: false}
+
+# Parts that change between two runs of the same error are replaced by `#` before comparing.
+noise_patterns:
+  - '0x[0-9a-f]+'
+  - '\b[0-9a-f]{7,40}\b'
+  - '\d{6,}'

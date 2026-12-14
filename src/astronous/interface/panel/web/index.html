@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>Astronous</title>
+<link rel="icon" href="/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/panel.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<a class="skip" href="#screen">Skip to content</a>
+<header class="rail">
+  <a class="brand" href="#/now"><img src="/mark.svg" alt="" width="20" height="20"><span>Astronous</span></a>
+  <nav id="nav" aria-label="Screens"></nav>
+  <div class="rail-foot">
+    <p id="link-state" class="link-state" role="status">Connecting</p>
+    <button id="theme" type="button" class="quiet">Light</button>
+    <button id="leave" type="button" class="quiet">Log out</button>
+  </div>
+</header>
+<main id="screen" tabindex="-1"></main>
+<dialog id="keys" aria-labelledby="keys-title">
+  <h2 id="keys-title">Keyboard</h2>
+  <dl class="keys">
+    <dt><kbd>1</kbd> to <kbd>5</kbd></dt><dd>Open a screen</dd>
+    <dt><kbd>/</kbd></dt><dd>Search requests</dd>
+    <dt><kbd>j</kbd> <kbd>k</kbd></dt><dd>Next and previous row</dd>
+    <dt><kbd>Enter</kbd></dt><dd>Open the row</dd>
+    <dt><kbd>Esc</kbd></dt><dd>Close the request</dd>
+    <dt><kbd>?</kbd></dt><dd>Show this list</dd>
+  </dl>
+  <form method="dialog"><button type="submit">Close</button></form>
+</dialog>
+<noscript>This page needs JavaScript. The commands <code>astronous status</code> and <code>astronous questions</code> show the same facts.</noscript>
+</body>
+</html>

@@ -1,0 +1,16 @@
+name: unknown
+label: A Makefile or scripts
+fallback: true
+markers: [Makefile, makefile, GNUmakefile, justfile, Taskfile.yml, scripts/check.sh, scripts/test.sh]
+extensions: []
+gate: {cpu: 2, memory_gb: 2, timeout_minutes: 20}
+commands:
+  build:
+    - {argv: [make, -C, "{dir}", build], file: "[Mm]akefile", contains: "build:", confidence: 0.7, reason: the Makefile has a build target}
+  lint:
+    - {argv: [make, -C, "{dir}", lint], file: "[Mm]akefile", contains: "lint:", confidence: 0.7, reason: the Makefile has a lint target}
+  test:
+    - {argv: [bash, "{dir}/scripts/check.sh"], file: scripts/check.sh, confidence: 0.75, reason: scripts/check.sh is the usual single entry point}
+    - {argv: [make, -C, "{dir}", test], file: "[Mm]akefile", contains: "test:", confidence: 0.7, reason: the Makefile has a test target}
+    - {argv: [just, --justfile, "{dir}/justfile", test], file: justfile, contains: test, confidence: 0.6, reason: the justfile has a test recipe}
+    - {argv: [bash, "{dir}/scripts/test.sh"], file: scripts/test.sh, confidence: 0.7, reason: scripts/test.sh is present}

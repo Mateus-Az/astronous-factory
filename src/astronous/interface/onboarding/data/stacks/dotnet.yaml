@@ -1,0 +1,15 @@
+name: dotnet
+label: ".NET"
+markers: ["*.sln", "*.csproj", "*.fsproj", "*.vbproj"]
+extensions: [.cs, .fs, .vb]
+aggregates: []
+gate: {cpu: 2, memory_gb: 4, timeout_minutes: 20}
+commands:
+  build:
+    - {argv: [dotnet, build, "{dir}", --nologo], file: "*.sln", confidence: 0.9, reason: a solution file is present}
+    - {argv: [dotnet, build, "{dir}", --nologo], file: "*proj", confidence: 0.85, reason: a project file is present}
+  lint:
+    - {argv: [dotnet, format, "{dir}", --verify-no-changes], file: .editorconfig, confidence: 0.7, reason: .editorconfig sets the style}
+  test:
+    - {argv: [dotnet, test, "{dir}", --nologo], file: "*.sln", confidence: 0.85, reason: a solution file is present}
+    - {argv: [dotnet, test, "{dir}", --nologo], file: "*proj", confidence: 0.8, reason: a project file is present}

@@ -1,0 +1,31 @@
+# Options of the merge train. Override any of them in $ASTRONOUS_HOME/config/merge_train.yaml.
+
+repository: ""          # local clone the batches are built from; required
+remote: origin
+target: main            # branch that only advances with `approve --by NAME`
+candidates_file: ""     # JSON or YAML list of delivered branches; default $ASTRONOUS_HOME/merge_train/candidates.json
+worktrees_dir: ""       # default $ASTRONOUS_HOME/merge_train/worktrees
+
+# Command that builds and tests one commit. It reads a JSON request on stdin and prints its answer as the last line:
+# {"status": "passed|build_failed|tests_failed|infrastructure_error", "failures": [], "error_files": [], "detail": ""}
+runner: []
+runner_timeout_s: 7200
+known_failures: []      # tests already red on the target; they never blame a branch
+
+max_lanes: 2            # batches in progress or awaiting approval at the same time, one worktree each
+max_standard_batch: 8
+max_isolated_batch: 2
+standard_risks: [low, medium]          # any other risk, or none, travels in the isolated track
+isolated_areas: [build, dependencies]  # a branch that touches one of these is isolated whatever its risk
+
+retries: 3              # repetitions of the failed tests before anybody is blamed
+max_unstable_rounds: 3  # times a failure may vanish during isolation before the batch is held
+max_runs: 20            # runner calls one batch may spend before it is held for a person
+
+# Files where both sides of a conflict are kept when each side only added lines. `*` also matches `/`.
+union_files: ["*CHANGELOG.md", "*THIRD_PARTY_NOTICES.md", "*requirements*.txt"]
+# Declarations that may not appear twice after a merge, even when Git merged cleanly.
+# `pattern` is an extended regular expression for `git grep -E`; the matched text is the identity.
+unique_declarations:
+  - {files: ["*requirements*.txt"], pattern: '^[A-Za-z0-9][A-Za-z0-9._-]*'}  # two versions of one package
+#  - {files: ["*.registry"], pattern: '^[[:space:]]*register\([a-z_]+'}

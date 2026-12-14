@@ -1,0 +1,13 @@
+name: go
+label: Go
+markers: [go.mod]
+extensions: [.go]
+aggregates: [{file: go.work, contains: use}]
+gate: {cpu: 2, memory_gb: 2, timeout_minutes: 15}
+commands:
+  build:
+    - {argv: [go, -C, "{dir}", build, ./...], file: go.mod, confidence: 0.9, reason: go.mod is present}
+  lint:
+    - {argv: [go, -C, "{dir}", vet, ./...], file: go.mod, confidence: 0.85, reason: go vet ships with Go}
+  test:
+    - {argv: [go, -C, "{dir}", test, ./...], file: go.mod, confidence: 0.9, reason: go.mod is present}
