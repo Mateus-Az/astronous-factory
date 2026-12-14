@@ -24,6 +24,8 @@ reads what matters, keeps the full text in a file, and never hides an error.
 ## Configuration
 
 Layers, later wins: `defaults.yaml` next to the code, `$ASTRONOUS_HOME/config/output_digest.yaml`, flags. Unknown keys are refused.
+A wrong value in the file is an error that names it, also when a flag replaces the value. The [worker](worker.md) reads the file
+of its home when it starts, for the output of its command jobs.
 
 ```yaml
 log_dir: ~/agent-logs          # default: $ASTRONOUS_HOME/logs/output_digest

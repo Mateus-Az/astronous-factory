@@ -231,6 +231,35 @@ class LoopGuardSettingsTest(unittest.TestCase):
             self.assertEqual(_loop_guard(root)._config.stall_minutes, 60)
 
 
+class OwnerFilesTest(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.home = Path(folder.name)
+        (self.home / "config").mkdir()
+
+    def parts(self) -> Any:
+        return build(self.home / "worker" / "here")[1]
+
+    def test_the_digest_settings_of_the_owner_reach_the_worker(self) -> None:
+        own = self.home / "config" / "output_digest.yaml"
+        own.write_text("max_lines: 7\n", encoding="utf-8")
+        self.assertEqual(self.parts().tools.digest.max_lines, 7)
+        for wrong in ("max_lines: 0\n", "max_line: 7\n"):
+            own.write_text(wrong, encoding="utf-8")
+            with self.assertRaisesRegex(ConfigError, "config/output_digest.yaml"):
+                self.parts()
+
+    def test_the_secret_rules_of_the_owner_reach_the_worker(self) -> None:
+        own = self.home / "config" / "secrets_gate.yaml"
+        own.write_text("max_file_mb: 7\n", encoding="utf-8")
+        self.assertEqual(self.parts().tools.gate.settings.max_file_bytes, 7 * 2**20)
+        for wrong in ("max_file_mb: 0\n", "disabled_rules: 5\n", "rules: [{name: x}]\n"):
+            own.write_text(wrong, encoding="utf-8")
+            with self.assertRaisesRegex(ConfigError, "config/secrets_gate.yaml"):
+                self.parts()
+
+
 class ServiceTest(LoopCase):
     def test_work_is_claimed_run_and_returned_with_its_evidence(self) -> None:
         self.job("r-1", "echo proof >proof.txt", files="proof.txt")

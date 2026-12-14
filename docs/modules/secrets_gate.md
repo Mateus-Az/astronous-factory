@@ -22,6 +22,8 @@ Finds secrets and personal data in a diff, a branch history, a log or a reposito
 
 `$ASTRONOUS_HOME/config/secrets_gate.yaml` over `defaults.yaml`: lists replace, `rules` merge by name,
 `disabled_rules` removes rules. Waivers: `$ASTRONOUS_HOME/secrets_gate/waivers.yaml`.
+A wrong value is an error that names the file. The [worker](worker.md) reads the file of its home when it starts and
+applies it to what its jobs push and report; it reads no waivers.
 ```yaml
 base_ref: origin/main
 disabled_rules: [phone-number]
