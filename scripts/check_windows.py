@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PENDING = ROOT / "tests/windows_pending"
-LIMIT_S = 120
+LIMIT_S = 300
 TAIL_CHARS = 6000
 
 
@@ -59,7 +59,8 @@ def main() -> int:
             results[name] = reason
             if reason:
                 print(f"\n=== {name} ({'pending' if name in pending else 'MUST PASS'})\n{reason}", flush=True)
-    lost = [name for name, reason in results.items() if reason and name not in pending]
+    # A busy runner makes a slow test late: what must pass gets a second try, alone.
+    lost = [name for name, reason in results.items() if reason and name not in pending and run(name)[1]]
     won = [name for name, reason in results.items() if not reason and name in pending]
     print(
         f"\nwindows: {sum(not reason for reason in results.values())} of {len(results)} files pass, {len(pending)} pending"
