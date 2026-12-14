@@ -1,0 +1,35 @@
+# Default scenes for visual_check. Copy this file, change it, and pass it with --catalog.
+# Every name below is invented; use the settings your own application reads.
+captures: captures          # where the evidence gate of a project leaves them; only the running factory reads it
+noise: 0.5                  # mean channel difference (0-255) that is only capture noise
+frame: 240                  # frame number every scene is judged on, unless the scene sets its own
+frames: '{id}/frames/frame-{frame}.{ext}'  # each scene's frame under captures; {ext} tries png, then ppm
+log: '{id}/log.txt'         # each scene's log under captures; {id} and {frame} are available
+validation_pattern: 'validation summary: errors=(?P<errors>\d+)(?: warnings=(?P<warnings>\d+))?'
+exit_pattern: '^exit_code=(?P<code>[1-9]\d*)'
+all_on_file: null           # KEY=VALUE lines that switch every optional feature on
+settings_prefix: APP_       # added to a key of that file when it does not start with it
+sanity:
+  min_mean_luma: 0.015
+  max_white_percent: 25
+# A scene may set its own 'frames' and 'log' (a flat layout is frames: '{id}.png' and log: '{id}.log') and a run:
+#   stability: {count: 3, threshold: 8, baseline: 0}
+# 'baseline' is the highest share of changed points an accepted run showed; measure it, then store it.
+scenes:
+  - {id: overview, profile: default, scenario: wide-view, settings: {APP_VALIDATION: "1"}}
+  - {id: closeup, profile: default, scenario: close-view, settings: {APP_VALIDATION: "1"}}
+  - id: all-features
+    profile: all_on
+    scenario: close-view
+    all_on: true
+    settings: {APP_VALIDATION: "1"}
+    presences:
+      - {name: all-on differs from default, kind: must_differ, target: closeup, min_percent: 0.2, mode: report}
+  - id: new-panel
+    profile: new_panel
+    scenario: close-view
+    all_on: true
+    settings: {APP_VALIDATION: "1", APP_PANEL_MODEL: v2}
+    presences:
+      - {name: panel is drawn, kind: region, box: [0.6, 0.55, 1.0, 1.0], min_percent: 5, min_contrast: 0.02}
+      - {name: panel differs from the classic one, kind: must_differ, target: all-features, min_percent: 0.2}

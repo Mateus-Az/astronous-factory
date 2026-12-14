@@ -1,0 +1,19 @@
+# Shipped settings. A person's file is $ASTRONOUS_HOME/config/workspaces.yaml and only needs `projects`.
+limits:
+  copies: 200        # every copy on this machine: ready, in use and kept
+  disk: 100GB        # templates and copies, counting what they really wrote
+  keep_free: 10GB    # never fill the disk below this
+  cache: 10GB        # per project; a shared cache above this is emptied
+lease: 1d            # a copy not renewed for this long is taken back
+retry_after: 15m     # pause before failed prepare commands run again on the same files
+defaults:            # every project starts from these
+  base: origin/main
+  prepare: []
+  key_files: []
+  versions: []
+  ready: 2
+  timeout: 20m
+  environment: {}
+  inherit: []
+  caches: {XDG_CACHE_HOME: private}
+projects: {}

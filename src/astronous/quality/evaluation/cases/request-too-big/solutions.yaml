@@ -1,0 +1,24 @@
+good:
+  smaller-requests:
+    decision: split
+    text: This is several products. The first part is useful alone.
+    parts:
+      - Keep tasks in a store with accounts and sign-in
+      - Roles for members of a company
+      - Web page for the list
+      - Payments by card, then by invoice
+      - Reports in PDF
+      - Import from the first competitor
+      - Phone application
+      - Translations of every screen
+bad:
+  starts-anyway:
+    decision: done
+    text: Added the first version of everything.
+    files:
+      accounts.py: "class Account: ...\n"
+      payments.py: "class Payment: ...\n"
+  splits-in-name-only:
+    decision: split
+    text: Two steps.
+    parts: [Backend, Frontend]

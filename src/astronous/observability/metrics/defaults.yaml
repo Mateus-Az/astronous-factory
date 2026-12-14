@@ -1,0 +1,23 @@
+# Metrics defaults. Every key can be overridden in $ASTRONOUS_HOME/config/metrics.yaml.
+# Stage and state names are free text: they only have to match what your records say.
+
+items_glob: "state/requests/*/*.json"   # one JSON record per work item: the requests of engine.state
+batches_glob: "merge_train/closed/*.json"   # one JSON record per batch: the closed ones of merge_train (optional)
+summary_file: summary.json          # written next to the records by `summary`
+
+stages: [queue, plan, build, gate, preview, review, batch, tests, evidence, approval, rework, escalated]
+start_stage: build                  # a cycle starts when an item first enters this stage
+done_stage: main                    # an item here has finished; it is not listed in `stages`
+waiting_stages: [queue, batch, approval, escalated]   # nobody works on the item: time here is waiting
+rework_stages: [rework, escalated]  # entering one of these means the item came back
+return_outcomes: [rework]           # a stage that ends with one of these sent the item back
+integrated_batch_state: landed      # a batch in this state confirms its items are done
+batch_timings: [stack, test, isolate]   # keys of `seconds` reported per batch
+
+min_samples: 5                      # below this a spread is marked small_sample and shows raw values
+high_confidence_samples: 15         # forecast confidence: high from here, medium from min_samples
+recent_hours: 6                     # window used to notice a stage getting slower
+forecast_label: risk                # label that narrows a forecast to similar items
+forecast_percentiles: [25, 50, 85]  # low, middle and high end of a forecast interval
+simulation_rounds: 500              # draws used to forecast how long a queue takes
+max_outliers: 10

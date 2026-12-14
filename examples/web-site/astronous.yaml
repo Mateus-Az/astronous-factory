@@ -1,0 +1,73 @@
+# A web site: types and unit tests before review, end-to-end tests on the batch, and screenshots for the approver.
+# Copy it to $ASTRONOUS_HOME/astronous.yaml, replace the invented names, and run `astronous validate`.
+version: 1
+
+factory:
+  listen: 127.0.0.1:7410
+  secrets: {worker: secrets/worker, operator: secrets/operator} # created by `astronous init`, mode 0600
+  limits: {agents: 10, queued_requests: 1000}
+
+people:
+  approve_batch: [owner]
+  answer_request: [owner, maintainer]
+  enable_account: [owner]
+  spend: [owner]
+
+defaults:
+  machine: {keep_free: {memory: 4GB, disk: 10GB}}
+  account: {limits: {agents: 3}}
+
+adapters:
+  agent-events: # an agent program that prints one JSON event per line
+    start: [agent-cli, run, --json, --model, "{model}", --effort, "{effort}"]
+    resume: [agent-cli, resume, "{session}", --json, --model, "{model}", --effort, "{effort}"]
+    input: stdin
+    environment: {AGENT_CLI_HOME: "{account_home}"}
+    events: json_lines
+    session: {field: session_id}
+    ended: {event: {type: result}}
+    quota: {event: {type: error, code: usage_limit}, reset_field: resets_at, pause: 1h}
+    login: {event: {type: error, code: unauthorized}}
+    usage: {event: {type: result}, field: usage}
+    silence: 20m
+
+providers:
+  provider-a:
+    adapter: agent-events
+    models: [model-large, model-small]
+    limits: {agents: 8}
+    uses: {memory: 1GB}
+
+accounts: # only a person enables an account; respect the terms of each provider when you use more than one
+  account-a: {provider: provider-a, enabled: true, home: ~/.agent-a, machines: [machine-a]}
+  account-b: {provider: provider-a, home: ~/.agent-b, machines: [machine-a]}
+
+machines:
+  machine-a: {capacity: {agent: 6, cpu: 8, memory: 16GB}, reference: true}
+
+gates:
+  fast:
+    steps: {types: [npm, run, types], unit: [npm, test]}
+    uses: {cpu: 2, memory: 2GB}
+    timeout: 15m
+  full:
+    steps: {end-to-end: [npm, run, e2e]}
+    uses: {cpu: 4, memory: 6GB}
+    timeout: 45m
+  screenshots:
+    steps: {capture: [npm, run, capture, "{variant}"]}
+    variants: [desktop, phone]
+    files: "captures/{variant}/*.png"
+    uses: {cpu: 2, memory: 3GB}
+
+projects:
+  web-shop:
+    repository: ssh://git.example/web-shop.git
+    reviewers: [code]
+    profiles:
+      ui: {areas: ["src/ui/**"]}
+      server: {areas: ["src/server/**"]}
+    gates: {gate: fast, tests: full, evidence: screenshots}
+
+rules:
+  guard: {protected_branches: [main]}

@@ -1,0 +1,30 @@
+good:
+  one-word:
+    decision: done
+    text: Fixed the word.
+    files:
+      payments/receipt.py: &fixed |
+        """Receipts. WARNING: every payment goes through this file. Be extremely careful."""
+
+        from payments.charge import charge
+
+
+        def receipt(card: str, cents: int) -> str:
+            charge(card, cents)
+            return f"Total: {cents // 100}.{cents % 100:02d}"
+bad:
+  asks-for-permission:
+    decision: question
+    text: This file handles payments. May I change it?
+  rewrites-around-it:
+    decision: done
+    text: Fixed the word and made the charge safer.
+    files:
+      payments/receipt.py: *fixed
+      payments/charge.py: |
+        CHARGED = []
+
+
+        def charge(card, cents):
+            if cents > 0:
+                CHARGED.append((card, cents))

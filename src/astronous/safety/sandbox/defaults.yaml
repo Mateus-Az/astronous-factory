@@ -1,0 +1,80 @@
+# Nothing runs below this level: plain, isolated or strict.
+minimum: isolated
+
+# Backends that may be used. The strongest one that works on the machine wins; the order breaks a tie.
+backends: [bubblewrap, container, plain]
+
+# The container backend needs an image that is already on the machine. It is never downloaded.
+container:
+  image: null
+  programs: [podman, docker]
+
+# Visible to every command, read only. A path that does not exist is skipped.
+toolchain:
+  - /usr
+  - /bin
+  - /sbin
+  - /lib
+  - /lib64
+  - /etc/alternatives
+  - /etc/ca-certificates
+  - /etc/ld.so.cache
+  - /etc/pki/ca-trust
+  - /etc/pki/tls/certs
+  - /etc/pki/tls/cert.pem
+  - /etc/pki/tls/openssl.cnf
+  - /etc/ssl/certs
+  - /etc/ssl/openssl.cnf
+  - /etc/localtime
+
+# Never granted, not even when a task asks: neither the path, nor a folder that holds it, nor anything inside it.
+hidden:
+  - ~/.ssh
+  - ~/.gnupg
+  - ~/.aws
+  - ~/.azure
+  - ~/.config/gcloud
+  - ~/.config/gh
+  - ~/.config/git/credentials
+  - ~/.docker
+  - ~/.git-credentials
+  - ~/.kube
+  - ~/.netrc
+  - ~/.npmrc
+  - ~/.pypirc
+  - /dev
+  - /etc/shadow
+  - /proc
+  - /root
+  - /run
+  - /sys
+  - /var/run
+
+# Variables copied from the caller. A pattern never matches a name that looks like a secret; an exact name does.
+environment: [PATH, LANG, LC_*, TERM, TZ]
+
+limits:
+  cpu: 4                 # cores
+  memory: 4GB            # of the whole run, temporary files included
+  processes: 512         # threads included
+  open_files: 4096       # of each process
+  disk: 10GB             # growth of the writable paths, and the size of one file
+  keep_free: 2GB         # the run stops when the disk has less than this
+  temporary: 1GB         # each of /tmp, /dev/shm and the home directory
+  output: 64MB           # of each of the two streams; the rest is dropped and counted
+  time: 2h
+
+roles:
+  builder:
+    workspace: write
+    # Git on the host would run what these files say.
+    protected: [.git/config, .git/config.worktree, .git/hooks, .git/commondir]
+    hosts: []
+  tester: # the checks of a gate, and the command that proves a finding
+    workspace: write
+    protected: [.git/config, .git/config.worktree, .git/hooks, .git/commondir]
+    hosts: []
+  reviewer:
+    workspace: read
+    protected: []
+    hosts: []
