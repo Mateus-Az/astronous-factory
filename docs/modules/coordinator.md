@@ -34,6 +34,10 @@ it, and Git, builds and captures are jobs.
    holds it. A project with `areas: required` refuses a submit or edit by a person that names none; issues and signals cannot name
    areas and are still taken.
 7. **People.** An answer counts only from a name in `people`, and only for the commit that was shown.
+   **A project with `automatic: {approve: true}`** has the factory answer `approve` to the approval of its own batch, through the same
+   record as a person's answer, by `factory`, when `tests.result` and `evidence.result` both passed on the batch's commit. A failed,
+   missing or older check leaves the question to a person, and the outcome of the question names it (`asked: tests.result is missing`).
+   `why` shows the reason of the approval on the batch. It never rejects, and the count of moves without a person goes on. Off by default.
 8. **What must survive a power cut** (a new request, an answer, the decision to merge) waits until it is on the disk. After an unclean end
    nothing is granted until every machine that may still run something has joined or its lease has passed.
 
@@ -43,7 +47,7 @@ it, and Git, builds and captures are jobs.
 | `server`, `api`, `worker_routes`, `operator_routes` | HTTP, routing, one method per route |
 | `database`, `schema`, `writer`, `store`, `rows` | storage |
 | `cycle`, `planning`, `memory`, `waiting`, `free_places`, `facts`, `snapshot` | one cycle; `planning` is pure |
-| `ledger`, `orders`, `moves`, `batches`, `held_groups`, `people` | what an action changes |
+| `ledger`, `orders`, `moves`, `batches`, `held_groups`, `people`, `self_approval` | what an action changes |
 | `jobs`, `leases`, `sync`, `results`, `specs` | work of the machines; `results` and `specs` are pure |
 | `briefing`, `nearness`, `confirmed_lessons`, `lesson_keeper`, `rejections` | what an agent is told besides its request: earlier tries, [who works nearby](messaging.md), [lessons](lessons.md), notes of people; a reviewer also gets what the builder [contested](roles.md) since it last judged and up to 20 evidence files of the present commit |
 | `capacity`, `fairness`, `placement` | limits, order and offers, all pure |

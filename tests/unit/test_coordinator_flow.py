@@ -11,6 +11,8 @@ from typing import Any
 from astronous.coordinator.announcer import read_matters
 from astronous.coordinator.api import Role
 from astronous.coordinator.ledger import read_record
+from astronous.coordinator.self_approval import CHECKS, failed_checks
+from astronous.engine.facts import Fact, FactStatus
 from tests.unit.test_coordinator_world import (
     BASE,
     GRACE,
@@ -395,6 +397,83 @@ class LostMachineTest(WorldTest):
         world.now += 61
         other.sync()
         self.assertEqual(only_job(self, world, other)["spec"]["role"], "builder")
+
+
+class SelfApprovalTest(WorldTest):
+    """The factory answers its own approval only where the owner allows it and every check passed."""
+
+    def start(self, approves_itself: bool) -> None:
+        shop = make_configuration(self.folder).projects["web-shop"]
+        projects = {"web-shop": replace(shop, approves_itself=approves_itself)}
+        self.world = self.make_world(projects=projects)
+        self.worker = self.world.join()
+        observe_base(self.worker)
+        self.world.request("cart")
+        deliver(self, self.world, self.worker, commit(1))
+        assemble = only_job(self, self.world, self.worker)
+        self.worker.finish(assemble, commit=commit(9))
+        self.batch = str(assemble["spec"]["subject"])
+        self.worker.finish(only_job(self, self.world, self.worker))
+        self.shots = only_job(self, self.world, self.worker)
+
+    def reach_approval(self) -> None:
+        self.worker.finish(self.shots, evidence=store_shots(self.world))
+        self.world.run()
+
+    def merges(self) -> list[dict[str, Any]]:
+        return self.world.rows("SELECT key FROM jobs WHERE kind = 'merge' AND subject = ?", self.batch)
+
+    def test_allowed_factory_approves_a_proven_batch_and_says_why(self) -> None:
+        self.start(approves_itself=True)
+        self.reach_approval()
+        self.assertEqual(self.world.ask("GET", "questions")["items"], [])
+        (asked,) = self.world.rows("SELECT answer, answered_by FROM questions WHERE subject = ?", self.batch)
+        self.assertEqual((asked["answer"], asked["answered_by"]), ("approve", "factory"))
+        self.assertEqual(self.world.stage(self.batch), "merge")
+        self.assertEqual(len(self.merges()), 1)
+        told = str(self.world.ask("GET", "requests/cart/explain")["batches"])
+        reason = f"factory approved: tests.result and evidence.result passed on {commit(9)[:12]}"
+        self.assertIn(f"approval.answer is approve ({reason})", told)
+        self.assertIn(f"'outcome': '{reason}'", told)
+
+    def test_without_the_setting_a_person_is_asked_as_before(self) -> None:
+        self.start(approves_itself=False)
+        self.reach_approval()
+        (question,) = self.world.ask("GET", "questions")["items"]
+        self.assertEqual((question["purpose"], question["subject"]), ("approve_batch", self.batch))
+        self.assertEqual(self.world.stage(self.batch), "approval")
+        self.assertEqual(self.merges(), [])
+        outcomes = self.world.rows("SELECT outcome FROM decisions WHERE action_key LIKE '%ask_person%'")
+        self.assertEqual([row["outcome"] for row in outcomes], ["asked"])
+
+    def test_a_check_that_did_not_pass_on_the_commit_leaves_the_question_to_a_person(self) -> None:
+        self.start(approves_itself=True)
+        self.world.runtime.store.change(
+            lambda change: change.connection.execute(
+                "UPDATE facts SET basis = ? WHERE key = ?", (commit(8), f"{self.batch}/tests.result")
+            )
+        )
+        self.reach_approval()
+        (question,) = self.world.ask("GET", "questions")["items"]
+        self.assertEqual(question["subject"], self.batch)
+        self.assertEqual((self.world.stage(self.batch), self.merges()), ("approval", []))
+        told = str(self.world.ask("GET", "requests/cart/explain")["batches"])
+        self.assertIn(f"asked: tests.result is passed on {commit(8)[:12]}", told)
+
+
+class FailedChecksTest(unittest.TestCase):
+    def test_each_check_must_have_passed_on_the_commit_shown(self) -> None:
+        here, other = "a" * 40, "b" * 40
+        passed = {name: Fact("passed", basis=here) for name in CHECKS}
+        self.assertEqual(failed_checks(passed, here), [])
+        cases = (
+            ({"tests.result": Fact("failed", basis=here)}, "tests.result is failed on aaaaaaaaaaaa"),
+            ({"evidence.result": Fact("passed", basis=other)}, "evidence.result is passed on bbbbbbbbbbbb"),
+            ({"tests.result": Fact(status=FactStatus.ABSENT)}, "tests.result is missing"),
+        )
+        for changed, expected in cases:
+            self.assertEqual(failed_checks({**passed, **changed}, here), [expected])
+        self.assertEqual(failed_checks({}, here), [f"{name} is missing" for name in CHECKS])
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 """Questions to people and messages to running agents. An answer counts only for the commit that was shown."""
 
 import json
+import sqlite3
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -68,18 +69,48 @@ def answer(change: Change, flows: Mapping[str, Flow], given: Answer) -> None:
     Raises:
         RefusalError: The question is closed, the person may not answer it, or what it was about changed.
     """
-    question = change.connection.execute("SELECT * FROM questions WHERE id = ?", (given.question,)).fetchone()
+    question = _open_question(change, given)
     if not question:
-        raise not_found(f"question {given.question}")
-    if question["answer"] is not None:
-        if (question["answer"], question["answered_by"]) == (given.answer, given.by):
-            return
-        raise RefusalError(
-            409, "already_answered", f"{question['answered_by']} already answered {question['answer']}"
-        )
+        return
     row = select_subjects(change.connection, [question["subject"]]).get(question["subject"])
     flow = flows[row.project] if row else next(iter(flows.values()))
     _require_allowed(flow, question["purpose"], given.by)
+    if _record(change, flow, question, row, given):
+        # A person looked at it, so the count of moves without one starts again.
+        change.connection.execute("UPDATE subjects SET moves = 0 WHERE id = ?", (question["subject"],))
+
+
+def answer_as_factory(change: Change, flow: Flow, given: Answer) -> None:
+    """Record the factory's own answer the way a person's is recorded, without asking who may answer.
+
+    The count of moves without a person goes on, because nobody looked.
+
+    Raises:
+        RefusalError: The question is closed or what it was about changed.
+    """
+    question = _open_question(change, given)
+    if question:
+        row = select_subjects(change.connection, [question["subject"]]).get(question["subject"])
+        _record(change, flow, question, row, given)
+
+
+def _open_question(change: Change, given: Answer) -> sqlite3.Row | None:
+    """Return the question to answer; None when the same answer is already there."""
+    query = "SELECT * FROM questions WHERE id = ?"
+    question: sqlite3.Row | None = change.connection.execute(query, (given.question,)).fetchone()
+    if not question:
+        raise not_found(f"question {given.question}")
+    if question["answer"] is None:
+        return question
+    if (question["answer"], question["answered_by"]) == (given.answer, given.by):
+        return None
+    raise RefusalError(
+        409, "already_answered", f"{question['answered_by']} already answered {question['answer']}"
+    )
+
+
+def _record(change: Change, flow: Flow, question: sqlite3.Row, row: SubjectRow | None, given: Answer) -> bool:
+    """Store the answer and the fact it gives; True when a fact was stored."""
     options = json.loads(question["options"])
     if options and given.answer not in options:
         raise invalid(
@@ -95,9 +126,11 @@ def answer(change: Change, flows: Mapping[str, Flow], given: Answer) -> None:
         "UPDATE questions SET answer = ?, answered_by = ?, answered_at = ? WHERE id = ?",
         (given.answer, given.by, change.now, given.question),
     )
-    if name and row:
-        _store_answer(change, row, question["fact"], question["basis"], given)
     change.due.add(question["subject"])
+    if not (name and row):
+        return False
+    _store_answer(change, row, question["fact"], question["basis"], given)
+    return True
 
 
 def bare_reason(person: str, choice: str) -> str:
@@ -165,8 +198,6 @@ def _store_answer(change: Change, row: SubjectRow, key: str, basis: str, given: 
     for name, fact in facts.items():
         store_fact(change.connection, name, fact)
         change.facts.add(name)
-    # A person looked at it, so the count of moves without one starts again.
-    change.connection.execute("UPDATE subjects SET moves = 0 WHERE id = ?", (row.id,))
 
 
 def _require_allowed(flow: Flow, purpose: str, person: str) -> None:

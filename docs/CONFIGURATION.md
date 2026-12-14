@@ -172,6 +172,7 @@ The keys of a flow are in [engine](modules/engine.md). Moves that the request st
 | `profiles` | | Kind of work to the files it covers: `{ui: {areas: ["src/ui/**"]}}` |
 | `enabled` | `true` | |
 | `areas` | `optional` | `required` refuses a request that a person sends or edits without areas. Issues and signals name none and are still taken |
+| `automatic.approve` | `false` | The factory approves its own batch once its tests and evidence passed on its commit; a failed or missing check still asks a person in `people.approve_batch` |
 | `extends` | | Another project to start from |
 
 **Finish before starting.** A request is open from the first time its builder really runs until it reaches main or is cancelled: also while

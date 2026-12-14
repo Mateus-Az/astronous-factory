@@ -13,7 +13,7 @@ from typing import Any
 
 from astronous.common.errors import StateError
 from astronous.config.model import Configuration
-from astronous.coordinator import batches, people
+from astronous.coordinator import batches, people, self_approval
 from astronous.coordinator.briefing import read_briefing
 from astronous.coordinator.jobs import close_job
 from astronous.coordinator.moves import Mover
@@ -184,8 +184,12 @@ class Ledger:
         return f"created {batch}"
 
     def _ask_person(self, order: Order) -> str:
-        people.ask(order.change, self.flows[order.project], order.action, order.row)
-        return "asked"
+        flow = self.flows[order.project]
+        people.ask(order.change, flow, order.action, order.row)
+        project = self.configuration.projects.get(order.project)
+        if not (project and project.approves_itself):
+            return self_approval.ASKED
+        return self_approval.approve_if_proven(order.change, flow, order.action)
 
     def _notify(self, order: Order) -> str:
         return f"sent {people.notify(order.change, order.action)} message(s)"

@@ -327,6 +327,18 @@ class LoadTest(ConfigurationTest):
         self.assertEqual(projects["web-shop"].reviewers, ("code", "image"))
         self.assertEqual(projects["web-shop"].gates["preview"], "site-pages")
 
+    def test_factory_approves_its_own_batch_only_where_the_owner_writes_it(self) -> None:
+        self.assertFalse(any(project.approves_itself for project in self.load().projects.values()))
+        text = THREE_PROJECTS.replace("  web-shop:\n", "  web-shop:\n    automatic: {approve: true}\n", 1)
+        projects = self.load(text).projects
+        # A project that extends another one takes its setting too.
+        allowed = [name for name, project in projects.items() if project.approves_itself]
+        self.assertEqual(allowed, ["web-shop", "date-library"])
+        wrong = "\n".join(self.problems(text.replace("{approve: true}", "{approve: yes-please}")))
+        self.assertIn("projects.web-shop.automatic.approve: must be true or false", wrong)
+        unknown = "\n".join(self.problems(text.replace("{approve: true}", "{retries: 2}")))
+        self.assertIn("projects.web-shop.automatic.retries", unknown)
+
     def test_account_is_disabled_unless_a_person_enables_it(self) -> None:
         text = THREE_PROJECTS.replace("  account: {enabled: false, ", "  account: {")
         self.assertFalse(self.load(text).accounts["account-b"].enabled)
