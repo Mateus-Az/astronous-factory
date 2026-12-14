@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PENDING = ROOT / "tests/windows_pending"
-LIMIT_S = 300
+LIMIT_S = 120
 TAIL_CHARS = 6000
 
 
@@ -54,10 +54,11 @@ def main() -> int:
         print("no test file matches the names in Windows-Tests")
         return 1
     with ThreadPoolExecutor(4) as pool:
-        results = dict(pool.map(run, names))
-    for name, reason in results.items():
-        if reason:
-            print(f"\n=== {name} ({'pending' if name in pending else 'MUST PASS'})\n{reason}")
+        results = {}
+        for name, reason in pool.map(run, names):
+            results[name] = reason
+            if reason:
+                print(f"\n=== {name} ({'pending' if name in pending else 'MUST PASS'})\n{reason}", flush=True)
     lost = [name for name, reason in results.items() if reason and name not in pending]
     won = [name for name, reason in results.items() if not reason and name in pending]
     print(
