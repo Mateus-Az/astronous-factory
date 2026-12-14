@@ -1,6 +1,5 @@
 """Entry point of the worker: builds its parts, keeps one thread per conversation and closes without stopping agents."""
 
-import fcntl
 import logging
 import os
 import threading
@@ -13,6 +12,7 @@ from pathlib import Path
 
 from astronous.common.clock import Clock, system_clock
 from astronous.common.errors import AstronousError, ConfigError
+from astronous.common.locks import try_lock
 from astronous.knowledge.rulebook import OwnerRules
 from astronous.observability.output_digest import load_settings as load_digest_settings
 from astronous.quality.findings import Settler
@@ -255,7 +255,7 @@ def _only_worker(path: Path) -> Iterator[None]:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a") as stream:
         try:
-            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try_lock(stream)
         except BlockingIOError as error:
             raise AstronousError("a worker for this machine already runs here; stop it first") from error
         yield

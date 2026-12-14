@@ -4,7 +4,6 @@ Records change only under `lock`. A folder being filled is claimed by a kernel l
 outside the root is ever written or removed.
 """
 
-import fcntl
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import asdict, replace
@@ -13,6 +12,7 @@ from typing import Any
 
 from astronous.common.errors import StateError
 from astronous.common.files import exclusive_lock, read_json, write_json
+from astronous.common.locks import try_lock
 from astronous.execution.workspaces.cloning import remove_tree
 from astronous.execution.workspaces.model import Copy, State, Template
 
@@ -29,7 +29,7 @@ class Claim:
         path.parent.mkdir(parents=True, exist_ok=True)
         self._stream = path.open("a")
         try:
-            fcntl.flock(self._stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try_lock(self._stream)
         except BlockingIOError:
             self._stream.close()
             raise

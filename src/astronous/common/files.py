@@ -1,6 +1,5 @@
 """Atomic and locked file access for state that must survive a crash."""
 
-import fcntl
 import json
 import os
 import tempfile
@@ -12,6 +11,7 @@ from typing import Any
 import yaml
 
 from astronous.common.errors import ConfigError, StateError
+from astronous.common.locks import lock
 
 
 class _UniqueKeyLoader(yaml.SafeLoader):
@@ -100,7 +100,7 @@ def append_line(path: Path, line: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     record = memoryview((line.rstrip("\n") + "\n").encode("utf-8"))
     with path.open("ab", buffering=0) as stream:
-        fcntl.flock(stream, fcntl.LOCK_EX)
+        lock(stream)
         start = stream.seek(0, os.SEEK_END)
         remaining = record
         try:
@@ -120,5 +120,5 @@ def exclusive_lock(path: Path) -> Iterator[None]:
     """Hold an exclusive lock for the block. The kernel releases it if the process dies."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a") as stream:
-        fcntl.flock(stream, fcntl.LOCK_EX)
+        lock(stream)
         yield

@@ -1,7 +1,6 @@
 """The operations of cleanup in the order that keeps them safe: list is free; apply takes the single-run lock and
 refuses on old facts."""
 
-import fcntl
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -9,6 +8,7 @@ from pathlib import Path
 
 from astronous.common.errors import ConfigError
 from astronous.common.files import write_json
+from astronous.common.locks import try_lock
 from astronous.safety.cleanup.audit import Scope, build_audit
 from astronous.safety.cleanup.context import Context
 from astronous.safety.cleanup.errors import BusyError, FactsStaleError
@@ -102,7 +102,7 @@ def _single_run(lock: Path) -> Iterator[None]:
     lock.parent.mkdir(parents=True, exist_ok=True)
     with lock.open("a") as stream:
         try:
-            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try_lock(stream)
         except OSError as error:
             raise BusyError(
                 "another cleanup is running (it holds the lock); try again when it ends"

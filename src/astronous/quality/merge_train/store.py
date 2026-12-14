@@ -1,6 +1,5 @@
 """Batches and the ledger of finished branches, on disk. Only live batches are read on every cycle."""
 
-import fcntl
 from collections.abc import Iterator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import asdict, replace
@@ -9,6 +8,7 @@ from pathlib import Path
 from astronous.common.clock import Clock
 from astronous.common.errors import StateError
 from astronous.common.files import exclusive_lock, read_json, write_json
+from astronous.common.locks import try_lock
 from astronous.quality.merge_train.errors import MergeTrainError
 from astronous.quality.merge_train.model import Batch, LedgerEntry
 
@@ -30,7 +30,7 @@ class Store:
         self._directory.mkdir(parents=True, exist_ok=True)
         with (self._directory / f"lane-{lane}.lock").open("a") as stream:
             try:
-                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                try_lock(stream)
             except BlockingIOError:
                 yield False
             else:

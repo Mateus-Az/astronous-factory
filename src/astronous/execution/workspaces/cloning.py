@@ -3,9 +3,9 @@
 Hard links are never made: a write through one would change every copy.
 """
 
-import fcntl
 import os
 import shutil
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -111,6 +111,10 @@ def _allow_changes(folder: Path) -> None:
 
 
 def _share(origin: Path, destination: Path) -> bool:
+    if sys.platform != "linux":
+        return False
+    import fcntl
+
     with origin.open("rb") as source, destination.open("wb") as target:
         try:
             fcntl.ioctl(target, _FICLONE, source.fileno())

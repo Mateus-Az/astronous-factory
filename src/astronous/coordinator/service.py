@@ -1,6 +1,5 @@
 """Starts and stops the coordinator: the lock, the threads and the server. The command line calls `serve`."""
 
-import fcntl
 import logging
 import threading
 import time
@@ -10,6 +9,7 @@ from pathlib import Path
 
 from astronous.common.clock import Clock, system_clock
 from astronous.common.errors import ConfigError, StateError
+from astronous.common.locks import try_lock
 from astronous.config.model import Configuration, Loaded
 from astronous.coordinator.announcer import Announcer
 from astronous.coordinator.api import Api, Role
@@ -166,7 +166,7 @@ def _hold_lock(path: Path) -> Iterator[None]:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a") as stream:
         try:
-            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try_lock(stream)
         except BlockingIOError as error:
             raise StateError(f"another coordinator already runs in {path.parent}; stop it first") from error
         yield

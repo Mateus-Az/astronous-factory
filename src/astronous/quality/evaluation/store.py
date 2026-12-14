@@ -3,7 +3,6 @@
 One file per run, replaced in one step, so a crash loses at most the runs in progress.
 """
 
-import fcntl
 import json
 import math
 import shutil
@@ -14,6 +13,7 @@ from typing import Any
 
 from astronous.common import files
 from astronous.common.errors import StateError
+from astronous.common.locks import try_lock
 from astronous.quality.evaluation.model import RunResult
 
 ID_LENGTH = 16
@@ -35,7 +35,7 @@ class Store:
         self.folder.mkdir(parents=True, exist_ok=True)
         with (self.folder / "lock").open("a") as stream:
             try:
-                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                try_lock(stream)
             except BlockingIOError as error:
                 raise StateError(
                     f"another campaign is running in {self.folder}; run this again when it ends, "
