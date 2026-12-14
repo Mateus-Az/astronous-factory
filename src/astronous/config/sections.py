@@ -6,7 +6,18 @@ from pathlib import Path
 from typing import Any
 
 from astronous.common.errors import ConfigError
-from astronous.config.model import HOLD_ALL, Account, Adapter, Factory, Gate, Machine, Project, Provider, Step
+from astronous.config.model import (
+    HOLD_ALL,
+    Account,
+    Adapter,
+    Factory,
+    Gate,
+    Machine,
+    PoolMachine,
+    Project,
+    Provider,
+    Step,
+)
 from astronous.config.reader import Reader
 from astronous.safety.sandbox import Level
 
@@ -160,8 +171,9 @@ def parse_gates(section: Reader) -> dict[str, Gate]:
 
 
 def _parse_gate(name: str, entry: Reader) -> Gate:
-    steps = entry.child("steps")
-    commands = tuple(Step(step, steps.command(step, ("variant",))) for step in steps.chosen_names())
+    steps, pool = entry.child("steps"), _parse_pool(entry.child("pool"))
+    placeholders = ("variant", "machine") if pool else ("variant",)
+    commands = tuple(Step(step, steps.command(step, placeholders)) for step in steps.chosen_names())
     if not commands:
         entry.refuse("steps", "needs at least one step, such as {unit: [npm, test]}")
     gate = Gate(
@@ -173,7 +185,12 @@ def _parse_gate(name: str, entry: Reader) -> Gate:
         files=entry.text("files", ""),
         unavailable=entry.exit_codes("unavailable"),
         ran=entry.text("ran", ""),
+        pool=pool,
     )
+    if pool and not gate.unavailable:
+        entry.refuse(
+            "unavailable", "is required with `pool`, or a machine that is away would count as broken code"
+        )
     if gate.ran.startswith("/") or ".." in gate.ran.split("/"):
         entry.refuse("ran", "must be a path inside the project")
     entry.check_placeholders("files", gate.files, ("variant",))
@@ -185,6 +202,14 @@ def _parse_gate(name: str, entry: Reader) -> Gate:
         entry.refuse("variants", "is required, because {variant} is used")
     entry.close()
     return gate
+
+
+def _parse_pool(section: Reader) -> tuple[PoolMachine, ...]:
+    found = []
+    for name, entry in section.children():
+        found.append(PoolMachine(name, entry.whole("slots", 1), entry.duration("wait", "0s")))
+        entry.close()
+    return tuple(found)
 
 
 def parse_projects(section: Reader, flows: Names, gates: Names) -> dict[str, Project]:

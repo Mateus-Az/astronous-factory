@@ -125,6 +125,7 @@ A named set of commands that pass or fail.
 | `uses` | `{}` | What it takes from its machine |
 | `timeout` | `20m` | Longer than this is a failed attempt |
 | `unavailable` | `[]` | Exit codes of a step that mean "the machine failed, not the code", such as `[2, 75]`. See below |
+| `pool` | | Machines that only the steps reach, best first, each with `slots` (1) and `wait` (`0s`). See below |
 | `ran` | | File in the project where the steps list the tests they ran; see [precheck](modules/precheck.md) |
 
 **A check that calls another machine.** A step that fails sends the work back to its builder. When the step runs its build elsewhere, give the
@@ -139,6 +140,34 @@ Such a result is no answer: it spends one attempt of the job, is tried again aft
 after the last attempt a person is asked, with the last lines of the output. `retry` then checks the same commit again. The builder hears
 nothing of it, and the search for the member that breaks a batch never calls the base broken because of it. A step that failed with any
 other code has judged the code, and that counts. Choose codes that your tools use for nothing else.
+
+**A pool of temporary machines.** Rented or notebook machines have no worker. A gate may name them in order of preference; the factory
+picks the first with a free slot, and the command of the gate does the transport:
+
+```yaml
+gates:
+  scenes:
+    steps: {capture: [tools/remote-capture, "{machine}"]}
+    unavailable: [75]                  # required: the machine is missing, full or lost
+    pool:
+      gpu-a: {slots: 3, wait: 2m}      # worth two minutes of waiting before gpu-b is used
+      gpu-b: {slots: 1}
+```
+
+- **What the command gets.** `{machine}` in its arguments, and `ASTRONOUS_POOL_MACHINE` and `ASTRONOUS_POOL_RUN` in its environment. The
+  second is a name for this run alone: do all work in a folder of that name there, and never change files that other tasks share.
+- **A full machine** sends the job to the next one. With `wait`, a job stays behind the full slots of that machine until it has been in
+  its stage that long. A job that waits has no process and no connection; it is an entry in the queue.
+- **A machine that is missing or lost.** A step that ends with a code of `unavailable` is followed by a pause of 10 seconds, and all steps
+  run once more on the same machine, with the same `ASTRONOUS_POOL_RUN`: a command that finds its finished result there only has to bring
+  it back. After a second such end, nobody is sent to that machine for 5 minutes, the job goes to the next one, and the attempt is not counted.
+- **Slots belong to the machine.** Gates that name the same one share its slots and must give the same number.
+- **Money.** The factory never starts or stops one of these machines: there is no setting for it, and one that is off is only skipped.
+- `astronous status` lists the slots in use of each machine, and why one is skipped.
+
+The steps still run on a machine with a worker, which needs the login and the network of the transport. One with `sandbox` gives them
+neither: keep the gate away from it with a capacity of its own, such as `uses: {remote: 1}`. Give the transport a time limit: a command that
+hangs ends at the `timeout` of the gate, which is a counted attempt.
 
 **A base that fails by itself.** When the steps of a batch fail on its base alone, nobody is blamed: an alert says so once, with the last
 lines of the output, and `status` and `why` show `held: ...`. The group starts again when the base moves, or at once with

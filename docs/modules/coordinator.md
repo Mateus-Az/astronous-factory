@@ -12,8 +12,8 @@ it, and Git, builds and captures are jobs.
    the log to the disk.
 3. **Lease per machine.** One row renews every job of a machine, so a heartbeat is one write. A result needs the token of its job; a late
    or unknown one changes no row, and the same one twice has one effect. Lost work is released after the lease and the flow's `lease_grace`.
-4. **Limits.** `factory`, `project:`, `provider:`, `account:` and `machine:<id>/<resource>`. An agent uses all of them, a command only its
-   machine. `open_requests:<project>` is held by a request and not by its jobs: from the order of its first builder until it ends, or until
+4. **Limits.** `factory`, `project:`, `provider:`, `account:`, `machine:<id>/<resource>` and `pool:<machine>`. An agent uses the first five,
+   a command its machine and, when its gate has a [pool](../CONFIGURATION.md#gates), one slot of a machine of the pool. `open_requests:<project>` is held by a request and not by its jobs: from the order of its first builder until it ends, or until
    that one ends without having run. It is counted again from the tables at every start. A machine takes nothing while its worker is
    silent for three heartbeats, or below `keep_free`. What its owner keeps with `hold` has a limit of 0 until the worker reports that it is
    free, and the reason is in `status`.
@@ -30,6 +30,10 @@ it, and Git, builds and captures are jobs.
    A success, a slower or a different failure starts the count again, and so does a resume. A person resumes the account.
    **A machine without room** ends a run as `launch` with a wait. The coordinator keeps the wait, as for a refused quota: the run is not
    a try, the request does not go to that offer until then, and no account is paused.
+   **A pool of a gate** becomes offers in the order of the file, `<worker machine>/<pool machine>`, so the engine takes the first with a
+   free slot. When a job ends as `launch` with `pool_machine_away`, the table `pool_machines` keeps the reason and the time until which
+   nobody is sent there; the run is not a try. An offer behind a full machine with `wait` carries `opens_at`, the time the subject entered
+   its stage plus that wait. `status` has `pool_machines`: `used`, `slots`, `reason` and `away_until` of each.
    **Requests without areas** share one area with a limit of 1. While one is refused it, `status <id>` and `why` name the request that
    holds it. A project with `areas: required` refuses a submit or edit by a person that names none; issues and signals cannot name
    areas and are still taken.
@@ -118,6 +122,7 @@ person activates it, also across a restart.
 - `fast_failures` is read from the flow of the request that just failed. A request that had already run out of tries before the
   account was paused stays with the person it went to. Answering the question does not resume the account.
 - A job that was already queued on a machine when its owner took it back waits there; it does not move to another machine.
+- While every machine of a pool is away, a job is tried again without end, about every 5 minutes, and no person is asked; `status` says why.
 - The step after a merge runs at least once: when its machine disappears before reporting, it runs again elsewhere.
 - The role of a reviewer does not reach `model_policy`: all reviewers of a project share one choice of model.
 - A stronger round leaves its conversation behind when the `resume` of the adapter cannot change model or effort.

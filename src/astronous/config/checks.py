@@ -42,6 +42,7 @@ def check_parts(root: Reader, parts: Parts, home: Path) -> None:
     if root.child("machines").is_sound():
         _check_capacity(root, parts)
         _check_reference(root, parts)
+    _check_pools(root.child("gates"), parts)
     _check_project_gates(root.child("projects"), parts)
     _check_reviewers(root.child("projects"), parts)
     _check_ceilings(root, parts)
@@ -103,6 +104,18 @@ def _obstacle(uses: Resources, machines: Iterable[Machine]) -> str:
 
 def _usable(machine: Machine) -> dict[str, int]:
     return {name: amount - machine.keep_free.get(name, 0) for name, amount in machine.capacity.items()}
+
+
+def _check_pools(gates: Reader, parts: Parts) -> None:
+    """Refuse two numbers of slots for one machine: its slots are shared by every gate that names it."""
+    slots: dict[str, int] = {}
+    for gate in parts.gates.values():
+        for machine in gate.pool:
+            if slots.setdefault(machine.name, machine.slots) != machine.slots:
+                entry = gates.child(gate.name).child("pool").child(machine.name)
+                entry.refuse(
+                    "slots", f"another gate gives {machine.name} {slots[machine.name]}; use one number"
+                )
 
 
 def _check_reference(root: Reader, parts: Parts) -> None:

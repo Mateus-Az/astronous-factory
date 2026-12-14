@@ -9,6 +9,10 @@ ADDITIONS = """
 CREATE TABLE IF NOT EXISTS quota_readings (
   account TEXT NOT NULL, window_name TEXT NOT NULL, read_at REAL NOT NULL, used_percent REAL NOT NULL,
   resets_at REAL, PRIMARY KEY (account, window_name, read_at)) WITHOUT ROWID;
+
+-- Machines named by the pool of a gate, only once one did not take its work.
+CREATE TABLE IF NOT EXISTS pool_machines (
+  id TEXT PRIMARY KEY, away_until REAL NOT NULL, reason TEXT NOT NULL) WITHOUT ROWID;
 """
 """Tables that came after version 1. Each opening adds the missing ones, and an older release ignores them."""
 

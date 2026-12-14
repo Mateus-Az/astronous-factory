@@ -365,6 +365,50 @@ class CommandJobTest(JobCase):
         self.assertIn("build-host does not answer", outcome.output["reason"])
         self.assertTrue(self.check("exit 75").finished)
 
+    def use_pool(self, script: str, kind: str = "command", **spec: Any) -> tuple[Outcome, list[str]]:
+        """Run a step on a machine of a pool; also return the machine and the run that each call was told."""
+        calls = self.root / "calls"
+        told = f'echo "$ASTRONOUS_POOL_MACHINE $ASTRONOUS_POOL_RUN" >>{calls}; '
+        steps = [{"name": "remote", "command": ["sh", "-c", told + script]}]
+        with mock.patch("astronous.worker.command_jobs._ASK_AGAIN_S", 0.0):
+            outcome = self.perform(kind, steps=steps, unavailable=[75], pool_machine="gpu-a", **spec)
+        return outcome, calls.read_text().splitlines()
+
+    def test_lost_pool_machine_is_asked_again_for_the_same_run_and_its_answer_counts(self) -> None:
+        mark = self.root / "dropped"
+        script = f"test -e {mark} || {{ touch {mark}; exit 75; }}; echo ok >shot.png; echo t1 >ran.txt"
+        outcome, calls = self.use_pool(script, files="*.png", variants=["wide"])
+        self.assertEqual((outcome.finished, outcome.cause), (True, Cause.OK), outcome.output)
+        self.assertEqual([item.name for item in outcome.evidence], ["shot.png"])
+        self.assertEqual((len(calls), len(set(calls))), (2, 1))
+        self.assertRegex(calls[0], r"^gpu-a [0-9a-f]{16}$")
+        self.assertNotIn("token", calls[0])
+
+    def test_missing_pool_machine_is_asked_twice_and_then_left_for_a_while(self) -> None:
+        outcome, calls = self.use_pool("echo 'gpu-a does not answer'; exit 75")
+        self.assertEqual((len(calls), outcome.finished, outcome.cause), (2, False, Cause.LAUNCH))
+        self.assertTrue(outcome.output["pool_machine_away"])
+        self.assertEqual(outcome.not_before_s, 300.0)
+        self.assertIn("gpu-a does not answer", outcome.output["reason"])
+
+    def test_red_check_on_a_pool_machine_is_not_asked_again(self) -> None:
+        outcome, calls = self.use_pool("exit 1")
+        self.assertEqual((len(calls), outcome.finished, outcome.cause), (1, True, Cause.EXIT))
+        self.assertNotIn("pool_machine_away", outcome.output)
+
+    def test_required_tests_are_read_where_the_second_try_ran(self) -> None:
+        mark = self.root / "dropped"
+        script = f"test -e {mark} || {{ touch {mark}; exit 75; }}; echo t1 >ran.txt"
+        required = {"required_tests": ["t1"]}
+        with mock.patch("astronous.worker.command_jobs.look", return_value=required):
+            outcome, _ = self.use_pool(script, ran="ran.txt")
+        self.assertEqual((outcome.finished, outcome.cause), (True, Cause.OK), outcome.output)
+
+    def test_each_run_on_a_pool_machine_has_a_name_of_its_own(self) -> None:
+        self.use_pool("true")
+        _, calls = self.use_pool("true")
+        self.assertEqual(len(set(calls)), 2)
+
     def test_step_that_judged_the_code_counts_even_if_another_machine_failed(self) -> None:
         script = 'if [ "$1" = phone ]; then echo no host; exit 75; fi; echo red test; exit 1'
         outcome = self.check(script, variants=["desktop", "phone"], unavailable=[75])
@@ -605,6 +649,10 @@ class BatchJobTest(JobCase):
         outcome = self.batch("isolate", members, steps=steps, unavailable=[75])
         self.assertEqual((outcome.finished, outcome.cause), (False, Cause.LAUNCH))
         self.assertIn("build-host is away", outcome.output["reason"])
+        self.assertIsNone(outcome.not_before_s)
+        with mock.patch("astronous.worker.command_jobs._ASK_AGAIN_S", 0.0):
+            outcome = self.batch("isolate", members, steps=steps, unavailable=[75], pool_machine="gpu-a")
+        self.assertEqual((outcome.output["pool_machine_away"], outcome.not_before_s), (True, 300.0))
 
     def test_a_failure_that_does_not_repeat_blames_nobody(self) -> None:
         output = self.isolate("true", "one two").output

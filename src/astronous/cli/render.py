@@ -42,15 +42,26 @@ def overview(status: Json, now: float) -> str:
         (_show(item, "id"), _show(item, "state"), _show(item, "reason"), _quota(item, now))
         for item in _items(status, "accounts")
     ]
+    pool_machines = [
+        (_show(item, "id"), f"{_show(item, 'used')} of {_show(item, 'slots')}", _skipped(item, now))
+        for item in _items(status, "pool_machines")
+    ]
     in_use = [item for item in _items(status, "pools") if item.get("used")]
     pools = [tuple(_show(item, key) for key in ("name", "used", "limit")) for item in in_use]
     for header, rows in (
         (("machine", "state", "seen", "why no work"), machines),
+        (("pool machine", "slots in use", "why skipped"), pool_machines),
         (("account", "state", "reason", "quota"), accounts),
         (("in use", "now", "limit"), pools),
     ):
         lines += ["", table(header, rows)] if rows else []
     return "\n".join(lines)
+
+
+def _skipped(machine: Json, now: float) -> str:
+    until = machine.get("away_until")
+    again = f" (asked again in {age(until - now)})" if until else ""
+    return f"{_show(machine, 'reason')}{again}"
 
 
 def _quota(account: Json, now: float) -> str:

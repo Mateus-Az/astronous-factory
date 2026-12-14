@@ -4,14 +4,15 @@
 cache belongs to it; a new task goes to the account with the lowest projected use.
 """
 
+import math
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Any
 
 from astronous.common.errors import ConfigError
-from astronous.config.model import Account, Project, Provider, Resources
-from astronous.coordinator.capacity import FACTORY, Fleet
+from astronous.config.model import Account, Gate, Project, Provider, Resources
+from astronous.coordinator.capacity import FACTORY, POOL, Fleet
 from astronous.coordinator.specs import find_gate
 from astronous.engine.facts import Fact
 from astronous.routing.model_policy import Account as PolicyAccount
@@ -25,7 +26,8 @@ AGENT = "agent"
 OFFERS_KEPT = 10
 
 Offer = dict[str, Any]
-"""`id`, `machine`, `uses`, and for an agent `account`, `provider`, `model`, `effort` and `policy`."""
+"""`id`, `machine`, `uses`, and for an agent `account`, `provider`, `model`, `effort` and `policy`.
+With a pool also `pool_machine`, and `opens_at` when it may not be taken before."""
 
 Recent = Mapping[str, tuple[tuple[str, str, float], ...]]
 """Account to (project, role, minutes ago) of the work it did lately."""
@@ -89,7 +91,10 @@ class Offers:
                 for machine in ranked[allowed]:
                     yield _agent_offer(task, choice, name, machine, self._uses(machine, needs))
 
-    def for_command(self, project: Project, job: str, used: Mapping[str, int]) -> Fact:
+    def for_command(
+        self, project: Project, job: str, used: Mapping[str, int], since: float = -math.inf
+    ) -> Fact:
+        """Offer the machines for a gate. `since` is when the subject began to wait; without it no wait applies."""
         if not project.enabled:
             return Fact([], observed_at=self.fleet.now, reason=f"{project.name} is not enabled")
         gate = find_gate(self.fleet.configuration, project, job)
@@ -100,8 +105,32 @@ class Offers:
             references = [name for name in names if self.fleet.configuration.machines[name].reference]
             names = references or names
         machines = self._machines(names, uses, used, "")
+        if gate and gate.pool:
+            return self._fact(self._pool_offers(gate, machines, used, since), used, "")
         offers = [{"id": name, "machine": name, "uses": self._uses(name, uses)} for name in machines]
         return self._fact(offers, used, "")
+
+    def _pool_offers(
+        self, gate: Gate, machines: list[str], used: Mapping[str, int], since: float
+    ) -> Iterator[Offer]:
+        """Offer the machines of a pool in the order a person gave, each through the workers that could reach it."""
+        waits_until = -math.inf
+        for item in gate.pool:
+            slot = {f"{POOL}{item.name}": 1}
+            away_until, has_slot = self.fleet.away_until(item.name), self.has_room(slot, used)
+            opens_at = max(away_until, waits_until)
+            is_closed = opens_at > self.fleet.now
+            # One is enough to say why a machine takes nothing; the others would push the next machines out.
+            for name in machines[:1] if is_closed or not has_slot else machines:
+                offer = {
+                    "id": f"{name}/{item.name}",
+                    "machine": name,
+                    "pool_machine": item.name,
+                    "uses": {**slot, **self._uses(name, gate.uses)},
+                }
+                yield {**offer, "opens_at": opens_at} if is_closed else offer
+            if not has_slot and not away_until:
+                waits_until = max(waits_until, since + item.wait)
 
     def has_room(self, uses: Mapping[str, int], used: Mapping[str, int]) -> bool:
         return all(used.get(name, 0) + count <= self.limits.get(name, 0) for name, count in uses.items())

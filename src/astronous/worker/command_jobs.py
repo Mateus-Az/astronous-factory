@@ -1,6 +1,7 @@
 """Runs the declared steps on one commit and turns them into an answer: passed, failed, or no answer."""
 
 import glob
+import hashlib
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
@@ -18,12 +19,16 @@ from astronous.worker.early_check import RefusedError, look
 from astronous.worker.evidence import Found, Request, collect
 from astronous.worker.frames import judge_frames
 from astronous.worker.isolation import Grants, read_enforced, sandboxed
-from astronous.worker.model import Outcome, answered, failed
+from astronous.worker.model import Job, Outcome, answered, failed
 
 _MAX_STEP_BYTES = 16 << 20
 _MAX_FINDINGS = 20
 _UNAVAILABLE = "unavailable"
 _PRECHECK = "precheck.json"
+_ASK_AGAIN_S = 10.0
+"""Pause before a machine of a pool is asked again; a connection that dropped is often back by then."""
+_AWAY_S = 300.0
+"""How long nobody is sent to a machine of a pool that did not take its work twice."""
 _REQUIRED_TESTS = "ASTRONOUS_REQUIRED_TESTS"
 _MAX_WORDS = 3000
 """Characters of one broken step that travel in the reason; the coordinator keeps 4,000 of a reason."""
@@ -38,6 +43,10 @@ class Check:
     exit_code: int | None
     output: dict[str, Any] = field(default_factory=dict)
     found: Found = field(default_factory=Found)
+    folder: Path = Path()
+    """Where the steps ran: its `tree` has what they wrote."""
+    is_away: bool = False
+    """Whether the machine of the pool is why there is no answer."""
 
     @property
     def gave_answer(self) -> bool:
@@ -63,7 +72,7 @@ def run_command(context: JobContext) -> Outcome:
     }
     if check.gave_answer:
         return answered(check.cause, check.output, **values)
-    return Outcome(cause=check.cause, output=check.output, **values)
+    return _blame_pool(check, Outcome(cause=check.cause, output=check.output, **values))
 
 
 def _judge_by_owner_rules(context: JobContext, check: Check) -> Check:
@@ -91,7 +100,7 @@ def _judge_by_ran_tests(context: JobContext, check: Check) -> Check:
         return check
     # Found like evidence: inside the tree, and written by this run, never one that came with the commit.
     pattern = glob.escape(context.job.ran)
-    report = collect(Request(context.path / "tree", pattern, (), context.path / "started")).files.values()
+    report = collect(Request(check.folder / "tree", pattern, (), check.folder / "started")).files.values()
     ran = {line.strip() for path in report for line in path.read_text("utf-8", "replace").splitlines()}
     missing = [test for test in required if test not in ran]
     if not missing:
@@ -102,13 +111,28 @@ def _judge_by_ran_tests(context: JobContext, check: Check) -> Check:
 
 def _judge_by_frames(context: JobContext, rules: Mapping[str, Any], check: Check) -> Check:
     """Add what `visual_check` measured to the evidence. A blocking defect fails it; a missing capture is no answer."""
-    cause, reason, found = judge_frames(rules, context.path, context.job.subject, check.found)
+    cause, reason, found = judge_frames(rules, check.folder, context.job.subject, check.found)
     if cause is Cause.OK:
         return replace(check, found=found)
     return replace(check, cause=cause, output={**check.output, "reason": reason}, found=found)
 
 
 def run_check(context: JobContext, folder: Path, commit: str) -> Check:
+    """Check `commit` inside `folder`; a machine of a pool that did not answer is asked once more.
+
+    Its connection may have dropped after the work was done there, and elsewhere all of it would be repeated.
+    """
+    check = _run_steps(context, folder, commit)
+    if not check.is_away:
+        return check
+    again = folder / "again"
+    if not again.exists():
+        context.stop.wait(_ASK_AGAIN_S)
+        context.require_lease()
+    return _run_steps(context, again, commit)
+
+
+def _run_steps(context: JobContext, folder: Path, commit: str) -> Check:
     """Check out `commit` inside `folder`, run every step there and collect what it left."""
     job, tree = context.job, folder / "tree"
     if not job.steps:
@@ -119,9 +143,10 @@ def run_check(context: JobContext, folder: Path, commit: str) -> Check:
         place = context.check_out(commit, tree)
         early = look(context, tree.resolve())
         write_json(folder / _PRECHECK, early)
+        named = _pool_variables(job, commit)
         if required := early.get("required_tests"):
-            named = {**place.environment, _REQUIRED_TESTS: "\n".join(required)}
-            place = replace(place, environment=named)
+            named[_REQUIRED_TESTS] = "\n".join(required)
+        place = replace(place, environment={**place.environment, **named})
         return Assignment(
             # Resolved, because a copy of the pool is behind a link.
             directory=tree.resolve(),
@@ -150,7 +175,18 @@ def run_check(context: JobContext, folder: Path, commit: str) -> Check:
         cause, reason = enforced.cause, enforced.reason
     if reason:
         output["reason"] = "\n".join([reason, *_last_words(steps, cause)])
-    return Check(cause, seen.exit_code, output, found)
+    is_unavailable = not enforced.cause and any(step.status == _UNAVAILABLE for step in seen.steps)
+    is_away = bool(job.pool_machine) and is_unavailable and cause is Cause.LAUNCH
+    return Check(cause, seen.exit_code, output, found, folder, is_away)
+
+
+def _pool_variables(job: Job, commit: str) -> dict[str, str]:
+    """Name the machine, and a run whose files there nobody else uses; asked again, the name is the same."""
+    if not job.pool_machine:
+        return {}
+    # A digest, because the token proves whose result it is and must not reach another machine.
+    run_name = hashlib.sha256(f"{job.token}/{commit}".encode()).hexdigest()[:16]
+    return {"ASTRONOUS_POOL_MACHINE": job.pool_machine, "ASTRONOUS_POOL_RUN": run_name}
 
 
 def _guarded(context: JobContext, report: Path, place: Place, step: Step) -> Step:
@@ -228,4 +264,11 @@ def _text_of(context: JobContext, folder: Path, step: StepResult) -> str:
 def failed_check(check: Check) -> Outcome:
     """Say that a check gave no answer, so the job that needed it has none either."""
     reason = str(check.output.get("reason", check.cause.value))
-    return failed(check.cause, reason, exit_code=check.exit_code)
+    return _blame_pool(check, failed(check.cause, reason, exit_code=check.exit_code))
+
+
+def _blame_pool(check: Check, outcome: Outcome) -> Outcome:
+    """Say that the machine of the pool is away, so that the work goes to the next one and no try is counted."""
+    if not check.is_away:
+        return outcome
+    return replace(outcome, output={**outcome.output, "pool_machine_away": True}, not_before_s=_AWAY_S)

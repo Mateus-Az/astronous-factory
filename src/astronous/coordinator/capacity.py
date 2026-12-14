@@ -1,7 +1,7 @@
 """How much of each resource may be in use, and how much is. Reads no table and chooses nothing.
 
 Resources are names: `factory`, `project:<id>`, `open_requests:<project>`, `provider:<id>`, `account:<id>` and
-`machine:<id>/<resource>`.
+`machine:<id>/<resource>` and `pool:<machine>`, the slots of a machine that only the command of a gate reaches.
 """
 
 from collections import Counter
@@ -17,6 +17,7 @@ READINGS_BEFORE_DOUBT = 3
 """Heartbeats without a reading after which nothing new goes to a machine."""
 
 FACTORY = "factory"
+POOL = "pool:"
 
 
 class Pools:
@@ -80,6 +81,14 @@ class AccountStatus:
 
 
 @dataclass(frozen=True)
+class PoolStatus:
+    """What the last job said about a machine of a pool that did not take its work."""
+
+    away_until: float = 0.0
+    reason: str = ""
+
+
+@dataclass(frozen=True)
 class Limit:
     value: int
     reason: str = ""
@@ -95,6 +104,7 @@ class Fleet:
     now: float
     paused_projects: Mapping[str, str] = field(default_factory=dict)
     """Project to who paused it and why."""
+    pool_machines: Mapping[str, PoolStatus] = field(default_factory=dict)
 
     def account_obstacle(self, name: str) -> str:
         """Say why an account takes no work; empty when it does."""
@@ -123,6 +133,11 @@ class Fleet:
         low = [item for item, floor in keep_free.items() if status.free.get(item, floor) < floor]
         return f"less free {', '.join(sorted(low))} than `keep_free` asks" if low else ""
 
+    def away_until(self, name: str) -> float:
+        """Return when a machine of a pool may be asked again; 0 when it may be asked now."""
+        until = self.pool_machines.get(name, PoolStatus()).away_until
+        return until if until > self.now else 0.0
+
     def hold_reason(self, name: str, resource: str) -> str:
         """Say why the owner of a machine keeps a resource, or `all`; empty when new work may take it."""
         if resource not in self.configuration.machines[name].hold:
@@ -148,6 +163,10 @@ def all_limits(fleet: Fleet) -> dict[str, Limit]:
         limits[f"account:{account.name}"] = Limit(0 if obstacle else account.agents, obstacle)
     for machine in configuration.machines.values():
         limits |= _machine_limits(fleet, machine)
+    for name, pool_machine in configuration.pool_machines.items():
+        is_away = fleet.away_until(name) > 0
+        reason = fleet.pool_machines[name].reason if is_away else ""
+        limits[f"{POOL}{name}"] = Limit(0 if is_away else pool_machine.slots, reason)
     return limits
 
 

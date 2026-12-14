@@ -87,6 +87,16 @@ class Step:
 
 
 @dataclass(frozen=True)
+class PoolMachine:
+    """A machine without a worker, which only the command of a gate reaches."""
+
+    name: str
+    slots: int
+    wait: float = 0.0
+    """Seconds that a job stays behind its full slots before it may go to the next machine."""
+
+
+@dataclass(frozen=True)
 class Gate:
     name: str
     steps: tuple[Step, ...]
@@ -99,6 +109,8 @@ class Gate:
     """Exit codes of a step that mean "its machine failed", so nobody changes the code because of them."""
     ran: str = ""
     """File in the project where the steps write the tests they ran, one per line; empty to check nothing."""
+    pool: tuple[PoolMachine, ...] = ()
+    """Machines its steps may use, best first; empty when they need none."""
 
 
 @dataclass(frozen=True)
@@ -140,6 +152,11 @@ class Configuration:
     projects: Mapping[str, Project]
     rules: Mapping[str, Mapping[str, Any]]
     """Settings of each library module, handed over as written."""
+
+    @property
+    def pool_machines(self) -> dict[str, PoolMachine]:
+        """Return the machines of every pool by name; gates that share one agree about its slots."""
+        return {machine.name: machine for gate in self.gates.values() for machine in gate.pool}
 
 
 @dataclass(frozen=True)
