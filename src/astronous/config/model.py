@@ -133,6 +133,10 @@ class Project:
     enabled: bool = True
     areas: str = "optional"
     """`required` refuses a request that a person sends without areas."""
+    accounts: tuple[str, ...] = ()
+    """The only accounts that may work on it; empty allows every one."""
+    group: str = ""
+    """The project of the file that this repository belongs to; empty when the project is one repository."""
     approves_itself: bool = False
     """The factory answers the approval of a batch whose tests and evidence passed on its commit."""
 

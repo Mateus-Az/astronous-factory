@@ -212,11 +212,11 @@ def _parse_pool(section: Reader) -> tuple[PoolMachine, ...]:
     return tuple(found)
 
 
-def parse_projects(section: Reader, flows: Names, gates: Names) -> dict[str, Project]:
-    return {name: _parse_project(name, entry, flows, gates) for name, entry in section.children()}
+def parse_projects(section: Reader, flows: Names, gates: Names, accounts: Names) -> dict[str, Project]:
+    return {name: _parse_project(name, entry, flows, gates, accounts) for name, entry in section.children()}
 
 
-def _parse_project(name: str, entry: Reader, flows: Names, gates: Names) -> Project:
+def _parse_project(name: str, entry: Reader, flows: Names, gates: Names, accounts: Names) -> Project:
     limits, chosen, profiles = entry.child("limits"), entry.child("gates"), entry.child("profiles")
     automatic = entry.child("automatic")
     agents = limits.whole("agents", 10)
@@ -234,6 +234,8 @@ def _parse_project(name: str, entry: Reader, flows: Names, gates: Names) -> Proj
         workspace=_parse_workspace(name, entry),
         enabled=entry.flag("enabled", True),
         areas=entry.text("areas", "optional"),
+        accounts=entry.names("accounts"),
+        group=entry.text("group", ""),
         approves_itself=automatic.flag("approve", False),
     )
     for key in ("repository", "base"):
@@ -241,6 +243,8 @@ def _parse_project(name: str, entry: Reader, flows: Names, gates: Names) -> Proj
             entry.refuse(key, "must not start with `-`; Git would read it as an option")
     entry.check_choice("flow", project.flow, "flow", flows)
     entry.check_choice("areas", project.areas, "value", ("optional", "required"))
+    for account in project.accounts:
+        entry.check_choice("accounts", account, "account", accounts)
     for job, gate in project.gates.items():
         chosen.check_choice(job, gate, "gate", gates)
     _close(entry, limits, automatic)

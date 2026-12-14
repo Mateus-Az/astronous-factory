@@ -168,6 +168,11 @@ class PersonTest(CliCase):
         self.assertIn("known: builder", self.run_cli("add", "Be brief.", "--role", "musician"))
         self.assertIn("note: rules/brief: the factory knows no role", self.run_cli("check"))
 
+    def test_each_repository_of_a_project_is_a_known_name(self) -> None:
+        self.write("home/astronous.yaml", "projects: {shop: {repositories: {web: {}, api: {}}}}\n")
+        self.assertNotIn("knows no", self.run_cli("add", "Be kind.", "--project", "shop-web"))
+        self.assertIn("did you mean shop-api?", self.run_cli("add", "Be brief.", "--project", "shop-apy"))
+
     def test_a_wrong_option_and_an_unknown_name_are_explained(self) -> None:
         self.assertIn("there is no rule or skill 'x'", self.run_cli("show", "x", code=1))
         self.assertIn("inside the project", self.run_cli("add", "x y", "--path", "../x", code=1))

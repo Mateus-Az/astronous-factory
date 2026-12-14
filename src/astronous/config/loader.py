@@ -75,7 +75,10 @@ def _parse(root: Reader, path: Path, digest: str) -> Configuration:
         flows=builder.build(),
         gates=sections.parse_gates(root.child("gates")),
         projects=sections.parse_projects(
-            root.child("projects"), builder.names(), root.child("gates").chosen_names()
+            root.child("projects"),
+            builder.names(),
+            root.child("gates").chosen_names(),
+            root.child("accounts").chosen_names(),
         ),
     )
     check_parts(root, parts, path.parent)

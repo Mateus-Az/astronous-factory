@@ -190,6 +190,7 @@ The keys of a flow are in [engine](modules/engine.md). Moves that the request st
 | Key | Default | Meaning |
 |---|---|---|
 | `repository`* | | Address that Git on the machines can fetch and push |
+| `repositories` | | In place of `repository`, for a project with several: name to its own keys, see below |
 | `gates`* | | A gate for each job of the flow; the packaged one runs `gate`, `tests` and `evidence`, and `preview` and `after` if you name them |
 | `base` | `origin/main` | Branch that receives the work |
 | `flow` | `standard` | |
@@ -200,9 +201,25 @@ The keys of a flow are in [engine](modules/engine.md). Moves that the request st
 | `reviewers` | `[code]` | Roles that must approve. A role that judges pictures needs a gate for `preview`, or the request has none before its batch |
 | `profiles` | | Kind of work to the files it covers: `{ui: {areas: ["src/ui/**"]}}` |
 | `enabled` | `true` | |
+| `accounts` | all | The only accounts that may work on it: `[account-a]`. No other one is used, also when these are paused or used up |
 | `areas` | `optional` | `required` refuses a request that a person sends or edits without areas. Issues and signals name none and are still taken |
 | `automatic.approve` | `false` | The factory approves its own batch once its tests and evidence passed on its commit; a failed or missing check still asks a person in `people.approve_batch` |
 | `extends` | | Another project to start from |
+
+**Several repositories, one project.** Write the project once, with what its repositories share, and each repository with what it changes:
+
+```yaml
+projects:
+  shop:
+    accounts: [account-a]
+    gates: {gate: fast, tests: full, evidence: pages}
+    repositories:
+      web: {repository: ssh://git.example/web.git}
+      api: {repository: ssh://git.example/api.git, gates: {gate: library}}
+```
+
+Each one keeps its own queue, base and batches under the name `<project>-<repository>`: send work with `astronous submit shop-web`. Limits
+count for each repository. `astronous pause project shop` and `resume` reach all of them, and a board gets `shop` as their `group`.
 
 **Finish before starting.** A request is open from the first time its builder really runs until it reaches main or is cancelled: also while
 a check runs, while it waits for its batch, and while a person has to answer. With `limits.open_requests` open, a request that never started

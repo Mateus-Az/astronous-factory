@@ -1,4 +1,5 @@
-"""Completes each entry with `defaults.<section>` and with the project it extends. Lines stay with each value.
+"""Completes each entry with `defaults.<section>` and with the project it extends, and splits a project into its
+repositories. Lines stay with each value.
 
 Mappings merge; lists and scalars replace.
 """
@@ -37,7 +38,7 @@ def resolve(root: Node, problems: Problems) -> dict[str, Node]:
     sections = dict(root.value)
     defaults = _defaults(sections.pop("defaults", Node({}, 1)), problems)
     if isinstance(sections.get("projects", Node(None, 1)).value, dict):
-        sections["projects"] = _extend_projects(sections["projects"], problems)
+        sections["projects"] = _split_projects(_extend_projects(sections["projects"], problems), problems)
     for name, base in defaults.items():
         section = SECTIONS_WITH_DEFAULTS[name]
         found = sections.get(section)
@@ -66,6 +67,36 @@ def _defaults(node: Node, problems: Problems) -> Mapping[str, Node]:
 def _extend_projects(projects: Node, problems: Problems) -> Node:
     done = {name: _extend(name, projects.value, (), problems) for name in projects.value}
     return Node(done, projects.line)
+
+
+def _split_projects(projects: Node, problems: Problems) -> Node:
+    """Turn each repository of a project into an entry `<project>-<repository>`, which keeps its own queue and gates."""
+    done = {name: entry for name, entry in projects.value.items() if not _has_repositories(entry)}
+    for name, entry in projects.value.items():
+        if not _has_repositories(entry):
+            continue
+        path, repositories = f"projects.{name}", entry.value["repositories"]
+        if "repository" in entry.value:
+            problems.add(entry.line, path, "has both `repository` and `repositories`; keep one")
+        if not isinstance(repositories.value, dict) or not repositories.value:
+            problems.add(
+                repositories.line, f"{path}.repositories", "must be a mapping with a name for each one"
+            )
+            continue
+        shared = Node({key: node for key, node in entry.value.items() if key != "repositories"}, entry.line)
+        for repository, own in repositories.value.items():
+            full = f"{name}-{repository}"
+            if full in done:
+                problems.add(own.line, f"{path}.repositories.{repository}", f"project {full} already exists")
+            elif not isinstance(own.value, dict):
+                problems.add(own.line, f"{path}.repositories.{repository}", "must be a mapping")
+            else:
+                done[full] = merge(merge(shared, own), Node({"group": Node(name, own.line)}, own.line))
+    return Node(done, projects.line)
+
+
+def _has_repositories(entry: Node) -> bool:
+    return isinstance(entry.value, dict) and "repositories" in entry.value
 
 
 def _extend(name: str, projects: Mapping[str, Node], children: tuple[str, ...], problems: Problems) -> Node:

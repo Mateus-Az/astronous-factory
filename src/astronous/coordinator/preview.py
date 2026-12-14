@@ -96,7 +96,7 @@ def _would_order(
     offer = next(
         (found for found in listed if isinstance(found, dict) and provider in ("", found["provider"])),
         None,
-    ) or _any_offer(active, provider)
+    ) or _any_offer(active, row.project, provider)
     slot = ":".join(filter(None, (str(ActionKind.START_AGENT), job, item)))
     return Action(
         f"{row.id}/{slot}/e{row.entry}/preview/a1",
@@ -107,11 +107,17 @@ def _would_order(
     )
 
 
-def _any_offer(active: Active, provider: str) -> Offer:
+def _any_offer(active: Active, project: str, provider: str) -> Offer:
     """Name an account although none takes work now: the prompt does not depend on whether there is room."""
     configuration = active.configuration
+    allowed = configuration.projects[project].accounts or tuple(configuration.accounts)
     for account in configuration.accounts.values():
-        if account.enabled and account.machines and provider in ("", account.provider):
+        if (
+            account.name in allowed
+            and account.enabled
+            and account.machines
+            and provider in ("", account.provider)
+        ):
             return {
                 "machine": account.machines[0],
                 "account": account.name,

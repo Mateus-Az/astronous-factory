@@ -44,6 +44,7 @@ def show_board(
         projects.append(
             {
                 "id": name,
+                "group": project.group,
                 "enabled": project.enabled,
                 "paused": name in pauses,
                 "agent_limit": project.agents,

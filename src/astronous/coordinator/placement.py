@@ -151,8 +151,9 @@ class Offers:
     def _choose(self, task: Task, used: Mapping[str, int]) -> tuple[tuple[Choice, ...], str]:
         """Return the settings allowed for a task, or why there is none now."""
         configuration = self.fleet.configuration
-        available = {name: self._accounts_of(name, used) for name in self.policy.provider_priority}
-        available |= {name: self._accounts_of(name, used) for name in configuration.providers}
+        allowed = self._allowed_accounts(task)
+        available = {name: self._accounts_of(name, used, allowed) for name in self.policy.provider_priority}
+        available |= {name: self._accounts_of(name, used, allowed) for name in configuration.providers}
         request = Request(
             kind=task.profile,
             role=task.role,
@@ -170,14 +171,14 @@ class Offers:
         if decision.providers or decision.limit:
             listed = self._listed_choices(task, decision, available)
             if listed or decision.limit:
-                return listed, "" if listed else self._describe_limit(decision)
+                return listed, "" if listed else self._describe_limit(task, decision)
         provider = configuration.providers.get(decision.provider)
         if provider and decision.model in provider.models and decision.account:
             accounts = self._alternatives(task, decision.account, available[provider.name])
             return (_choice(decision, provider, decision.model, accounts),), ""
         if decision.action != RUN and decision.rules:
             # A person fixed the provider for this kind of work; no other one may take it.
-            return (), "; ".join(filter(None, (decision.reason, self._closed_accounts())))
+            return (), "; ".join(filter(None, (decision.reason, self._closed_accounts(task))))
         return self._unlisted_choices(task, decision, available)
 
     def _unlisted_choices(
@@ -202,7 +203,7 @@ class Offers:
             return _own_first(task, choices), ""
         excluded = ", ".join(sorted(name for name, models in allowed.items() if not models))
         veto = f"the model policy forbids every model of {excluded} ({', '.join(decision.rules)})"
-        reasons = (veto if excluded else "", self._closed_accounts())
+        reasons = (veto if excluded else "", self._closed_accounts(task))
         return (), "; ".join(filter(None, reasons)) or "no configured provider has an account"
 
     def _listed_choices(
@@ -246,14 +247,14 @@ class Offers:
         accounts = self._alternatives(task, best.name, available[provider.name])
         return _choice(decision, provider, model, accounts)
 
-    def _describe_limit(self, decision: Decision) -> str:
+    def _describe_limit(self, task: Task, decision: Decision) -> str:
         assert decision.limit
         names = (*(decision.providers or (decision.provider,)), *decision.limit.fallback)
         reason = (
             f"rule {', '.join(decision.limit.rules)} allows only {', '.join(names)}, "
             f"and none can take {decision.model} now"
         )
-        return "; ".join(filter(None, (reason, self._closed_accounts())))
+        return "; ".join(filter(None, (reason, self._closed_accounts(task))))
 
     def _alternatives(self, task: Task, first: str, accounts: Iterable[PolicyAccount]) -> tuple[str, ...]:
         """Return the chosen account and, unless the task belongs to it, the others by projected use."""
@@ -266,9 +267,15 @@ class Offers:
     def _projected(self, account: PolicyAccount) -> float:
         return account.used + account.running * self.policy.expected_use_per_task
 
-    def _accounts_of(self, provider: str, used: Mapping[str, int]) -> tuple[PolicyAccount, ...]:
-        """Describe the accounts of a provider; one that is not configured gets a closed one, or it would look free."""
-        accounts = [item for item in self.fleet.configuration.accounts.values() if item.provider == provider]
+    def _accounts_of(
+        self, provider: str, used: Mapping[str, int], allowed: tuple[str, ...]
+    ) -> tuple[PolicyAccount, ...]:
+        """Describe the accounts of a provider; with none that may be used it gets a closed one, or it would look free."""
+        accounts = [
+            item
+            for item in self.fleet.configuration.accounts.values()
+            if item.provider == provider and (not allowed or item.name in allowed)
+        ]
         if not accounts:
             return (PolicyAccount("none", available=False),)
         return tuple(self._describe(account, used) for account in accounts)
@@ -285,9 +292,14 @@ class Offers:
             recent=self.recent.get(account.name, ()),
         )
 
-    def _closed_accounts(self) -> str:
+    def _allowed_accounts(self, task: Task) -> tuple[str, ...]:
+        """Return the only accounts that may work on the project of a task; empty allows every one."""
+        project = self.fleet.configuration.projects.get(task.project)
+        return project.accounts if project else ()
+
+    def _closed_accounts(self, task: Task) -> str:
         """Name the accounts that take no work, or return an empty text when all of them are open."""
-        names = sorted(self.fleet.configuration.accounts)
+        names = sorted(self._allowed_accounts(task) or self.fleet.configuration.accounts)
         reasons = [f"{name}: {why}" for name in names if (why := self.fleet.account_obstacle(name))]
         return f"no account takes work ({'; '.join(reasons)})" if reasons else ""
 

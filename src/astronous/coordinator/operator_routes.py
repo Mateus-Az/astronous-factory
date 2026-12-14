@@ -163,18 +163,24 @@ class OperatorRoutes:
 
     def pause_project(self, call: Call, project: str) -> Reply:
         by, reason = read_text(call.body, "by"), str(call.body.get("reason") or "")
-        self._require_project(project)
-        self._runtime.store.change(lambda change: set_pause(change, project, f"{by}: {reason}"))
+        names = self._find_projects(project)
+
+        def store(change: Change) -> None:
+            for name in names:
+                set_pause(change, name, f"{by}: {reason}")
+
+        self._runtime.store.change(store)
         return Reply(200, {"id": project, "state": "paused"})
 
     def resume_project(self, call: Call, project: str) -> Reply:
         """End a pause, and try the groups again whose base failed, for example because of a machine."""
         read_text(call.body, "by")
-        self._require_project(project)
+        names = self._find_projects(project)
 
         def store(change: Change) -> int:
-            set_pause(change, project, "")
-            return release_groups(change, project)
+            for name in names:
+                set_pause(change, name, "")
+            return sum(release_groups(change, name) for name in names)
 
         return Reply(200, {"id": project, "released": self._runtime.store.change(store)})
 
@@ -188,6 +194,14 @@ class OperatorRoutes:
         initial = self._runtime.active.flows[project].subjects[REQUEST].initial
         changed = self._runtime.store.change(lambda change: order_queue(change, project, initial, names))
         return Reply(200, {"id": project, "changed": changed})
+
+    def _find_projects(self, project: str) -> list[str]:
+        """Return the project itself, or every repository of one that has several."""
+        projects = self._runtime.active.configuration.projects
+        names = [name for name, found in projects.items() if project in (name, found.group)]
+        if not names:
+            raise not_found(f"project {project}")
+        return names
 
     def _require_project(self, project: str) -> None:
         if project not in self._runtime.active.configuration.projects:

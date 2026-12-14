@@ -87,6 +87,9 @@ def submit(runtime: Runtime, data: Mapping[str, Any]) -> tuple[str, bool]:
     active = runtime.active
     project = active.configuration.projects.get(new.project)
     if not project:
+        parts = [name for name, item in active.configuration.projects.items() if item.group == new.project]
+        if parts:
+            raise invalid(f"project {new.project} has several repositories; name one: {', '.join(parts)}")
         raise not_found(f"project {new.project}")
     _require_known_risk(new.risk, active.policy.risk_levels)
     for name, sha256 in new.attachments:

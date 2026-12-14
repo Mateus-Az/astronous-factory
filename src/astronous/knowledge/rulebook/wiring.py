@@ -206,7 +206,7 @@ def project_files(folder: Path) -> tuple[Path, tuple[str, ...]] | None:
 
 def local_project_files(home: Path) -> dict[str, tuple[str, ...]]:
     """Return the files of each configured project whose repository is a Git worktree on this machine."""
-    projects = _section(read_yaml(home / _CONFIGURATION, {}), "projects")
+    projects = _projects(read_yaml(home / _CONFIGURATION, {}))
     found: dict[str, tuple[str, ...]] = {}
     for name, entry in projects.items():
         repository = entry.get("repository") if isinstance(entry, dict) else None
@@ -224,10 +224,22 @@ def known_names(home: Path) -> Mapping[str, tuple[str, ...]]:
     roles = config_path("roles", {"ASTRONOUS_HOME": str(home)})
     names = {"role": tuple(load_roles(roles if roles.exists() else None).roles)}
     configuration = read_yaml(home / _CONFIGURATION, {})
-    for field, section in (("project", "projects"), ("provider", "providers")):
-        if entries := _section(configuration, section):
+    for field, entries in (
+        ("project", _projects(configuration)),
+        ("provider", _section(configuration, "providers")),
+    ):
+        if entries:
             names[field] = tuple(map(str, entries))
     return names
+
+
+def _projects(configuration: object) -> dict[str, Any]:
+    """Return the projects by the name their work has: one with several repositories gives `<project>-<repository>`."""
+    found: dict[str, Any] = {}
+    for name, entry in _section(configuration, "projects").items():
+        repositories = _section(entry, "repositories")
+        found |= {f"{name}-{part}": own for part, own in repositories.items()} or {name: entry}
+    return found
 
 
 def _section(value: object, name: str) -> dict[str, Any]:

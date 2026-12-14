@@ -29,6 +29,8 @@ def validate(context: Context) -> Answer:
         section: len(getattr(configuration, section))
         for section in ("projects", "providers", "accounts", "machines", "gates", "flows")
     }
+    # A project with several repositories is written once, and is counted as it is written.
+    counts["projects"] = len({item.group or item.name for item in configuration.projects.values()})
     summary = ", ".join(f"{count} {section}" for section, count in counts.items())
     text = "\n".join([*_warnings(loaded), f"{path} is valid: {summary}"])
     return Answer({"valid": True, "warnings": list(loaded.warnings), **counts}, text)

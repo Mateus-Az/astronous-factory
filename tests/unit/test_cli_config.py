@@ -343,6 +343,44 @@ class LoadTest(ConfigurationTest):
         problem, *_ = self.problems(with_workspace("{base: main}"))
         self.assertIn("`base` is already a key of the project", problem)
 
+    def test_project_with_several_repositories_is_written_once(self) -> None:
+        split = """\
+  shop:
+    accounts: [account-a]
+    limits: {agents: 2}
+    gates: {gate: site-fast, tests: site-fast, evidence: site-pages}
+    repositories:
+      web: {repository: ssh://git.example/web.git}
+      api: {repository: ssh://git.example/api.git, gates: {gate: library-fast}}
+rules:
+"""
+        projects = self.load(THREE_PROJECTS.replace("rules:\n", split, 1)).projects
+        self.assertNotIn("shop", projects)
+        web, api = projects["shop-web"], projects["shop-api"]
+        self.assertEqual((web.group, api.group, projects["web-shop"].group), ("shop", "shop", ""))
+        self.assertEqual((web.repository, web.agents), ("ssh://git.example/web.git", 2))
+        self.assertEqual((api.gates["gate"], api.gates["tests"]), ("library-fast", "site-fast"))
+        self.assertEqual((web.accounts, api.accounts), (("account-a",), ("account-a",)))
+
+    def test_defects_in_the_repositories_of_a_project_are_refused(self) -> None:
+        for written, defect in (
+            (
+                "repositories: {}",
+                "projects.web-shop.repositories: must be a mapping with a name for each one",
+            ),
+            (
+                "repositories: {web: {}}",
+                "projects.web-shop: has both `repository` and `repositories`; keep one",
+            ),
+        ):
+            with self.subTest(written=written):
+                found = self.problems(THREE_PROJECTS.replace("    weight: 2", f"    {written}", 1))
+                self.assertIn(defect, "\n".join(found))
+
+    def test_account_of_a_project_must_exist(self) -> None:
+        found = self.problems(THREE_PROJECTS.replace("    weight: 2", "    accounts: [account-x]", 1))
+        self.assertIn('projects.web-shop.accounts: unknown account "account-x"', "\n".join(found))
+
     def test_gate_after_the_merge_is_optional(self) -> None:
         text = THREE_PROJECTS.replace("evidence: game-scenes}", "evidence: game-scenes, after: library-fast}")
         projects = self.load(text).projects

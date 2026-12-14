@@ -264,7 +264,9 @@ def _warn_about_conversations(root: Reader, parts: Parts) -> None:
 
 def _warn_about_accounts(root: Reader, parts: Parts) -> None:
     enabled = [account for account in parts.accounts.values() if account.enabled]
-    projects = [project.name for project in parts.projects.values() if project.enabled]
+    projects = dict.fromkeys(
+        project.group or project.name for project in parts.projects.values() if project.enabled
+    )
     if projects and not enabled:
         root.warn(
             "accounts", f"none is enabled, so {', '.join(projects)} will wait; a person sets `enabled: true`"
