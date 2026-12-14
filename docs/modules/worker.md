@@ -48,6 +48,10 @@ under `unavailable`.
 A machine without room for a working copy (the pool has no place left, or the disk is full) also answers `launch`, with a `not_before_s`
 of 5 minutes: not now. A failure of Git or of a program carries no wait, also when its message says that the disk is full.
 
+A job with `pool_machine` runs its steps for a machine that only they can reach, and tells them its name and the name of the run. When a
+step says that this machine is `unavailable`, the worker waits 10 seconds and runs all steps once more, in a fresh copy below `again/`.
+A second such end answers `launch` with `pool_machine_away` and a `not_before_s` of 5 minutes. The worker opens no connection itself.
+
 - Text on the screen is never an answer. A builder that says `READY` without a new commit, a verdict about another commit, or a variant
   without new evidence is `invalid_output`. A file that came with the commit is not evidence.
 - The files attached to a request are downloaded into `attachments/` of the folder of each agent job, read-only, checked against their

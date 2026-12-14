@@ -6,7 +6,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 from astronous.config.model import Configuration
-from astronous.coordinator.capacity import AccountStatus, Fleet, MachineStatus
+from astronous.coordinator.capacity import AccountStatus, Fleet, MachineStatus, PoolStatus
 from astronous.coordinator.placement import Recent, Task
 from astronous.coordinator.project_queue import read_pauses
 from astronous.coordinator.quota import read_quota
@@ -26,7 +26,11 @@ def read_fleet(connection: sqlite3.Connection, configuration: Configuration, now
         name: AccountStatus(row["paused_until"], row["reason"], quota.get(name, ()))
         for name, row in paused.items()
     }
-    return Fleet(configuration, machines, accounts, now, read_pauses(connection))
+    pool = {
+        row["id"]: PoolStatus(row["away_until"], row["reason"])
+        for row in connection.execute("SELECT * FROM pool_machines")
+    }
+    return Fleet(configuration, machines, accounts, now, read_pauses(connection), pool)
 
 
 class RecentWork:

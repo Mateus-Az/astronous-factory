@@ -58,7 +58,9 @@ def build_spec(configuration: Configuration, assignment: Assignment) -> dict[str
     if kind == "agent":
         spec |= _agent(configuration, assignment, item)
     if kind in ("command", "isolate") and gate:
-        spec |= _steps(gate)
+        offer = arguments.get("offer")
+        machine = str(offer.get("pool_machine", "")) if isinstance(offer, Mapping) else ""
+        spec |= _steps(gate, machine)
     if (module := _LOOKS.get(job)) and module in configuration.rules:
         spec[module] = configuration.rules[module]
     if kind == "assemble":
@@ -93,13 +95,17 @@ def _agent(configuration: Configuration, assignment: Assignment, item: str) -> d
     }
 
 
-def _steps(gate: Gate) -> dict[str, Any]:
+def _steps(gate: Gate, pool_machine: str) -> dict[str, Any]:
+    def complete(argument: str) -> str:
+        return argument.replace("{machine}", pool_machine) if pool_machine else argument
+
     return {
-        "steps": [{"name": step.name, "command": list(step.command)} for step in gate.steps],
+        "steps": [{"name": step.name, "command": [*map(complete, step.command)]} for step in gate.steps],
         "variants": list(gate.variants),
         "files": gate.files,
         "unavailable": list(gate.unavailable),
         **({"ran": gate.ran} if gate.ran else {}),
+        **({"pool_machine": pool_machine} if pool_machine else {}),
     }
 
 

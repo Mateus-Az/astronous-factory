@@ -72,6 +72,8 @@ class Job:
     files: str = ""
     unavailable: tuple[int, ...] = ()
     """Exit codes of a step that say that its machine failed, and nothing about the code."""
+    pool_machine: str = ""
+    """The machine of the pool that the steps use, whose slot this job holds; empty without a pool."""
     ran: str = ""
     """File where the steps list the tests they ran; the required ones must be in it."""
     precheck: Mapping[str, Any] | None = None
@@ -91,7 +93,8 @@ class Job:
         try:
             spec = data["spec"]
             place = spec.get("workspace")
-            texts = ("role", "adapter", "provider", "account", "model", "effort", "session", "files", "ran")
+            agent = ("role", "adapter", "provider", "account", "model", "effort", "session")
+            texts = (*agent, "files", "ran", "pool_machine")
             return cls(
                 key=str(data["key"]),
                 token=str(data["token"]),

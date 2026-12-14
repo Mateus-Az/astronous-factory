@@ -33,6 +33,7 @@ def find_place(situation: Situation, rule: Rule, tries: Sequence[Work]) -> Block
         return Blocked(f"no place for {rule.job}: no offer has an id and whole amounts in uses", 0.0, pools)
     tried = [work.offer for work in tries]
     closed = {work.offer: work.not_before for work in tries if work.not_before > situation.now}
+    closed |= {offer["id"]: offer["opens_at"] for offer in offers if offer.get("opens_at", 0) > situation.now}
     areas = _areas(situation) if rule.exclusive_areas else {}
     obstacles: dict[str, str] = {}
     for offer in sorted(offers, key=lambda offer: tried.count(str(offer["id"]))):

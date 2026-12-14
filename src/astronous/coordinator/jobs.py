@@ -33,6 +33,7 @@ UNTIL_A_PERSON = 1e17
 """`paused_until` of an account that only a person may open again."""
 FAILING = "failing at once: "
 """Start of the reason of an account paused because its runs fail at once."""
+_MAX_AWAY_REASON = 200
 _OF_THE_ACCOUNT = frozenset({EXIT, INVALID, "crash", "launch"})
 
 
@@ -98,9 +99,13 @@ def accept_result(change: Change, flows: Mapping[str, Flow], machine: str, resul
         _apply_ending(change, flows[job["project"]], job, ending)
     if ending.cause in (QUOTA, LOGIN):
         pause_account(change, job["account"], ending.cause, result.not_before_s)
-    # A launch carries a wait only when the machine had no room: not now, and so not a try.
+    # A launch carries a wait only when the machine, or the one of its pool, had no room: not now, and so not a try.
     is_turned_away = ending.cause == QUOTA or (ending.cause == "launch" and result.not_before_s > 0)
     not_before = change.now + result.not_before_s if is_turned_away else 0.0
+    if is_turned_away and result.output.get("pool_machine_away"):
+        _leave_pool_machine(
+            change, json.loads(job["spec"]).get("pool_machine", ""), not_before, ending.reason
+        )
     change.connection.execute(
         "UPDATE jobs SET result = ?, session = ?, not_before = ? WHERE key = ?",
         (dump(result.raw), result.session, not_before, job["key"]),
@@ -136,6 +141,13 @@ def pause_account(change: Change, account: str, reason: str, seconds: float) -> 
     )
     change.facts.add(f"limit/account:{account}")
     change.due.add(f"account/{account}")
+
+
+def _leave_pool_machine(change: Change, name: str, until: float, reason: str) -> None:
+    """Send nobody to a machine of a pool for a while, so that each request does not find out again by itself."""
+    change.connection.execute(
+        "INSERT OR REPLACE INTO pool_machines VALUES (?, ?, ?)", (name, until, reason[:_MAX_AWAY_REASON])
+    )
 
 
 def _stop_failing_account(change: Change, flow: Flow, job: sqlite3.Row, ending: Ending) -> None:

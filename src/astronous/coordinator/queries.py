@@ -5,7 +5,7 @@ import sqlite3
 from collections.abc import Mapping
 from typing import Any
 
-from astronous.coordinator.capacity import FACTORY, AccountStatus, Fleet, Limit, MachineStatus
+from astronous.coordinator.capacity import FACTORY, POOL, AccountStatus, Fleet, Limit, MachineStatus
 from astronous.coordinator.errors import not_found
 from astronous.coordinator.held_groups import held_reasons
 from astronous.coordinator.jobs import UNTIL_A_PERSON
@@ -185,6 +185,7 @@ def show_status(
         "agents": {"used": used.get(FACTORY, 0), "limit": limits[FACTORY].value},
         "pools": pools,
         "machines": [_describe_machine(fleet, name) for name in sorted(fleet.configuration.machines)],
+        "pool_machines": _describe_pool_machines(fleet, limits, used),
         "accounts": accounts,
         "oldest_wait": _oldest_wait(connection),
         "questions": waiting,
@@ -206,6 +207,25 @@ def _describe_machine(fleet: Fleet, name: str) -> dict[str, Any]:
         "reason": fleet.machine_obstacle(name) or "; ".join(kept),
         "free": dict(status.free),
     }
+
+
+def _describe_pool_machines(
+    fleet: Fleet, limits: Mapping[str, Limit], used: Mapping[str, int]
+) -> list[dict[str, Any]]:
+    found = []
+    for name, machine in sorted(fleet.configuration.pool_machines.items()):
+        taken, away_until = used.get(f"{POOL}{name}", 0), fleet.away_until(name)
+        full = "every slot is in use" if taken >= machine.slots else ""
+        found.append(
+            {
+                "id": name,
+                "used": taken,
+                "slots": machine.slots,
+                "reason": limits[f"{POOL}{name}"].reason or full,
+                "away_until": away_until or None,
+            }
+        )
+    return found
 
 
 def _describe_account(fleet: Fleet, name: str, forecasts: tuple[AccountForecast, ...]) -> dict[str, Any]:

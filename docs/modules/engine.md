@@ -63,7 +63,8 @@ keys = required_facts(flow, subject)              # what to collect before decid
 actions = decide(flow, State((subject,)), facts, now)
 ```
 
-- **Facts.** Keys are `<kind>/<id>/<fact>`, `offers/<job>/<profile>` (a list of `{id, machine, account, uses}`, best first) and
+- **Facts.** Keys are `<kind>/<id>/<fact>`, `offers/<job>/<profile>` (a list of `{id, machine, account, uses}`, best first; one with
+  a later `opens_at` is passed over until then) and
   `limit/<resource>`. `basis` is the commit, `r<round>`, `e<entry>`, a work key or an episode id; `evidence` names a verdict file.
 - **Records.** `records.encode` gives the same bytes for the same values, and `decode_state` and `decode_facts` read them back, so a
   stored decision can be repeated and compared.

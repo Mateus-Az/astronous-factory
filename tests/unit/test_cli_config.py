@@ -6,6 +6,7 @@ from pathlib import Path
 
 from astronous.common.errors import ConfigError
 from astronous.config import Configuration, load, load_factory
+from astronous.config.model import PoolMachine
 from tests.unit.test_cli_home import make_home
 
 THREE_PROJECTS = """\
@@ -238,6 +239,21 @@ REFUSALS = (
         "gates.site-full.unavailable: must be a list of exit codes from 1 to 255, such as [2, 75], not [0]",
     ),
     ("timeout: 45m}", "timeout: 45m, ran: ../ran.txt}", "gates.site-full.ran: must be a path inside"),
+    (
+        "timeout: 45m}",
+        "timeout: 45m, pool: {gpu-a: {}}}",
+        "gates.site-full.unavailable: is required with `pool`",
+    ),
+    (
+        "timeout: 45m}",
+        "timeout: 45m, unavailable: [75], pool: {gpu-a: {start: [rent]}}}",
+        'gates.site-full.pool.gpu-a.start: unknown key "start"',
+    ),
+    (
+        "timeout: 45m}",
+        "timeout: 45m, unavailable: [75], pool: {gpu-a: {slots: 0}}}",
+        "gates.site-full.pool.gpu-a.slots: must be a whole number, 1 or more",
+    ),
     ("version: 1", "version: 2", "version: must be 1"),
     ("version: 1\n", "version: 1\nx: &x [*x]\n", "not valid YAML: an alias (*name) is not accepted"),
     ("version: 1", "version: [", "not valid YAML"),
@@ -268,6 +284,20 @@ class LoadTest(ConfigurationTest):
         self.assertEqual(configuration.machines["machine-b"].keep_free["disk"], 10 * 1024**3)
         self.assertEqual([step.name for step in configuration.gates["site-fast"].steps], ["types", "unit"])
         self.assertEqual(configuration.rules["guard"], {"protected_branches": ["main"]})
+
+    def test_pool_keeps_its_order_and_gates_agree_about_the_slots(self) -> None:
+        def with_pools(full: str, pages: str) -> str:
+            text = THREE_PROJECTS.replace("timeout: 45m}", f"timeout: 45m, unavailable: [75], pool: {full}}}")
+            files = 'files: "captures/{variant}/*.png"'
+            return text.replace(files, f"{files}, unavailable: [75], pool: {pages}", 1)
+
+        gates = self.load(with_pools("{gpu-b: {slots: 2, wait: 2m}, gpu-a: {}}", "{gpu-b: {slots: 2}}")).gates
+        self.assertEqual(
+            gates["site-full"].pool, (PoolMachine("gpu-b", 2, 120.0), PoolMachine("gpu-a", 1, 0.0))
+        )
+        self.assertEqual(gates["library-fast"].pool, ())
+        problems = self.problems(with_pools("{gpu-b: {slots: 2}}", "{gpu-b: {slots: 1}}"))
+        self.assertIn("pool.gpu-b.slots: another gate gives gpu-b", problems[0])
 
     def test_open_requests_are_as_many_as_the_agents_unless_written(self) -> None:
         for project in self.load().projects.values():

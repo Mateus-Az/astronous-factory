@@ -4,6 +4,7 @@ The cost follows the subjects that are due. When nothing changed, nothing is rea
 """
 
 import logging
+import math
 import sqlite3
 from collections.abc import Callable, Mapping, Sequence
 
@@ -204,7 +205,9 @@ class _Preparation:
 
     def _offer(self, key: str, job: str, used: Mapping[str, int]) -> Fact:
         row = self.rows[key]
-        return self._offer_to(row.project, job, used, lambda: describe_task(row, job, self._jobs[key]))
+        return self._offer_to(
+            row.project, job, used, lambda: describe_task(row, job, self._jobs[key]), row.since
+        )
 
     def _group_offer(self, pool: str) -> Fact:
         """Return what is offered to any subject that waits for `offers/<job>/<project>/<profile>`."""
@@ -212,7 +215,12 @@ class _Preparation:
         return self._offer_to(project, job, self._used, lambda: Task("", project, profile, job))
 
     def _offer_to(
-        self, project: str, job: str, used: Mapping[str, int], describe: Callable[[], Task]
+        self,
+        project: str,
+        job: str,
+        used: Mapping[str, int],
+        describe: Callable[[], Task],
+        since: float = -math.inf,
     ) -> Fact:
         if project not in self._bases:
             # Without it nobody can say what the work starts from, and the try would fail at once.
@@ -220,7 +228,7 @@ class _Preparation:
                 [], observed_at=self.now, reason=f"no machine reported the base commit of {project} yet"
             )
         if (project, job) in self._active.command_jobs:
-            return self._offers.for_command(self._active.configuration.projects[project], job, used)
+            return self._offers.for_command(self._active.configuration.projects[project], job, used, since)
         return self._offers.for_agent(describe(), used)
 
 
