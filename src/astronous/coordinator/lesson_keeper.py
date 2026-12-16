@@ -65,7 +65,7 @@ class LessonKeeper:
         self._clock = clock
         self._store = Store(home / "lessons")
         self._file = home / "lessons" / "lessons.yaml"
-        self._published: int | None = None
+        self._published: tuple[int, ...] | None = None
         self._news: queue.SimpleQueue[tuple[list[str], list[str]]] = queue.SimpleQueue()
         if self._settings.collect:
             runtime.store.listen(self._note)
@@ -132,7 +132,8 @@ class LessonKeeper:
                 record_outcome(self._store, built.key, True, (), now)
 
     def _publish(self) -> None:
-        changed = self._file.stat().st_mtime_ns if self._file.exists() else 0
+        status = self._file.stat() if self._file.exists() else None
+        changed = (status.st_ino, status.st_size, status.st_mtime_ns, status.st_ctime_ns) if status else ()
         if changed == self._published:
             return
         lessons = self._store.lessons()

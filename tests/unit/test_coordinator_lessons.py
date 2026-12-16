@@ -1,5 +1,6 @@
 """Lessons on the path that runs: what is sent back proposes one, a person confirms it, and the next agent reads it."""
 
+import os
 import unittest
 from typing import Any
 
@@ -121,6 +122,21 @@ class ConfirmedLessonTest(LessonCase):
         }
         self.assertIn("FAIL: test_total", given["request/total"][0]["rule"])
         self.assertEqual(given["request/page"], [])
+
+    def test_a_lesson_confirmed_within_one_tick_of_the_file_clock_still_reaches_the_next_agent(self) -> None:
+        self.world.request("cart")
+        self.build_red(1)
+        file = self.home / "lessons" / "lessons.yaml"
+        tick = file.stat().st_mtime_ns
+        self.world.now += 1
+        lessons.mark(self.store, self.store.lessons()[0].id, "active", self.world.now, None, None)
+        os.utime(file, ns=(tick, tick))
+        self.keeper.look()
+        self.next_job()
+        self.world.request("total", areas=["shop/**"])
+        self.world.run()
+        (job,) = self.worker.claim()
+        self.assertIn("FAIL: test_total", job["spec"]["input"]["lessons"][0]["rule"])
 
     def test_a_lesson_after_which_the_same_failure_comes_back_shows_in_the_audit(self) -> None:
         self.world.request("cart", areas=["shop/**"])
