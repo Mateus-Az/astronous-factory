@@ -1,5 +1,6 @@
 """Reads rule files and skill folders from disk. Never follows a symbolic link and never runs what it reads."""
 
+import hashlib
 import os
 import stat
 from collections.abc import Callable, Iterator
@@ -79,8 +80,15 @@ def read_rulebook(root: Path) -> Found:
     return found
 
 
-def signature(root: Path) -> tuple[object, ...]:
-    """Summarize names, sizes and times below a folder, so that nothing is read again until something changed."""
+SETTLE_SECONDS = 2.0
+
+
+def signature(root: Path, now: float) -> tuple[object, ...]:
+    """Summarize names, sizes and times below a folder, so that nothing is read again until something changed.
+
+    A file changed in the last `SETTLE_SECONDS` also adds a digest of its content: a same-size edit within one tick of a coarse
+    file clock leaves its name, size and times as they were.
+    """
     seen: list[object] = []
     waiting = [root / "rules", root / "skills"]
     while waiting:
@@ -92,6 +100,11 @@ def signature(root: Path) -> tuple[object, ...]:
                 seen.append(
                     (entry.path, status.st_ino, status.st_size, status.st_mtime_ns, status.st_ctime_ns)
                 )
+                if (
+                    now - max(status.st_mtime_ns, status.st_ctime_ns) / 1e9 <= SETTLE_SECONDS
+                    and entry.is_file()
+                ):
+                    seen.append(hashlib.sha256(Path(entry.path).read_bytes()).hexdigest())
                 if entry.is_dir(follow_symlinks=False) and entry.name[0] != ".":
                     waiting.append(Path(entry.path))
     return tuple(seen)

@@ -155,5 +155,7 @@ it, `owner.text_with_files(request, project_folder, into)` writes the skills it 
 - Each machine reads its own copy of the folder. With workers on several machines, share it, for example with Git.
 - A command check runs code of the project, as any gate does. A program that starts a session of its own survives the time limit.
 - The journal is never shortened.
+- For 2 s after a file changes, each look also reads its content: a same-size edit within one tick of a coarse file clock
+  (4 ms on some virtual machines) changes no name, size or time.
 - Measured with 1,000 rules on one laptop, idle and busy: 1 to 4 ms to see that nothing changed, 3 to 8 ms to choose and write the text of
   one agent, 0.05 to 0.2 s for a new process to read everything. Agents were simulated by 1,000 requests in one process.

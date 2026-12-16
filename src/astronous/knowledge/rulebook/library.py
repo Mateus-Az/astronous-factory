@@ -64,7 +64,7 @@ class Rulebook:
     def current(self) -> Book:
         """Return what is in use. Costs one look at the folder when nothing changed."""
         with self._mutex:
-            seen = (signature(self.folder), self._history.signature())
+            seen = (signature(self.folder, self._clock()), self._history.signature())
             if seen != self._signature:
                 loaded = self.loader.load()
                 if loaded.outside:

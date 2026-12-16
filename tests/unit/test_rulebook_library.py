@@ -6,8 +6,14 @@ import os
 import shutil
 import tempfile
 import threading
+import time
 import unittest
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from unittest import mock
 
 from astronous.knowledge.rulebook import (
     Author,
@@ -55,6 +61,41 @@ def edit_topic(home: str, fields: list[dict[str, str]]) -> None:
     rulebook = open_book(Path(home))
     for field in fields:
         service.edit_fields(rulebook, "shared", field, None, ANA)
+
+
+@contextmanager
+def frozen_file_clock() -> Iterator[None]:
+    """Give every file the same modification and change time, as a coarse file clock does to edits within one tick."""
+    tick = time.time_ns()
+    scandir = os.scandir
+
+    def stat(entry: os.DirEntry[str], *, follow_symlinks: bool = True) -> SimpleNamespace:
+        status = entry.stat(follow_symlinks=follow_symlinks)
+        return SimpleNamespace(
+            st_ino=status.st_ino,
+            st_size=status.st_size,
+            st_mode=status.st_mode,
+            st_mtime_ns=tick,
+            st_ctime_ns=tick,
+        )
+
+    @contextmanager
+    def frozen(path: str) -> Iterator[list[Any]]:
+        with scandir(path) as entries:
+            yield [
+                SimpleNamespace(
+                    path=e.path,
+                    name=e.name,
+                    is_dir=e.is_dir,
+                    is_file=e.is_file,
+                    is_symlink=e.is_symlink,
+                    stat=lambda follow_symlinks=True, e=e: stat(e, follow_symlinks=follow_symlinks),
+                )
+                for e in entries
+            ]
+
+    with mock.patch("astronous.knowledge.rulebook.folders.os.scandir", frozen):
+        yield
 
 
 class RulebookCase(unittest.TestCase):
@@ -105,6 +146,16 @@ class EditingFilesTest(RulebookCase):
         self.assertEqual(
             "Changed.", {r.name: r.text for r in open_book(self.home).current().rules}["dropped"]
         )
+
+    def test_a_same_size_edit_within_one_clock_tick_is_still_seen(self) -> None:
+        self.write("dropped", "Dropped.")
+        with frozen_file_clock():
+            for _ in range(
+                3
+            ):  # The first readings record the new file in the history, which changes its signature.
+                self.assertEqual("Dropped.", self.texts()["dropped"])
+            self.write("dropped", "Changed.")
+            self.assertEqual("Changed.", self.texts()["dropped"])
 
     def test_a_bad_edit_is_reported_and_the_last_good_version_stays(self) -> None:
         self.write("one", "Good.")
