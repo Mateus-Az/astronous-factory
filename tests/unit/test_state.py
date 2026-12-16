@@ -510,6 +510,10 @@ class RepositoryTestCase(unittest.TestCase):
         command = ["git", "-C", str(self.clone), *arguments]
         return subprocess.run(command, check=True, capture_output=True, text=True).stdout.strip()
 
+    def objects(self) -> list[str]:
+        """Count the objects; sizes are left out because some file systems report blocks that move with nothing written."""
+        return [line for line in self.git("count-objects", "-v").splitlines() if not line.startswith("size")]
+
     def commit(self, branch: str, name: str, text: str = "x") -> str:
         if self.git("branch", "--show-current") != branch:
             self.git("checkout", "-q", branch)
@@ -581,9 +585,9 @@ class ProofTest(RepositoryTestCase):
         self.git("add", ".")
         self.git("commit", "-q", "--amend", "--no-edit")
         self.commit("main", "more.txt")
-        before = self.git("count-objects", "-v")
+        before = self.objects()
         self.assertEqual(self.prove("one"), (False, "a merge commit has content missing from main"))
-        self.assertEqual(self.git("count-objects", "-v"), before, "the trial merge wrote to the repository")
+        self.assertEqual(self.objects(), before, "the trial merge wrote to the repository")
 
 
 class TrackerTest(RepositoryTestCase):
