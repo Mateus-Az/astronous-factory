@@ -31,6 +31,7 @@ class Submission:
     state: str
     occurred_at: float | None
     automatic: bool = False
+    project: str = ""
 
 
 def parse_submission(raw: Mapping[str, Any], max_rule_chars: int) -> Submission:
@@ -54,6 +55,7 @@ def parse_submission(raw: Mapping[str, Any], max_rule_chars: int) -> Submission:
         state=raw.get("state") or "active",
         occurred_at=raw.get("occurred_at"),
         automatic=bool(raw.get("automatic", False)),
+        project=clean(raw.get("project"), 80),
     )
     problem = _problem(submission, max_rule_chars)
     if problem:

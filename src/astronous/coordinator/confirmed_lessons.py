@@ -27,14 +27,29 @@ def find_lessons(
     files: Sequence[str],
     names: Sequence[str] = (),
     environment: str | None = None,
+    *,
+    project: str,
+    restricted: bool,
 ) -> list[dict[str, Any]]:
-    """Return the confirmed lessons about these files, profile or role names, or machine, best first."""
+    """Return the confirmed lessons of `project` about these files, profile or role names, or machine, best first.
+
+    A lesson of no project is only for a project that does not restrict its accounts.
+    """
     row = connection.execute("SELECT value FROM meta WHERE key = ?", (_KEY,)).fetchone()
     stored = json.loads(row["value"]) if row else {"lessons": []}
     if not stored["lessons"] or not (files or names or environment):
         return []
     options = stored["search"]
-    query = Query(tuple(files), (), environment, options["limit"], options["max_chars"], names=tuple(names))
+    query = Query(
+        tuple(files),
+        (),
+        environment,
+        options["limit"],
+        options["max_chars"],
+        names=tuple(names),
+        project=project,
+        restricted=restricted,
+    )
     lessons = [Lesson.from_dict(item) for item in stored["lessons"]]
     hits = search(lessons, query, Weights(**options["weights"])).hits
     return [{"id": hit.id, "level": hit.level, "rule": hit.rule, "files": list(hit.files)} for hit in hits]

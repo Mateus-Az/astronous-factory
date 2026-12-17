@@ -25,6 +25,10 @@ class Query:
     names: tuple[str, ...] = ()
     """The profile and role of the job: compared with the lesson topics, never with its text."""
     include_hidden: bool = False
+    project: str | None = None
+    """Only lessons learned on this project; `None` asks for every project, as a person at the command line does."""
+    restricted: bool = False
+    """The project limits which accounts may see its code, so a lesson of no project is not for it."""
 
 
 @dataclass(frozen=True)
@@ -60,6 +64,8 @@ def search(lessons: Sequence[Lesson], query: Query, weights: Weights) -> SearchR
     for lesson in lessons:
         if lesson.state in HIDDEN_STATES and not query.include_hidden:
             continue
+        if not _may_see(lesson, query):
+            continue
         score = _score(lesson, files, terms, names, fold(query.environment or ""), weights)
         if score:
             ranked.append((score, lesson))
@@ -69,6 +75,12 @@ def search(lessons: Sequence[Lesson], query: Query, weights: Weights) -> SearchR
         chosen.pop()
     hits = tuple(_hit(score, lesson) for score, lesson in chosen)
     return SearchResult(len(ranked), len(ranked) - len(chosen), hits, _block(chosen, len(ranked)))
+
+
+def _may_see(lesson: Lesson, query: Query) -> bool:
+    if query.project is None or lesson.project == query.project:
+        return True
+    return not lesson.project and not query.restricted
 
 
 def reaches_a_job(lesson: Lesson) -> bool:

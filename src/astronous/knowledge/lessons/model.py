@@ -51,6 +51,8 @@ class Lesson:
     replaced_at: float | None = None
     ref: str | None = None
     note: str | None = None
+    project: str = ""
+    """The project it was learned on; empty for a lesson stored before projects were recorded."""
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Lesson":

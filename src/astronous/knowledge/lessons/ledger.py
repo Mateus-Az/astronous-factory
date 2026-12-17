@@ -90,8 +90,8 @@ def mark(
     return Update(_swap(lessons, changed), "updated", lesson_id, (entry,))
 
 
-def _scope(level: str, files: Sequence[str], topics: Sequence[str]) -> tuple[Any, ...]:
-    return (level, tuple(sorted(files)), tuple(sorted(topics)))
+def _scope(level: str, files: Sequence[str], topics: Sequence[str], project: str) -> tuple[Any, ...]:
+    return (level, tuple(sorted(files)), tuple(sorted(topics)), project)
 
 
 def _find_repeated(lessons: Sequence[Lesson], submission: Submission) -> Lesson | None:
@@ -100,12 +100,12 @@ def _find_repeated(lessons: Sequence[Lesson], submission: Submission) -> Lesson 
         if same_id and same_id.state == "replaced":
             raise LessonError(f"lesson id {submission.id} was replaced; register the rule under a new id")
         return same_id
-    scope = _scope(submission.level, submission.files, submission.topics)
+    scope = _scope(submission.level, submission.files, submission.topics, submission.project)
     rule_words = words(submission.rule)
     for lesson in lessons:
         if (
             lesson.state in LIVE_STATES
-            and _scope(lesson.level, lesson.files, lesson.topics) == scope
+            and _scope(lesson.level, lesson.files, lesson.topics, lesson.project) == scope
             and words(lesson.rule) == rule_words
         ):
             return lesson
@@ -137,6 +137,7 @@ def _create(lessons: Sequence[Lesson], submission: Submission, now: float) -> Up
         total_minutes=submission.minutes,
         evidence=(_evidence(submission, now),),
         check_target=submission.check_target,
+        project=submission.project,
     )
     entry = {"at": now, "action": "created", "id": identifier, "source_id": submission.source_id}
     return Update((*lessons, lesson), "created", identifier, (entry,))
