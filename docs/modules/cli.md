@@ -12,10 +12,12 @@ the processes and asks the coordinator over HTTP. It takes no decision about a r
 | `simulate PROJECT [--requests N] [--fail JOB]` | Shows each decision for pretend requests |
 | `start` | Runs the coordinator until it is interrupted |
 | `worker MACHINE [--url URL] [--secret FILE]` | Runs the worker of one machine; it needs no `astronous.yaml` |
-| `submit PROJECT TITLE --done-when TEXT` | Sends a request; give `--done-when` once per criterion. Also `--text` (`-` reads standard input), `--area`, `--after`, `--priority`, `--risk`, `--id`. Without `--area` it warns that the request runs one at a time with the others without areas |
-| `edit REQUEST` | Changes a queued request before any of its work was ordered: `--text` (`-` reads standard input), `--done-when`, `--area`, `--after`, `--risk`, `--by`. A repeatable option replaces the whole list; `--area ""` or `--after ""` empties it |
+| `submit PROJECT TITLE --done-when TEXT` | Sends a request; give `--done-when` once per criterion. Also `--text` (`-` reads standard input), `--area`, `--after`, `--priority`, `--risk`, `--hold` (parks it in the `backlog`, so that it starts only once released), `--id`. Without `--area` it warns that the request runs one at a time with the others without areas |
+| `edit REQUEST` | Changes a queued or parked request before any of its work was ordered: `--text` (`-` reads standard input), `--done-when`, `--area`, `--after`, `--risk`, `--by`. A repeatable option replaces the whole list; `--area ""` or `--after ""` empties it |
 | `note REQUEST TEXT` | Adds what you learned after sending it, with `--by`: the agents of the request get it, `status` and `why` show it |
 | `cancel REQUEST --reason TEXT` | Gives up on it; its agents are stopped |
+| `hold REQUEST --reason TEXT [--by NAME]` | Parks a request whose work has not started, in the `backlog`: it never starts until released. Refused once work started or the request ended |
+| `release REQUEST [--by NAME]` | Sends a parked request back to the `queue`, where it starts as soon as there is room |
 | `status [REQUEST]`, `status --project P --stage S` | The factory, one request, or a list |
 | `why REQUEST` | Every decision about it: rule, facts and reason |
 | `replay REQUEST` | Decides again from the stored facts and names every decision that would come out differently now |

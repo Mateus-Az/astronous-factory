@@ -26,6 +26,7 @@ def describe_now(
         for item in index.open_items()
         if item.get("stage") not in settings.waits_for_person
         and item.get("stage") not in queue
+        and item.get("stage") not in settings.parked
         and f"request/{item['id']}" not in asked
     ]
     stuck = [item for item in working if now - float(item.get("since") or 0) >= settings.stuck_after]

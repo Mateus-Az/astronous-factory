@@ -1,4 +1,4 @@
-# The public flow: queue -> build -> gate -> (preview) -> review -> batch -> tests -> evidence -> approval -> main.
+# The public flow: (backlog, where a person parks a request) -> queue -> build -> gate -> (preview) -> review -> batch -> tests -> evidence -> approval -> main.
 # A batch whose project names a gate `after` runs it once merged; the requests are in main whatever it answers.
 # Times and limits are starting values, not measurements; calibrate them in observe mode.
 #
@@ -28,6 +28,7 @@ facts:
   offers: {type: list, collector: capacity, valid_for: 5m}
   limit: {type: number, collector: capacity, valid_for: 5m}
   cancel.requested: {type: flag, collector: requests}
+  hold.requested: {type: flag, collector: requests}
   dependencies.open: {type: list, collector: requests}
   dependencies.cancelled: {type: list, collector: requests}
   git.merged: {type: flag, collector: git, bound: commit}
@@ -71,14 +72,20 @@ request:
   rework: rework
   always:
     - {id: R1, when: [[cancel.requested, ==, true]], to: cancelled}
-    - {id: R2, except: [queue, plan, build, rework], when: [[git.merged, ==, true]], to: main}
-    - {id: R3, except: [queue, plan, build, rework, gate, escalated], when: [[gate.result, absent]], to: gate}
+    - {id: R2, except: [backlog, queue, plan, build, rework], when: [[git.merged, ==, true]], to: main}
+    - {id: R3, except: [backlog, queue, plan, build, rework, gate, escalated], when: [[gate.result, absent]], to: gate}
   stages:
+    backlog: # parked by a person; nothing starts here, and a week without a decision raises an alert
+      deadline: 7d
+      on_exhausted: alert
+      rules:
+        - {id: R44, when: [[hold.requested, ==, false]], to: queue}
     queue:
       deadline: 4h
       attempts: 3
       on_exhausted: alert
       rules:
+        - {id: R43, when: [[hold.requested, ==, true]], to: backlog}
         - {id: R4, when: [[plan.status, ==, refused]], to: escalated}
         - {id: R5, when: [[dependencies.cancelled, "!=", []]], to: escalated}
         - id: R34 # only where `rules.decomposer` says what is broad

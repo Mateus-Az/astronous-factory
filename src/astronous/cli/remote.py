@@ -44,6 +44,7 @@ def submit(context: Context) -> Answer:
         "priority": options.priority,
         "risk": options.risk,
         "request_id": key,
+        "hold": options.hold,
     }
     files = _read_attachments(options.attach)
     if files:
@@ -104,6 +105,23 @@ def cancel(context: Context) -> Answer:
         "requests", options.request, "cancel", body={"version": version, "reason": options.reason}
     )
     return Answer(sent, f"{options.request} is cancelled as soon as its open work has stopped")
+
+
+def hold(context: Context) -> Answer:
+    options, client = context.options, _client(context)
+    version = client.get("requests", options.request).get("version")
+    body = {"version": version, "reason": options.reason, "by": _author(context)}
+    sent = client.post("requests", options.request, "hold", body=body)
+    return Answer(sent, f"{options.request} is parked; it starts only after `release`")
+
+
+def release(context: Context) -> Answer:
+    options, client = context.options, _client(context)
+    version = client.get("requests", options.request).get("version")
+    sent = client.post(
+        "requests", options.request, "release", body={"version": version, "by": _author(context)}
+    )
+    return Answer(sent, f"{options.request} is released and goes back to the queue")
 
 
 def note(context: Context) -> Answer:

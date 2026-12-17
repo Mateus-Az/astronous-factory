@@ -61,6 +61,7 @@ def _add_request_commands(commands: _Commands) -> None:
     submit.add_argument("--after", action="append", default=[], metavar="ID", help="waits for it; repeatable")
     submit.add_argument("--priority", type=int, default=0, help="higher goes first; default 0")
     submit.add_argument("--risk", default="", help="one of `risk_levels` in rules.model_policy, such as high")
+    submit.add_argument("--hold", action="store_true", help="park it, so that it starts only once released")
     submit.add_argument("--id", help="its name; sending the same one again never makes a second request")
     submit.add_argument(
         "--attach",
@@ -88,6 +89,13 @@ def _add_request_commands(commands: _Commands) -> None:
     cancel = _add(commands, "cancel", "give up on a request; its agents are stopped")
     cancel.add_argument("request")
     cancel.add_argument("--reason", required=True)
+    hold = _add(commands, "hold", "park a request that has not started, so that it never starts")
+    hold.add_argument("request")
+    hold.add_argument("--reason", required=True)
+    _add_author(hold)
+    release = _add(commands, "release", "let a parked request go on to the queue")
+    release.add_argument("request")
+    _add_author(release)
     note = _add(commands, "note", "tell the agents of a request something learned after sending it")
     note.add_argument("request")
     note.add_argument("text")

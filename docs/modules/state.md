@@ -5,6 +5,7 @@ move (the flow does), does not start or stop agents, and only reads Git.
 
 ## How it decides
 
+0. **Parking.** `backlog` sits before `queue`: only a person puts a request there (`hold`) and takes it out (`release`); it counts neither as started work nor against `limits.queued_requests`.
 1. **Moves.** A request goes only to a stage listed in `next`. A return or a cancellation needs a reason.
 2. **Merged is proved.** No `next` can list the `done` stage. The branch must have no commit missing from the base, and work of its own:
    a branch that was never used, that only moved forward to the base, or that only merged the base into itself, is not merged.

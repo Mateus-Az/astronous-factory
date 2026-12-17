@@ -1,4 +1,4 @@
-"""Creates, edits and cancels requests. Checks what was asked, never whether it is a good idea."""
+"""Creates, edits, holds, releases and cancels requests. Checks what was asked, never whether it is a good idea."""
 
 import fnmatch
 import re
@@ -23,6 +23,8 @@ MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 MAX_ATTACHMENTS = 20
 _NAME_BYTES = 200
 EDIT = "edit"
+PARKED = "backlog"
+HOLD = "hold.requested"
 """Rule and action under which a change by a person is journaled. The engine did not decide it."""
 _EDITABLE = ("text", "done_when", "areas", "depends_on", "risk")
 
@@ -38,6 +40,7 @@ class NewRequest:
     priority: int = 0
     risk: str = ""
     request_id: str = ""
+    hold: bool = False
     attachments: tuple[tuple[str, str], ...] = ()
     """Name and SHA-256 of each file, whose content the coordinator already has."""
 
@@ -63,6 +66,9 @@ def parse_request(data: Mapping[str, Any]) -> NewRequest:
     risk = data.get("risk") or ""
     if not isinstance(risk, str):
         raise invalid("`risk` must be a text")
+    hold = data.get("hold", False)
+    if not isinstance(hold, bool):
+        raise invalid("`hold` must be true or false")
     return NewRequest(
         project=data["project"],
         title=data["title"].strip(),
@@ -73,6 +79,7 @@ def parse_request(data: Mapping[str, Any]) -> NewRequest:
         priority=priority,
         risk=risk,
         request_id=request_id,
+        hold=hold,
         attachments=_attachments(data.get("attachments", [])),
     )
 
@@ -177,6 +184,12 @@ def create_request(
             dump(record),
         ),
     )
+    if new.hold:
+        store_fact(
+            connection,
+            f"{REQUEST}/{name}/{HOLD}",
+            Fact(True, observed_at=change.now, reason="held when it was submitted"),
+        )
     change.due.add(f"{REQUEST}/{name}")
     return name, True
 
@@ -229,7 +242,8 @@ def _find_editable(
     row = SubjectRow.read(found)
     # A job with a specification was ordered with the old fields; dependencies only count in the first stage.
     ordered = connection.execute("SELECT 1 FROM jobs WHERE subject = ? AND spec <> ''", (key,)).fetchone()
-    if ordered or row.stage != flows[row.project].subjects[REQUEST].initial:
+    editable = (flows[row.project].subjects[REQUEST].initial, PARKED)
+    if ordered or row.stage not in editable:
         raise RefusalError(
             409,
             "started",
@@ -327,6 +341,84 @@ def cancel_request(change: Change, request: str, version: int, reason: str) -> s
         raise invalid("a cancellation needs a `reason`")
     store_fact(
         change.connection, f"{key}/cancel.requested", Fact(True, observed_at=change.now, reason=reason)
+    )
+    change.due.add(key)
+    return str(row["stage"])
+
+
+def hold_request(change: Change, flows: Mapping[str, Flow], request: str, data: Mapping[str, Any]) -> str:
+    """Park a request whose work has not started, so that it never starts until released; return its stage.
+
+    Args:
+        data: `version` as the request showed it, `by` and the `reason` for the hold.
+
+    Raises:
+        RefusalError: It does not exist, has ended, changed since the person looked at it, has no reason,
+            or its work already started.
+    """
+    version, by, reason = _read_version(data), _read_by(data), data.get("reason")
+    if not isinstance(reason, str) or not reason.strip():
+        raise invalid("a hold needs a `reason`")
+    key = f"{REQUEST}/{request}"
+    row = _read_open(change, request, version)
+    project = change.connection.execute("SELECT project FROM subjects WHERE id = ?", (key,)).fetchone()[0]
+    if row["stage"] not in (flows[project].subjects[REQUEST].initial, PARKED):
+        raise RefusalError(
+            409,
+            "started",
+            f"work on {request} already started (it is in {row['stage']}), so it cannot be held",
+            "Cancel it, or wait for it to stop",
+        )
+    held = Fact(True, observed_at=change.now, reason=f"held by {by}: {reason.strip()}")
+    store_fact(change.connection, f"{key}/{HOLD}", held)
+    change.due.add(key)
+    return str(row["stage"])
+
+
+def _read_version(data: Mapping[str, Any]) -> int:
+    version = data.get("version")
+    if isinstance(version, bool) or not isinstance(version, int):
+        raise invalid("`version` must be the number that the request showed")
+    return version
+
+
+def _read_by(data: Mapping[str, Any]) -> str:
+    by = data.get("by")
+    if not isinstance(by, str) or not by.strip():
+        raise invalid("`by` must say who decides")
+    return by.strip()
+
+
+def _read_open(change: Change, request: str, version: int) -> sqlite3.Row:
+    row = change.connection.execute(
+        "SELECT stage, version, ended FROM subjects WHERE id = ?", (f"{REQUEST}/{request}",)
+    ).fetchone()
+    if not row:
+        raise not_found(f"request {request}")
+    if row["ended"]:
+        raise RefusalError(409, "ended", f"{request} already ended in {row['stage']}")
+    if row["version"] != version:
+        raise RefusalError(409, "stale", f"{request} changed since version {version}", "Read it again")
+    return row  # type: ignore[no-any-return]
+
+
+def release_request(change: Change, request: str, data: Mapping[str, Any]) -> str:
+    """Let a held request go on; return its stage. The flow moves it back to the queue.
+
+    Args:
+        data: `version` as the request showed it, and `by`.
+
+    Raises:
+        RefusalError: It does not exist, has ended, changed since the person looked at it, or is not held.
+    """
+    version, by = _read_version(data), _read_by(data)
+    key = f"{REQUEST}/{request}"
+    row = _read_open(change, request, version)
+    held = change.connection.execute("SELECT value FROM facts WHERE key = ?", (f"{key}/{HOLD}",)).fetchone()
+    if not held or held["value"] != dump(True):
+        raise RefusalError(409, "not_held", f"{request} is not held", "Hold it first, or leave it as it is")
+    store_fact(
+        change.connection, f"{key}/{HOLD}", Fact(False, observed_at=change.now, reason=f"released by {by}")
     )
     change.due.add(key)
     return str(row["stage"])

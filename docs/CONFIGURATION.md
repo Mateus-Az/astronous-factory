@@ -35,7 +35,7 @@ astronous.yaml:69: projects.puzzle-game.flow: unknown flow "carefull"; did you m
 | `lease` | `5m` | A machine that is silent this long loses its work. At least 3 heartbeats |
 | `heartbeat` | `10s` | How often each machine reports |
 | `limits.agents` | `40` | Agents at the same time, in the whole factory |
-| `limits.queued_requests` | `10000` | Above this, new requests are refused |
+| `limits.queued_requests` | `10000` | Above this, new requests are refused; only requests in the first stage count, not those parked in the `backlog` |
 
 ### `people`
 

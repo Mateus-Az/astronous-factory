@@ -51,6 +51,8 @@ flowchart TD
     escalated -->|"R23 accept"| batch
     escalated -->|"R24 cancel"| cancelled
     queue -->|"R1 cancel requested"| cancelled
+    queue -->|"R43 hold requested"| backlog
+    backlog -->|"R44 released"| queue
     batch --> assemble
     subgraph batch_flow ["one batch carries many requests"]
         assemble -->|"B4"| tests
@@ -118,8 +120,9 @@ sorts its input, so shuffled input gives the same actions. Any recorded decision
 
 | Stage | Rules |
 |---|---|
-| any stage | R1 cancel requested, to `cancelled`. R2 Git says merged, to `main` (not in `queue`, `plan`, `build`, `rework`). R3 no gate result for the current commit: back to `gate` (only from `review` onwards) |
-| `queue` | R4 plan refused or R5 dependency cancelled, to `escalated`. R6 plan accepted and no open dependency: start the builder, to `build`. R34 a broad request, only where `rules.decomposer` says what is broad: start the planner, to `plan` |
+| any stage | R1 cancel requested, to `cancelled`. R2 Git says merged, to `main` (not in `backlog`, `queue`, `plan`, `build`, `rework`). R3 no gate result for the current commit: back to `gate` (only from `review` onwards) |
+| `backlog` | R44 the hold was released, to `queue`. Nothing starts here; a person parked the request. Without a decision in a week: an alert |
+| `queue` | R43 a person asked to hold it, to `backlog` (checked first). R4 plan refused or R5 dependency cancelled, to `escalated`. R6 plan accepted and no open dependency: start the builder, to `build`. R34 a broad request, only where `rules.decomposer` says what is broad: start the planner, to `plan` |
 | `plan` | R35 the planner finds one piece enough, to `queue`. R37 it proposes slices: ask a person. R36 accepted or refused, to `queue`; an accepted plan created the other slices first. R38 no plan yet: start the planner again |
 | `build` | R7 delivered, to `gate`. R8 blocked, R9 loop guard says escalate: to `escalated`. R10 loop guard says stop, R11 message overdue: stop the builder. R12 no delivery: start the builder |
 | `gate` | R13 failed, to `rework`. When the same commit was judged before, its verdict still counts: R30 changes, to `rework`; R31 unsure, to `escalated`. R14 passed with no review missing, to `batch`. R39 passed, where the project names a gate for `preview`, to `preview`. R15 passed, to `review`. R16 no result: run the gate |

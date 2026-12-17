@@ -62,7 +62,7 @@ sits idle, and nobody knows why a request stopped. Asking a model to coordinate 
 
 ```mermaid
 flowchart LR
-    queue --> build --> gate --> review --> batch --> tests --> evidence --> approval --> main
+    backlog -.-> queue --> build --> gate --> review --> batch --> tests --> evidence --> approval --> main
     gate & review -. failed .-> rework
     tests & evidence -. "only the culprit" .-> rework
     rework -.-> queue

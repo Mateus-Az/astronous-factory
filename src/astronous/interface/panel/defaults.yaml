@@ -6,5 +6,6 @@ person: ""         # who answers; must be in `people` of astronous.yaml. Empty: 
 stuck_after: 2h    # time in one stage after which a request is listed as stuck
 session: 12h       # how long a login lasts
 path: [queue, build, gate, review, batch, tests, evidence, approval, main]
+parked: [backlog]   # held by a person: never counted as moving
 final_stages: [main, cancelled]
 waits_for_person: [approval, escalated]

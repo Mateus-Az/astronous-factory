@@ -121,6 +121,7 @@ class SubmitTest(RemoteCommandTest):
             "priority": 2,
             "risk": "",
             "request_id": "k1",
+            "hold": False,
         }
         secret = (self.home / "secrets" / "operator").read_text().strip()
         self.assertEqual(seen, ("POST", "/v1/requests", body, f"Bearer {secret}"))
@@ -291,6 +292,29 @@ class DecideTest(RemoteCommandTest):
         self.assertEqual(
             seen[:3], ("POST", "/v1/requests/r-1/cancel", {"version": 7, "reason": "not needed"})
         )
+
+    def test_hold_names_the_version_the_reason_and_who_holds(self) -> None:
+        _, seen = self.ask({"version": 7}, "hold", "r-1", "--reason", "later", "--by", "ana")
+        body = {"version": 7, "reason": "later", "by": "ana"}
+        self.assertEqual(seen[:3], ("POST", "/v1/requests/r-1/hold", body))
+
+    def test_release_names_the_version_and_who_releases(self) -> None:
+        _, seen = self.ask({"version": 7}, "release", "r-1", "--by", "ana")
+        self.assertEqual(seen[:3], ("POST", "/v1/requests/r-1/release", {"version": 7, "by": "ana"}))
+
+    def test_submit_with_hold_asks_to_park_the_request(self) -> None:
+        _, seen = self.ask(
+            {"id": "r-1", "stage": "backlog"},
+            "submit",
+            "web-shop",
+            "t",
+            "--done-when",
+            "x",
+            "--area",
+            "src",
+            "--hold",
+        )
+        self.assertIs(seen[2]["hold"], True)
 
     def test_question_shows_the_command_that_answers_what_was_shown(self) -> None:
         item = {

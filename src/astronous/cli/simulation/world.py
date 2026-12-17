@@ -22,6 +22,7 @@ GATE_SHARE = 0.25
 
 _QUIET: Mapping[str, JsonValue] = {
     "cancel.requested": False,
+    "hold.requested": False,
     "dependencies.open": [],
     "dependencies.cancelled": [],
     "message.overdue": False,

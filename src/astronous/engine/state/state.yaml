@@ -24,7 +24,8 @@ roles:
 # runs_agents: executions may start here       waits_for_person: a decision here resets the rework count
 # before_delivery: work of the round is open   bound_to_commit: earlier checks cover one commit only
 stages:
-  queue: {next: [plan, build, cancelled, escalated], before_delivery: true}
+  backlog: {next: [queue, escalated, cancelled], before_delivery: true}
+  queue: {next: [backlog, plan, build, cancelled, escalated], before_delivery: true}
   plan: {next: [queue, escalated, cancelled], runs_agents: true, before_delivery: true}
   build: {next: [gate, escalated, cancelled], runs_agents: true, before_delivery: true}
   gate: {next: [preview, review, batch, rework, escalated, cancelled], verdict_for: [preview, review, batch], runs_agents: true}

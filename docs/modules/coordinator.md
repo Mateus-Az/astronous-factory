@@ -94,7 +94,7 @@ configuration does not count as cancelled.
 | Secret | Routes |
 |---|---|
 | worker | `POST machines/{id}/join`, `claim`, `sync`; `PUT evidence/{sha256}`; `GET evidence/{sha256}` (for a reviewer of pictures) |
-| operator | `requests` (create, list, show, `explain`, `replay`, `cancel`, `edit`, `note`, `prompt?role=R&provider=P`: the job that this role would get now, the settings of its machine, nothing stored); `questions` (list, `answer`); `accounts/{id}/pause`, `resume`; `machines/{id}/drain`, `resume`; `projects/{id}/pause`, `resume`, `order` (the waiting requests start in this order); `config/reload`; `flows/{hash}/activate`; `status`, `board`; `events`; `GET evidence/{sha256}` (the file as it was stored) |
+| operator | `requests` (create, list, show, `explain`, `replay`, `cancel`, `hold`, `release`, `edit`, `note`, `prompt?role=R&provider=P`: the job that this role would get now, the settings of its machine, nothing stored); `questions` (list, `answer`); `accounts/{id}/pause`, `resume`; `machines/{id}/drain`, `resume`; `projects/{id}/pause`, `resume`, `order` (the waiting requests start in this order); `config/reload`; `flows/{hash}/activate`; `status`, `board`; `events`; `GET evidence/{sha256}` (the file as it was stored) |
 
 Attached files have two more routes: a person sends one with `PUT attachments/{sha256}`, a worker reads it with
 `GET attachments/{sha256}`.

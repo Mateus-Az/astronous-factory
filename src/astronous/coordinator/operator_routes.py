@@ -42,6 +42,8 @@ class OperatorRoutes:
             ("GET", "/v1/requests/{request}/replay", self.replay),
             ("GET", "/v1/requests/{request}/prompt", self.preview_prompt),
             ("POST", "/v1/requests/{request}/cancel", self.cancel_request),
+            ("POST", "/v1/requests/{request}/hold", self.hold_request),
+            ("POST", "/v1/requests/{request}/release", self.release_request),
             ("POST", "/v1/requests/{request}/edit", self.edit_request),
             ("POST", "/v1/requests/{request}/note", self.note_request),
             ("GET", "/v1/questions", self.list_questions),
@@ -111,6 +113,19 @@ class OperatorRoutes:
             raise invalid("`version` must be the number that the request showed")
         stage = self._runtime.store.change_durably(
             lambda change: intake.cancel_request(change, request, version, reason)
+        )
+        return Reply(200, {"stage": stage})
+
+    def hold_request(self, call: Call, request: str) -> Reply:
+        flows = self._runtime.active.flows
+        stage = self._runtime.store.change_durably(
+            lambda change: intake.hold_request(change, flows, request, call.body)
+        )
+        return Reply(200, {"stage": stage})
+
+    def release_request(self, call: Call, request: str) -> Reply:
+        stage = self._runtime.store.change_durably(
+            lambda change: intake.release_request(change, request, call.body)
         )
         return Reply(200, {"stage": stage})
 

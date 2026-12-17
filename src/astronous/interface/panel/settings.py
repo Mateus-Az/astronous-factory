@@ -23,6 +23,7 @@ class PanelSettings:
     stuck_after: float
     session: float
     path: tuple[str, ...]
+    parked: frozenset[str]
     final_stages: frozenset[str]
     waits_for_person: frozenset[str]
 
@@ -59,6 +60,7 @@ def parse_settings(given: Mapping[str, Any], system_user: str) -> PanelSettings:
         stuck_after=_parse_duration(values, "stuck_after"),
         session=_parse_duration(values, "session"),
         path=_read_names(values, "path"),
+        parked=frozenset(_read_names(values, "parked")),
         final_stages=frozenset(_read_names(values, "final_stages")),
         waits_for_person=frozenset(_read_names(values, "waits_for_person")),
     )
