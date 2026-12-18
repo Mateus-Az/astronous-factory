@@ -62,7 +62,13 @@ def read_preview(
     action = _would_order(connection, active, memory, fleet, row, role, provider)
     session = find_session(connection, action, active.configuration.adapters)
     flow = active.flows[row.project]
-    briefing = read_briefing(connection, action, row, goes_on=bool(session))
+    briefing = read_briefing(
+        connection,
+        action,
+        row,
+        goes_on=bool(session),
+        restricted=bool(active.configuration.projects[row.project].accounts),
+    )
     if messages := factory_messages(connection, active.configuration, flow, action, row):
         briefing["messages"] = messages
     project = active.configuration.projects[row.project]

@@ -8,8 +8,12 @@ topics and environment, as a block that fits a size limit.
 - **Evidence is required.** A lesson needs a `source_id`, a symptom, a rule of at most 240 characters, a level, and files or topics.
   A refused lesson changes nothing.
 - **Levels, strongest first:** `structure`, `check`, `test`, `warning`. A warning is what no script covers.
-- **One lesson per cause.** The same id, or the same level, scope and rule words, updates in place: occurrences and minutes grow.
+- **One lesson per cause and project.** The same id, or the same level, scope, project and rule words, updates in place: occurrences and minutes grow.
   The same `source_id` again changes nothing, so a retry never counts twice.
+- **Lessons belong to a project.** A lesson records the project it was learned on (`project`). A search for a project returns only
+  its lessons, so what was learned on one project never reaches an agent of another. A lesson stored without a project is returned
+  only to a project that does not limit its `accounts`; a project that does never receives it. A search with no project (the
+  command line) sees every lesson. Old ledgers load as they are: the missing project is empty.
 - **Search is a fixed score:** file match 4, environment 3, topic 2, word in the rule or symptom 1 (case and accents ignored). Ties go
   to more occurrences, then newer, then id. Replaced, promoted, archived and ignored lessons score 0.
 - **The prompt block** has whole lessons only, at most `limit` of them and `max_chars` characters, and ends with the number cut.
@@ -32,7 +36,7 @@ topics and environment, as a block that fits a size limit.
    A failure of a machine, an account or a conflict between requests proposes nothing.
 2. **Confirmed by a person.** `astronous lessons list --state proposal` shows them; `astronous lessons mark <id> active` puts one in force.
    Nobody reads a proposal before that. Rewrite a poor one with `replace`.
-3. **Handed out.** Each builder whose areas, named files or changed files match gets the best `search.limit` of them in its
+3. **Handed out.** Each builder of the same project whose areas, named files or changed files match gets the best `search.limit` of them in its
    [context pack](context_pack.md). A lesson with no file reaches it when one of its topics is the profile or the role of the
    job, or one of its environments is the machine the job runs on. A conversation that goes on gets only those it has not seen.
 4. **Retired.** Each builder that received lessons is recorded, with how its work ended. `astronous lessons audit` lists as `ineffective` the
@@ -77,3 +81,7 @@ because no job would receive it. `search --job J` remembers what job J received;
 - A lesson is never deleted; `archived` and `ignored` hide it.
 - A crash between the save of `lessons.yaml` and the append to the journal loses that one journal line; the lesson is kept and a retry
   does not add it again. Writing the journal first would repeat the line instead.
+- Lessons stored before projects were recorded have no project. They go only to projects that do not limit `accounts`, so a
+  restricted project never receives them and nothing of it flows into them; a person who wants such a lesson in one project
+  replaces it with `project` set. The standalone [context pack](context_pack.md) tool reads its own lessons file and does not
+  filter by project.

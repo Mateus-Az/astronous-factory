@@ -146,7 +146,9 @@ class Ledger:
         base = read_base(connection, order.project)
         session = find_session(connection, action, self.configuration.adapters)
         switch = describe_switch(connection, action)
-        briefing = read_briefing(connection, action, order.row, goes_on=bool(session))
+        briefing = read_briefing(
+            connection, action, order.row, goes_on=bool(session), restricted=bool(project.accounts)
+        )
         flow = self.flows[order.project]
         if messages := factory_messages(connection, self.configuration, flow, action, order.row):
             briefing["messages"] = messages

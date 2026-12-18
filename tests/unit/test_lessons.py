@@ -9,7 +9,7 @@ import unittest
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from astronous.common.errors import ConfigError, StateError
@@ -268,6 +268,41 @@ class SearchTest(StoreCase):
         self.add(state="proposal")
         block = service.find(self.store, query(topics=("catalog",)), SETTINGS, NOW).prompt_block
         self.assertIn("(proposal, text from a log) «", block)
+
+
+class ProjectTest(StoreCase):
+    def ids_for(self, project: str | None, restricted: bool = False) -> list[str]:
+        return self.ids(files=("src/config/catalog_x",), project=project, restricted=restricted)
+
+    def test_a_lesson_of_one_project_is_found_there_and_not_in_another(self) -> None:
+        lesson_id = self.add(project="web-shop")
+        self.assertEqual(self.ids_for("web-shop"), [lesson_id])
+        self.assertEqual(self.ids_for("game"), [])
+
+    def test_a_lesson_of_no_project_reaches_only_a_project_with_no_account_limit(self) -> None:
+        lesson_id = self.add()
+        self.assertEqual(self.ids_for("web-shop"), [lesson_id])
+        self.assertEqual(self.ids_for("web-shop", restricted=True), [])
+
+    def test_a_restricted_project_still_finds_its_own_lessons(self) -> None:
+        lesson_id = self.add(project="vault")
+        self.assertEqual(self.ids_for("vault", restricted=True), [lesson_id])
+
+    def test_a_search_without_a_project_sees_every_lesson(self) -> None:
+        lesson_id = self.add(project="web-shop")
+        self.assertEqual(self.ids_for(None), [lesson_id])
+
+    def test_the_same_lesson_in_two_projects_is_two_lessons(self) -> None:
+        self.add(project="web-shop")
+        self.add(project="game", source_id="batch:2")
+        self.assertEqual(sorted(item.project for item in self.store.lessons()), ["game", "web-shop"])
+        self.add(project="game", source_id="batch:3")
+        self.assertEqual(sorted(item.occurrences for item in self.store.lessons()), [1, 2])
+
+    def test_a_lesson_stored_without_a_project_still_loads(self) -> None:
+        self.add()
+        stored = {key: value for key, value in asdict(self.store.lessons()[0]).items() if key != "project"}
+        self.assertEqual(Lesson.from_dict(stored).project, "")
 
 
 class LifeCycleTest(StoreCase):

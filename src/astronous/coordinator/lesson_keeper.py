@@ -41,6 +41,7 @@ class _Built:
     files: tuple[str, ...] = ()
     lessons: tuple[str, ...] = ()
     """Ids of the lessons its agent received."""
+    project: str = ""
 
 
 @dataclass(frozen=True)
@@ -121,7 +122,8 @@ class LessonKeeper:
             if lessons:
                 note_given(self._store, lessons, key, now)
         for item in rejected:
-            found = propose(self._store, item.proposals, self._settings, now)
+            proposals = [{**raw, "project": item.built.project} for raw in item.proposals]
+            found = propose(self._store, proposals, self._settings, now)
             if item.built.lessons:
                 # LIMIT: only a failure with the same rule counts as the same one; a reviewer who says it in other
                 # words does not. Then the share of successes in `lessons audit` is what shows a useless lesson.
@@ -192,6 +194,8 @@ def _read_notes(connection: sqlite3.Connection, key: str) -> list[_Rejection]:
 
 
 def _read_built(connection: sqlite3.Connection, subject: str) -> _Built:
+    owner = connection.execute("SELECT project FROM subjects WHERE id = ?", (subject,)).fetchone()
+    project = owner["project"] if owner else ""
     rows = connection.execute(
         "SELECT key, spec, result FROM jobs WHERE subject = ? AND kind = ? AND status = 'finished' "
         "ORDER BY rank DESC",
@@ -200,8 +204,8 @@ def _read_built(connection: sqlite3.Connection, subject: str) -> _Built:
     for row in rows:
         if json.loads(row["spec"]).get("access") == "write":
             files = (json.loads(row["result"]).get("output") or {}).get("files") or ()
-            return _Built(row["key"], tuple(str(item) for item in files), _lessons_of(row))
-    return _Built()
+            return _Built(row["key"], tuple(str(item) for item in files), _lessons_of(row), project)
+    return _Built(project=project)
 
 
 def _lessons_of(row: sqlite3.Row) -> tuple[str, ...]:

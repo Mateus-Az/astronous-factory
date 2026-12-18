@@ -1,9 +1,13 @@
 """Lessons on the path that runs: what is sent back proposes one, a person confirms it, and the next agent reads it."""
 
+import json
 import os
+import sqlite3
 import unittest
+from dataclasses import asdict
 from typing import Any
 
+from astronous.coordinator.confirmed_lessons import find_lessons
 from astronous.coordinator.lesson_keeper import LessonKeeper
 from astronous.coordinator.rejections import from_check
 from astronous.knowledge.lessons import service as lessons
@@ -61,6 +65,12 @@ class ProposalTest(LessonCase):
         (lesson,) = self.store.lessons()
         self.assertEqual((lesson.state, lesson.files), ("proposal", ("shop/cart.py",)))
         self.assertIn("FAIL: test_total", lesson.rule)
+
+    def test_a_proposal_records_the_project_of_the_request(self) -> None:
+        self.world.request("cart")
+        self.build_red(1)
+        (lesson,) = self.store.lessons()
+        self.assertEqual(lesson.project, "web-shop")
 
     def test_the_same_red_test_again_is_the_same_lesson(self) -> None:
         self.world.request("cart")
@@ -233,3 +243,45 @@ class LimitTest(LessonCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BriefingProjectTest(unittest.TestCase):
+    def find(self, project: str, restricted: bool) -> list[str]:
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+        settings = build_settings({}).search
+        legacy = lesson_of("legacy", "")
+        own = lesson_of("own", "web-shop")
+        other = lesson_of("other", "vault")
+        value = json.dumps({"search": asdict(settings), "lessons": [asdict(x) for x in (legacy, own, other)]})
+        connection.execute("INSERT INTO meta VALUES ('lessons', ?)", (value,))
+        found = find_lessons(connection, ["shop/cart.py"], project=project, restricted=restricted)
+        return sorted(item["id"] for item in found)
+
+    def test_a_briefing_holds_only_the_lessons_of_its_project_and_unowned_ones_if_unrestricted(self) -> None:
+        self.assertEqual(self.find("web-shop", False), ["legacy", "own"])
+        self.assertEqual(self.find("web-shop", True), ["own"])
+        self.assertEqual(self.find("vault", True), ["other"])
+
+
+def lesson_of(name: str, project: str) -> Lesson:
+    return Lesson(
+        id=name,
+        title=name,
+        symptom="s",
+        rule=f"rule {name}",
+        level="warning",
+        files=("shop/**",),
+        topics=(),
+        environments=(),
+        state="active",
+        automatic=False,
+        created_at=1.0,
+        updated_at=1.0,
+        applied_at=1.0,
+        occurrences=1,
+        total_minutes=0.0,
+        evidence=(),
+        project=project,
+    )

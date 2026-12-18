@@ -28,12 +28,18 @@ _MOST_FILES = 20
 
 
 def read_briefing(
-    connection: sqlite3.Connection, action: Action, subject: SubjectRow | None, *, goes_on: bool
+    connection: sqlite3.Connection,
+    action: Action,
+    subject: SubjectRow | None,
+    *,
+    goes_on: bool,
+    restricted: bool,
 ) -> dict[str, Any]:
     """Return what goes into the input of an ordered agent, without what would be empty.
 
     Args:
         goes_on: The agent opens its last conversation again, so what it was told there is marked as `given`.
+        restricted: The project limits its accounts, so it receives no lesson of an unknown project.
     """
     if action.kind is not ActionKind.START_AGENT:
         return {}
@@ -60,6 +66,8 @@ def read_briefing(
             places_of(subject),
             names=_names(action, subject),
             environment=_machine(action),
+            project=subject.project,
+            restricted=restricted,
         )
         if subject and subject.plan
         else []
