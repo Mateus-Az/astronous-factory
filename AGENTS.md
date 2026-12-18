@@ -133,4 +133,5 @@ scope and a `BREAKING CHANGE:` line. No co-author trailers and no tool signature
 1. The behavior works and has a test that fails without it.
 2. `bash scripts/check.sh` passes.
 3. The module page in `docs/modules/` matches the code.
-4. The report says what was **not** verified.
+4. Once a branch is merged into `main`, remove its worktree (`git worktree remove <path>` and `git worktree prune`) and delete the merged local branch so no stale worktrees remain.
+5. The report says what was **not** verified.
