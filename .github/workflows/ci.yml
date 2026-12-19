@@ -7,7 +7,7 @@ concurrency: {group: "ci-${{ github.ref }}", cancel-in-progress: "${{ github.eve
 jobs:
   check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     strategy:
       matrix: {python: ["3.11", "3.14"]}
     steps:
