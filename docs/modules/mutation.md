@@ -13,7 +13,7 @@ when the line it protects is wrong does not protect anything.
    Strings and trailing comments are never touched; a Python change that no longer compiles is dropped.
 3. The command runs once with nothing broken. If it fails, the result is `skipped: baseline_failed`.
 4. For each mutation the line is replaced, the command runs in its own process group, and the original bytes
-   come back (`finally`, SIGTERM, and a restore journal for `kill -9`; the next run reads it first).
+   come back (`finally`, SIGTERM or Ctrl+Break on Windows, and a restore journal for `kill -9`; the next run reads it first).
 5. Exit status of the command: 0 is `survived`; a timeout is `timed_out` (counted as noticed); a build error
    matching the language's `compile_error_pattern` is `compile_error` (left out of the rate); else `killed`.
 6. A target that is heavy (name matches `heavy_target_pattern`, or more than `max_target_sources` sources)
@@ -54,5 +54,6 @@ A path that is no longer a regular file stops the recovery and leaves the journa
 
 - Textual rules, not a parser: a rare change compiles and means nothing. Each rule changes only its first match.
 - Compiled languages: one build per mutation, so keep targets small; the check never builds for you.
+- On Windows a backslash in `command` belongs to a path: `"C:\tools\python.exe" -m unittest`. Use quotes around a space.
 - It writes into the worktree while it runs. Use a worktree nobody else is reading. Two runs on the same
   worktree take turns (a lock in `state_dir`), so the second waits for the first.

@@ -1,19 +1,20 @@
-"""Checks the installation: Python, Git, agent programs, logins, disk, clock, ports and folders. Prints one fix per problem.
+"""Checks the installation: Python, Git, WSL, agent programs, logins, disk, clock, ports and folders. Prints one fix per problem.
 
 It never reads a credential: a login is "the account's folder exists and is not empty", nothing more.
 """
 
-import shlex
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
 from astronous.adapters import allows
+from astronous.common.commands import shown
 from astronous.common.errors import ConfigError
 from astronous.common.files import read_yaml
 from astronous.common.paths import own_command
 from astronous.interface.onboarding.host import Host
+from astronous.interface.onboarding.platform import has_path_separator
 from astronous.knowledge.rulebook import agent_command
 
 Status = Literal["ok", "warn", "fail"]
@@ -25,6 +26,8 @@ FAIL_FREE_GB = 1
 MAX_SKEW_SECONDS = 5.0
 SECRET_MODE_MASK = 0o077
 GIB = 1024**3
+KERNEL_RELEASE_FILE = Path("/proc/sys/kernel/osrelease")
+WINDOWS_MOUNT = Path("/mnt")
 
 
 @dataclass(frozen=True)
@@ -44,6 +47,25 @@ class Setup:
     port: int = DEFAULT_PORT
     present: bool = False
     allow_lists: tuple[tuple[str, tuple[str, ...]], ...] = ()
+
+
+@dataclass(frozen=True)
+class Here:
+    """The folder doctor runs in (a project, usually) and the kernel release: what tells a WSL from a Linux of its own."""
+
+    folder: Path
+    kernel_release: str
+
+    @classmethod
+    def now(cls) -> "Here":
+        return cls(folder=Path.cwd(), kernel_release=_kernel_release())
+
+
+def _kernel_release() -> str:
+    try:
+        return KERNEL_RELEASE_FILE.read_text(encoding="utf-8").strip()
+    except OSError:  # no /proc: Windows of its own, or another system
+        return ""
 
 
 def read_setup(config: Path) -> Setup:
@@ -107,12 +129,16 @@ def _listen_port(factory: Any) -> int:
         return DEFAULT_PORT
 
 
-def run_doctor(host: Host, home: Path, config: Path, known_programs: tuple[str, ...]) -> tuple[Check, ...]:
+def run_doctor(
+    host: Host, home: Path, config: Path, known_programs: tuple[str, ...], here: Here | None = None
+) -> tuple[Check, ...]:
     """Run every check. The same machine gives the same list, in the same order."""
     setup = read_setup(config)
+    here = Here.now() if here is None else here
     checks = [
         _python(host),
         _git(host),
+        *_wsl(here, home),
         *_agent_programs(host, setup, known_programs),
         *_logins(host, setup),
         *(_read_commands(name, entries, home) for name, entries in setup.allow_lists),
@@ -139,9 +165,7 @@ def _python(host: Host) -> Check:
 
 def _git(host: Host) -> Check:
     if host.which("git") is None:
-        return Check(
-            "git", "fail", "git is not on PATH", "install Git 2.25 or newer (for example: apt install git)"
-        )
+        return Check("git", "fail", "git is not on PATH", host.platform().git_install_fix)
     output = host.version_output(("git", "--version")) or ""
     version = _parse_version(output)
     if version is not None and version < MIN_GIT:
@@ -157,6 +181,51 @@ def _parse_version(text: str) -> tuple[int, int] | None:
         if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
             return int(parts[0]), int(parts[1])
     return None
+
+
+def _wsl_version(release: str) -> int | None:
+    """1 or 2 when the kernel comes from WSL; None on a Linux of its own."""
+    lowered = release.lower()
+    if "microsoft" not in lowered:
+        return None
+    return 2 if "standard" in lowered else 1
+
+
+def _wsl(here: Here, home: Path) -> list[Check]:
+    version = _wsl_version(here.kernel_release)
+    if version is None:
+        return []
+    checks = [_wsl_kernel(version, here.kernel_release)]
+    slow = [path for path in (home, here.folder) if _on_windows_disk(path)]
+    if slow:
+        checks.append(
+            Check(
+                "wsl-path",
+                "warn",
+                "on the Windows disk (/mnt/): "
+                + ", ".join(str(path) for path in slow)
+                + "; every read crosses into Windows and file modes are not kept",
+                "keep the home and the projects inside the Linux home, for example ~/src/NAME",
+            )
+        )
+    return checks
+
+
+def _wsl_kernel(version: int, release: str) -> Check:
+    if version == 2:
+        return Check("wsl", "ok", f"WSL 2, kernel {release}")
+    return Check(
+        "wsl",
+        "warn",
+        f"WSL 1, kernel {release}; it has no pidfd_open, so an agent program cannot be followed",
+        "convert it to WSL 2: wsl --set-version <distribution> 2, after a backup",
+    )
+
+
+def _on_windows_disk(path: Path) -> bool:
+    resolved = path.expanduser().resolve()
+    mount = WINDOWS_MOUNT.resolve()
+    return resolved == mount or mount in resolved.parents
 
 
 def _agent_programs(host: Host, setup: Setup, known: tuple[str, ...]) -> list[Check]:
@@ -176,7 +245,7 @@ def _agent_programs(host: Host, setup: Setup, known: tuple[str, ...]) -> list[Ch
 
 
 def _program(host: Host, name: str) -> Check:
-    if host.which(name) is not None or (("/" in name) and host.mode(Path(name)) is not None):
+    if host.which(name) is not None or (has_path_separator(name) and host.mode(Path(name)) is not None):
         return Check(f"agent:{name}", "ok", f"{name} found")
     return Check(
         f"agent:{name}",
@@ -206,8 +275,8 @@ def _login(host: Host, name: str, path: Path) -> Check:
 
 def _read_commands(adapter: str, entries: tuple[str, ...], home: Path) -> Check:
     needed = (
-        shlex.join((*agent_command(home), "read")),
-        shlex.join((*own_command("knowledge.messaging"), "--root")),
+        shown((*agent_command(home), "read")),
+        shown((*own_command("knowledge.messaging"), "--root")),
     )
     missing = [command for command in needed if not allows(entries, command)]
     label = f"commands:{adapter}"
@@ -227,7 +296,10 @@ def _disk(host: Host, home: Path) -> Check:
     free = host.free_bytes(home)
     if free is None:
         return Check(
-            "disk", "warn", "free disk space could not be read", f"check the free space of {home} with df"
+            "disk",
+            "warn",
+            "free disk space could not be read",
+            f"check the free space of {home} with {host.platform().disk_check_tool}",
         )
     gigabytes = free // GIB
     if gigabytes < FAIL_FREE_GB:
@@ -248,14 +320,14 @@ def _clock(host: Host, home: Path) -> Check:
             "clock",
             "warn",
             "the clock could not be compared with the file system",
-            "check the date with `date` and the folder permissions",
+            f"check the date with `{host.platform().date_check_command}` and the folder permissions",
         )
     if skew > MAX_SKEW_SECONDS:
         return Check(
             "clock",
             "fail",
             f"the clock differs from the file system by {skew:.0f} s",
-            "synchronize the clock (for example: timedatectl set-ntp true)",
+            host.platform().clock_sync_fix,
         )
     return Check("clock", "ok", "clock agrees with the file system")
 
@@ -267,7 +339,7 @@ def _port(host: Host, setup: Setup) -> Check:
         "port",
         "warn",
         f"127.0.0.1:{setup.port} is in use",
-        "stop what listens there (ss -ltnp) or set factory.listen to another port",
+        host.platform().port_fix(setup.port),
     )
 
 
@@ -282,7 +354,7 @@ def _folders(host: Host, home: Path, config: Path, setup: Setup) -> list[Check]:
 def _home_writable(host: Host, home: Path) -> Check:
     if host.is_writable_folder(home):
         return Check("home", "ok", f"{home} is writable")
-    return Check("home", "fail", f"{home} is not writable by you", f"run: chmod u+rwx {home}")
+    return Check("home", "fail", f"{home} is not writable by you", host.platform().home_writable_fix(home))
 
 
 def _config_present(config: Path, setup: Setup) -> Check:
@@ -294,24 +366,20 @@ def _config_present(config: Path, setup: Setup) -> Check:
 
 
 def _secrets(host: Host, home: Path) -> list[Check]:
-    checks = []
-    for name in ("worker", "operator"):
-        path = home / "secrets" / name
-        mode = host.mode(path)
-        if mode is None:
-            continue
-        if mode & SECRET_MODE_MASK:
-            checks.append(
-                Check(
-                    f"secret:{name}",
-                    "fail",
-                    f"{path} can be read by others (mode {mode:o})",
-                    f"run: chmod 600 {path}",
-                )
-            )
-        else:
-            checks.append(Check(f"secret:{name}", "ok", f"{path} is private"))
-    return checks
+    secrets = [home / "secrets" / name for name in ("worker", "operator")]
+    return [_secret(host, path) for path in secrets if host.mode(path) is not None]
+
+
+def _secret(host: Host, path: Path) -> Check:
+    name = f"secret:{path.name}"
+    try:
+        remedy = host.remedy_if_exposed(path)
+    except OSError as error:
+        return Check(name, "warn", f"nobody could say who reads {path}: {error}", "look at its permissions")
+    if remedy:
+        mode = "" if host.platform().is_windows else f" (mode {host.mode(path):o})"
+        return Check(name, "fail", f"{path} can be read by others{mode}", f"run: {remedy}")
+    return Check(name, "ok", f"{path} is private")
 
 
 def summary(checks: tuple[Check, ...]) -> Mapping[str, int]:

@@ -1,9 +1,9 @@
 """What a person should know about the rulebook besides its problems: names written wrong, missing permissions, better checks."""
 
 import difflib
-import shlex
 from collections.abc import Mapping, Sequence
 
+from astronous.common.commands import shown
 from astronous.knowledge.rulebook.model import ACTIVE, Book, Item, Rule, Scope
 from astronous.knowledge.rulebook.paths import ProjectFiles, missing, warning
 from astronous.knowledge.rulebook.suggest import suggest
@@ -58,5 +58,5 @@ def _better_check(rule: Rule) -> list[str]:
     found = suggest(rule.text)
     if found is None:
         return []
-    option = f"--{found.kind.replace('_', '-')} {shlex.quote(found.value)}"
-    return [f"the gate can check this instead of trusting the agent: `edit {rule.name} {option}`"]
+    edit = shown(["edit", rule.name, f"--{found.kind.replace('_', '-')}", found.value])
+    return [f"the gate can check this instead of trusting the agent: `{edit}`"]

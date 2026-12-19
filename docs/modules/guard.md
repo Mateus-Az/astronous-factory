@@ -52,6 +52,7 @@ blocked_commands:
   pipe are not judged. The guard stops mistakes early; it is not a sandbox.
 - Nesting past ten levels, more than 300,000 characters of nested text, calls of functions, aliases and loop variables are not
   followed.
-- Writes are known only for the commands in the table; `tar`, `rsync`, `patch` and others are not read.
+- Writes are known only for the commands in the table; `tar`, `rsync`, `patch` and others are not read. On Windows the same holds for the
+  commands of PowerShell and `cmd` that write, copy, move, rename or download; .NET calls in a command are not read.
 - A copy onto a folder written as a plain name (`cp x/AGENTS.md docs`) is judged as the name, not as the file inside it.
 - The insistence check reads the last 256 KB of the denial log; the log is not rotated.

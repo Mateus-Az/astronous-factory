@@ -26,7 +26,7 @@ accounts: # an account works only after a person writes `enabled: true`
 machines:
   machine-a: {capacity: {agent: 2, cpu: 4, memory: 8GB}, keep_free: {memory: 2GB, disk: 10GB}, reference: true}
 
-gates:
+gates: # on Windows name the program itself, such as [python, scripts/check.py]: `bash` may be the one of WSL
   check: {steps: {check: [bash, scripts/check.sh]}, uses: {cpu: 2, memory: 2GB}, timeout: 20m}
 
 projects:

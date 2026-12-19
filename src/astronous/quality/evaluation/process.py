@@ -4,7 +4,6 @@ Programs get an argument list, never a shell string, and their input from a file
 """
 
 import os
-import signal
 import subprocess
 import tempfile
 import threading
@@ -16,6 +15,8 @@ from pathlib import Path
 from typing import IO
 
 from astronous.common.errors import AdapterError
+from astronous.common.groups import Group
+from astronous.common.programs import end_group
 
 MAX_OUTPUT_BYTES = 16 * 1024 * 1024
 READ_BYTES = 1024 * 1024
@@ -57,25 +58,24 @@ def run(program: Program) -> Finished:
         given.write(program.input.encode("utf-8", "replace"))
         given.seek(0)
         try:
-            process = subprocess.Popen(
-                list(program.argv),
+            process = Group(
+                program.argv,
                 cwd=program.folder,
                 env=dict(program.environment),
                 stdin=given,
                 stdout=out,
                 stderr=err,
-                start_new_session=True,
             )
         except (OSError, ValueError) as error:
             raise AdapterError(f"cannot start {program.argv[0]!r}: {error}; check the command") from error
         try:
             limit = _wait(process, program, (out, err))
         finally:
-            _end_group(process)
+            end_group(process, _GRACE_S)
         return Finished(None if limit else process.returncode, _tail(out), _tail(err), limit)
 
 
-def _wait(process: subprocess.Popen[bytes], program: Program, outputs: Sequence[IO[bytes]]) -> str:
+def _wait(process: Group, program: Program, outputs: Sequence[IO[bytes]]) -> str:
     deadline = time.monotonic() + program.timeout_s
     pause = 0.01
     while True:
@@ -89,18 +89,6 @@ def _wait(process: subprocess.Popen[bytes], program: Program, outputs: Sequence[
         if sum(os.fstat(output.fileno()).st_size for output in outputs) > MAX_OUTPUT_BYTES:
             return f"wrote more than {MAX_OUTPUT_BYTES} bytes"
         pause = min(pause * 2, 0.2)
-
-
-def _end_group(process: subprocess.Popen[bytes]) -> None:
-    """Stop everything the program started, politely only while the program itself still runs."""
-    if process.poll() is None:
-        with suppress(ProcessLookupError):
-            os.killpg(process.pid, signal.SIGTERM)
-        with suppress(subprocess.TimeoutExpired):
-            process.wait(_GRACE_S)
-    with suppress(ProcessLookupError, PermissionError):
-        os.killpg(process.pid, signal.SIGKILL)
-    process.wait()
 
 
 def _tail(stream: IO[bytes]) -> str:

@@ -9,6 +9,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from functools import lru_cache
 
+from astronous.safety.guard import winpaths
 from astronous.safety.guard.model import Scope, Violation
 from astronous.safety.guard.policy import Policy
 from astronous.safety.guard.shell import UNKNOWN
@@ -71,6 +72,8 @@ class Walk:
     depth: int = 0
     input_text: str | None = None
     """What a shell started here reads from standard input, when the line itself gives it."""
+    dialect: str = "auto"
+    """Command dialect being scanned: `auto` (POSIX), `powershell` or `cmd`."""
 
     def fork(self) -> Walk:
         """Return a walk for a child shell: what it changes does not come back."""
@@ -87,13 +90,22 @@ def build_roots(scope: Scope, home: str, resolve_real: Resolver) -> frozenset[st
         if not entry:
             continue
         expanded = home + entry[1:] if entry.startswith("~") and home else entry
-        roots |= {posixpath.normpath(expanded), resolve_real(expanded)}
+        roots |= {winpaths.normalize(expanded), winpaths.normalize(resolve_real(expanded))}
     return frozenset(roots)
 
 
 def build_homes(environment: Mapping[str, str], resolve_real: Resolver) -> frozenset[str]:
-    home = environment.get("HOME", "")
-    return frozenset({posixpath.normpath(home), resolve_real(home)}) if home else frozenset()
+    homes: set[str] = set()
+    for candidate in (
+        environment.get("HOME", ""),
+        environment.get("USERPROFILE", ""),
+        (environment.get("HOMEDRIVE", "") + environment.get("HOMEPATH", ""))
+        if environment.get("HOMEDRIVE") and environment.get("HOMEPATH")
+        else "",
+    ):
+        if candidate:
+            homes |= {winpaths.normalize(candidate), winpaths.normalize(resolve_real(candidate))}
+    return frozenset(homes)
 
 
 def candidates(path: str, cwd: str | None, resolve_real: Resolver) -> list[str]:
@@ -102,34 +114,68 @@ def candidates(path: str, cwd: str | None, resolve_real: Resolver) -> list[str]:
     Checking the real parent catches a link inside the worktree that points outside it, even when the final name
     does not exist yet.
     """
-    if UNKNOWN in path or (cwd is None and not posixpath.isabs(path)):
+    if UNKNOWN in path or (cwd is None and not winpaths.is_abs(path)):
         return []
-    written = posixpath.join(cwd or "/", path)
-    real = resolve_real(written)
+    written = winpaths.join(cwd or "/", path)
+    real = _resolve_real_path(written, resolve_real)
     folder, name = posixpath.split(written)
     # `link/..` is the parent of where the link leads, not the folder that holds the link: let the resolver walk it.
-    parent = real if name in ("", ".", "..") else posixpath.join(resolve_real(folder), name)
-    return [posixpath.normpath(written), posixpath.normpath(parent), posixpath.normpath(real)]
+    parent = (
+        real if name in ("", ".", "..") else winpaths.join(_resolve_real_path(folder, resolve_real), name)
+    )
+    return [winpaths.normalize(written), winpaths.normalize(parent), real]
+
+
+def _resolve_real_path(path: str, resolve_real: Resolver) -> str:
+    """Resolve links before collapsing `..` so Windows `realpath` does not cancel `link/..` lexically."""
+    slashed = winpaths.to_slashes(path)
+    if ".." not in slashed.split("/"):
+        return winpaths.normalize(resolve_real(path))
+    current, rest = _split_root(slashed)
+    for part in rest:
+        if not part or part == ".":
+            continue
+        if part == "..":
+            resolved = winpaths.normalize(resolve_real(current))
+            current = winpaths.normalize(winpaths.join(resolved, ".."))
+        else:
+            current = winpaths.join(current, part)
+    return winpaths.normalize(resolve_real(current))
+
+
+def _split_root(slashed: str) -> tuple[str, list[str]]:
+    if winpaths.is_drive_path(slashed):
+        return f"{slashed[:2]}/", slashed[2:].lstrip("/").split("/")
+    if slashed.startswith("//"):
+        parts = slashed.lstrip("/").split("/")
+        if len(parts) >= 2:
+            return f"//{parts[0]}/{parts[1]}", parts[2:]
+        return "/", parts
+    if slashed.startswith("/"):
+        return "/", slashed.lstrip("/").split("/")
+    return ".", slashed.split("/")
 
 
 def lies_outside(path: str, cwd: str | None, context: Context) -> bool:
     """Tell whether a path with an unknown part is surely outside the scope: its known folder holds no root."""
     known, _, rest = path.partition(UNKNOWN)
-    if not known or ".." in rest or not context.roots or (cwd is None and not posixpath.isabs(known)):
+    if not known or ".." in rest or not context.roots or (cwd is None and not winpaths.is_abs(known)):
         return False
-    folder = posixpath.join(cwd or "/", posixpath.dirname(known))
+    folder = winpaths.join(cwd or "/", posixpath.dirname(winpaths.to_slashes(known)))
     return all(
         not is_inside(form, context.roots, root_itself_counts=True)
         and not _may_hold_a_root(form, context.roots)
-        for form in (posixpath.normpath(folder), posixpath.normpath(context.resolve_real(folder)))
+        for form in (winpaths.normalize(folder), winpaths.normalize(context.resolve_real(folder)))
     )
 
 
 def _may_hold_a_root(folder: str, roots: frozenset[str]) -> bool:
     for root in roots:
-        literal = _GLOB.split(root, maxsplit=1)[0]
-        if f"{root}/".startswith(f"{folder.rstrip('/')}/") or (
-            literal != root and folder.startswith(literal)
+        cmp_folder = folder.casefold() if winpaths.is_case_insensitive(root) else folder
+        cmp_root = root.casefold() if winpaths.is_case_insensitive(root) else root
+        literal = _GLOB.split(cmp_root, maxsplit=1)[0]
+        if f"{cmp_root}/".startswith(f"{cmp_folder.rstrip('/')}/") or (
+            literal != cmp_root and cmp_folder.startswith(literal)
         ):
             return True
     return False
@@ -137,16 +183,22 @@ def _may_hold_a_root(folder: str, roots: frozenset[str]) -> bool:
 
 def change_directory(cwd: str | None, target: str) -> str | None:
     """Return the folder after `cd target`, or `None` when it cannot be known."""
-    if UNKNOWN in target or (cwd is None and not posixpath.isabs(target)):
+    if UNKNOWN in target or (cwd is None and not winpaths.is_abs(target)):
         return None
-    return posixpath.normpath(posixpath.join(cwd or "/", target))
+    return winpaths.normalize(winpaths.join(cwd or "/", target))
 
 
 def is_inside(path: str, roots: frozenset[str], *, root_itself_counts: bool) -> bool:
     """Tell whether `path` is under one of `roots` (a root may be a glob such as `/tmp/*job*`)."""
-    return any(
-        path.startswith(f"{root}/")
-        or fnmatch.fnmatchcase(path, f"{root}/*")
-        or (root_itself_counts and (path == root or fnmatch.fnmatchcase(path, root)))
-        for root in roots
-    )
+    for root in roots:
+        insensitive = winpaths.is_case_insensitive(path) or winpaths.is_case_insensitive(root)
+        cmp_path = path.casefold() if insensitive else path
+        cmp_root = root.casefold() if insensitive else root
+        prefix = cmp_root if cmp_root.endswith("/") else f"{cmp_root}/"
+        if (
+            cmp_path.startswith(prefix)
+            or fnmatch.fnmatchcase(cmp_path, f"{prefix}*")
+            or (root_itself_counts and (cmp_path == cmp_root or fnmatch.fnmatchcase(cmp_path, cmp_root)))
+        ):
+            return True
+    return False

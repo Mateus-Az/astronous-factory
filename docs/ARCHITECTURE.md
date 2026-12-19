@@ -234,5 +234,5 @@ What an agent can reach while it runs is covered in [THREAT_MODEL.md](THREAT_MOD
 
 - **A measurement with live agents at scale.** In [SCALE.md](SCALE.md) the agents are simulated or light scripts.
 - **Batches in the command line.** `status` and `why` accept request ids only, so a batch is read through its requests.
-- **Known limits, each written where it lives.** Areas match by exact name (`ui` does not block `ui/menu`); a squashed or rebased merge reads as not merged; the adapters use `pidfd_open` and `engine.state` reads `/proc`, so
-  the factory runs on Linux only.
+- **Known limits, each written where it lives.** Areas match by exact name (`ui` does not block `ui/menu`); a squashed or rebased merge reads as not merged; on Windows
+  a program cannot be asked to end, so it ends at once ([Windows audit](WINDOWS_AUDIT.md)).

@@ -8,6 +8,7 @@ import sys
 import unittest
 from pathlib import Path
 
+from astronous.safety.sandbox.system import IS_WINDOWS
 from tests.unit.sandbox_world import SandboxTestCase
 
 PAGE = Path(__file__).parents[2] / "docs" / "modules" / "sandbox.md"
@@ -58,7 +59,8 @@ class CommandLineTest(SandboxTestCase):
 
     def test_a_limit_gives_its_own_exit_code(self) -> None:
         self.settings.write_text("minimum: plain\nlimits: {time: 0.3, keep_free: 0}\n", encoding="utf-8")
-        answer = self.sandbox("run", "--role", "builder", "--", "sleep", "20")
+        python = sys.executable if IS_WINDOWS else "python3"
+        answer = self.sandbox("run", "--role", "builder", "--", python, "-c", "import time; time.sleep(20)")
         self.assertEqual(answer.returncode, 124)
         self.assertIn("ended by the time limit", answer.stderr)
 

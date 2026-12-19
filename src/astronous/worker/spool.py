@@ -8,6 +8,7 @@ import json
 import shutil
 import threading
 from collections.abc import Iterable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -41,6 +42,8 @@ class Spool:
         self._files.mkdir(parents=True, exist_ok=True)
         loaded = [self._load(path) for path in sorted(self._results.glob("*.json"))]
         self._entries = {str(entry.result["token"]): entry for entry in loaded}
+        self._left: set[str] = {path.name for path in self._files.iterdir()}
+        """Evidence that may belong to no result any more; `purge` removes what nobody uses."""
 
     def put(self, result: Mapping[str, Any], files: Mapping[str, Path]) -> None:
         """Keep a result and move its evidence here. After this returns, a crash loses neither."""
@@ -139,8 +142,13 @@ class Spool:
             used = {item["sha256"] for entry in self._entries.values() for item in entry.result["evidence"]}
             for token in tokens:
                 self._path(token).unlink(missing_ok=True)
-            for sha256 in {item["sha256"] for entry in gone for item in entry.result["evidence"]} - used:
-                (self._files / sha256).unlink(missing_ok=True)
+            self._left |= {item["sha256"] for entry in gone for item in entry.result["evidence"]}
+            for sha256 in self._left - used:
+                # Windows does not delete a file that is being sent; the next `purge` tries again.
+                with suppress(PermissionError):
+                    (self._files / sha256).unlink(missing_ok=True)
+                    self._left.discard(sha256)
+            self._left -= used
 
     def _save(self, token: str, entry: _Entry) -> None:
         self._entries[token] = entry

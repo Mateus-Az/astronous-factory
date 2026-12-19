@@ -36,6 +36,7 @@ from astronous.quality.mutation.report import (
     MutationResult,
     Report,
 )
+from astronous.quality.programs import STOP_SIGNALS
 
 Clock = Callable[[], float]
 _SLOW_RUN_FACTOR = 3
@@ -175,7 +176,7 @@ def _mutate_all(
     clock: Clock,
     deadline: float,
 ) -> tuple[list[MutationResult], str] | None:
-    with tempfile.TemporaryDirectory(prefix="mutation-pyc-") as cache:
+    with tempfile.TemporaryDirectory(prefix="mutation-pyc-", ignore_cleanup_errors=True) as cache:
         env = {**environ, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPYCACHEPREFIX": cache}
         base_limit = config.base_time_limit_s or config.time_limit_s / 2
         baseline_s = 0.0
@@ -185,7 +186,7 @@ def _mutate_all(
                 return None
             baseline_s = max(baseline_s, clock() - started)
         budget = _Budget(deadline, baseline_s)
-        with _sigterm_as_exit():
+        with _stop_as_exit():
             return _run_each(config, mutations, env, clock, budget)
 
 
@@ -246,13 +247,14 @@ def _result(mutation: Mutation, status: str, returncode: int | None) -> Mutation
 
 
 @contextmanager
-def _sigterm_as_exit() -> Iterator[None]:
-    """Turn SIGTERM into an exit so the `finally` that restores the file runs."""
+def _stop_as_exit() -> Iterator[None]:
+    """Turn a request to stop into an exit so the `finally` that restores the file runs."""
     if threading.current_thread() is not threading.main_thread():
         yield  # Only the main thread can take a signal handler; a run in a worker thread keeps the default.
         return
-    previous = signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    previous = {number: signal.signal(number, lambda *_: sys.exit(143)) for number in STOP_SIGNALS}
     try:
         yield
     finally:
-        signal.signal(signal.SIGTERM, previous)
+        for number, handler in previous.items():
+            signal.signal(number, handler)

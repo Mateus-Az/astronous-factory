@@ -32,6 +32,10 @@ class NoRoomError(WorkspaceError):
     """The limits are reached and everything left is in use or has unpublished work."""
 
 
+class HeldError(WorkspaceError):
+    """A program still uses a file of the pool, so it cannot change now."""
+
+
 class CacheAccess(StrEnum):
     """What an agent receives for a cache; only trusted prepare commands write to the shared one."""
 
@@ -113,6 +117,11 @@ Runner = Callable[[Command], Ended]
 """Runs a command to its end. Raises `PrepareError` when it cannot start or takes too long."""
 
 
+def _flush_disks() -> None:
+    if hasattr(os, "sync"):
+        os.sync()
+
+
 @dataclass(frozen=True)
 class Ports:
     """What the pool needs from outside, so tests and sandboxes can replace it."""
@@ -121,7 +130,7 @@ class Ports:
     clock: Clock = system_clock
     timer: Callable[[], float] = time.monotonic
     new_id: Callable[[], str] = lambda: secrets.token_hex(8)
-    flush: Callable[[], None] = os.sync
+    flush: Callable[[], None] = _flush_disks
     """Puts files on disk before a record says they are complete, so a power cut cannot leave them empty."""
 
 

@@ -1,11 +1,11 @@
 """The three commands, as functions that take their collaborators: `add`, `check` and `doctor`."""
 
 import json
-import shlex
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from astronous.common.commands import shown, split_command
 from astronous.common.errors import AstronousError
 from astronous.interface.onboarding.check import Checked, plan, run_checks
 from astronous.interface.onboarding.data import load_catalog
@@ -50,7 +50,7 @@ def parse_commands(values: Mapping[str, str | None]) -> dict[str, tuple[str, ...
         if text is None:
             continue
         try:
-            argv = tuple(shlex.split(text))
+            argv = tuple(split_command(text))
         except ValueError as error:
             raise OnboardingError(f"--{kind} {text!r} cannot be split into arguments: {error}") from error
         if not argv:
@@ -59,10 +59,10 @@ def parse_commands(values: Mapping[str, str | None]) -> dict[str, tuple[str, ...
     return commands
 
 
-def _read(options: Options) -> tuple[Catalog, Findings]:
+def _read(options: Options, target: str = "posix") -> tuple[Catalog, Findings]:
     catalog = load_catalog(options.stacks)
     facts = scan(options.path, catalog.signals.ignore_dirs, catalog.readable_patterns())
-    return catalog, detect(facts, catalog)
+    return catalog, detect(facts, catalog, target)
 
 
 def _machine(host: Host) -> Machine:
@@ -82,14 +82,14 @@ def _ask_missing(
         if question.key == "repository":
             answers = Answers(answers.name, reply, answers.base, answers.commands)
         else:
-            commands = {**(answers.commands or {}), question.key: tuple(shlex.split(reply))}
+            commands = {**(answers.commands or {}), question.key: tuple(split_command(reply))}
             answers = Answers(answers.name, answers.repository, answers.base, commands)
     return propose(findings, answers, capacity) if answers != options.answers else proposal
 
 
 def add(options: Options, host: Host, terminal: Terminal) -> int:
     """Read the project, show the proposal, ask what is missing, and write only after a yes."""
-    _, findings = _read(options)
+    _, findings = _read(options, host.platform().name)
     exists = options.config.exists()
     capacity = None if exists else _capacity(_machine(host))
     proposal = propose(findings, options.answers, capacity)
@@ -135,15 +135,21 @@ def _add_json(options: Options, proposal: Proposal, fragment: str, host: Host, t
     return OK if proposal.complete else UNANSWERED
 
 
-def check(options: Options, runner: Runner, terminal: Terminal, environ: Mapping[str, str]) -> int:
+def check(
+    options: Options,
+    runner: Runner,
+    terminal: Terminal,
+    environ: Mapping[str, str],
+    target: str = "posix",
+) -> int:
     """Show what would run; run it in a temporary copy only with permission."""
-    catalog, findings = _read(options)
+    catalog, findings = _read(options, target)
     planned = plan(findings, options.answers.commands)
     if not planned:
         terminal.warn("No command was found to check. Name one with --test 'COMMAND'.")
         return REFUSED
     for item in planned:
-        terminal.say(f"{item.command.kind:9} {item.where}: {shlex.join(item.command.argv)}")
+        terminal.say(f"{item.command.kind:9} {item.where}: {shown(item.command.argv)}")
     if not (
         options.allow_run or (terminal.interactive and terminal.confirm("Run these in a temporary copy?"))
     ):

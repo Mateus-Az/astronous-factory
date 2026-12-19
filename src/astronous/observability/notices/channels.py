@@ -3,6 +3,7 @@
 import hashlib
 import hmac
 import ipaddress
+import sys
 import urllib.error
 import urllib.request
 from collections.abc import Mapping, Sequence
@@ -18,7 +19,22 @@ from astronous.observability.notices.model import Message
 
 SIGNATURE_HEADER = "X-Astronous-Signature"
 TIMESTAMP_HEADER = "X-Astronous-Timestamp"
-DESKTOP_ARGV = ("notify-send", "--app-name=Astronous", "--urgency={urgency}", "--", "{title}", "{body}")
+_SHOW_ON_WINDOWS = """
+$message = [Console]::In.ReadToEnd() | ConvertFrom-Json
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+$icon = New-Object System.Windows.Forms.NotifyIcon
+$icon.Icon = [System.Drawing.SystemIcons]::Information
+$icon.Visible = $true
+$icon.ShowBalloonTip(5000, $message.title, "$($message.body) ", 'Info')
+Start-Sleep -Seconds 3
+$icon.Dispose()
+"""
+"""Reads the message from its input, because PowerShell would run what a title in its command says."""
+DESKTOP_ARGV = (
+    ("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", _SHOW_ON_WINDOWS)
+    if sys.platform == "win32"
+    else ("notify-send", "--app-name=Astronous", "--urgency={urgency}", "--", "{title}", "{body}")
+)
 _RESPONSE_LIMIT = 4096
 _LOCAL_HOSTS = ("localhost",)
 

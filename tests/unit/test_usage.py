@@ -4,6 +4,7 @@ import io
 import json
 import os
 import random
+import sys
 import tempfile
 import threading
 import time
@@ -800,8 +801,16 @@ class HostileLogsTest(unittest.TestCase):
     def test_a_log_that_cannot_be_read_is_reported_with_its_path(self) -> None:
         log = self.root / "acct/a.jsonl"
         write_lines(log, [reply("m1", NOW, 5)])
-        log.chmod(0)
-        self.addCleanup(log.chmod, 0o600)
+        if sys.platform == "win32":
+            import msvcrt
+
+            holder = log.open("r+b")
+            self.addCleanup(holder.close)
+            msvcrt.locking(holder.fileno(), msvcrt.LK_NBLCK, 1)
+            self.addCleanup(msvcrt.locking, holder.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            log.chmod(0)
+            self.addCleanup(log.chmod, 0o600)
         with self.assertRaisesRegex(StateError, "a.jsonl"):
             collect(self, reply_source(self.root))
 

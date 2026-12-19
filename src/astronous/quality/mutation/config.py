@@ -2,13 +2,13 @@
 
 import math
 import re
-import shlex
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from astronous.common import paths
+from astronous.common.commands import split_command
 from astronous.common.errors import ConfigError
 
 MODES = ("report", "require")
@@ -111,7 +111,7 @@ def _command(value: Any) -> tuple[str, ...]:
         return ()
     if isinstance(value, str):
         try:
-            return tuple(shlex.split(value))
+            return tuple(split_command(value))
         except ValueError as error:
             raise ConfigError(f"`command` is not valid shell text ({error}); close every quote") from error
     if isinstance(value, list) and all(isinstance(part, str) for part in value):

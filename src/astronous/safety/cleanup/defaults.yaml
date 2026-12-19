@@ -34,7 +34,7 @@ captures:
 processes:
   reservations_file: machines/reservations.json
   remote_command: [ssh, -o, BatchMode=yes, -o, ConnectTimeout=10, "{machine}"]
-  protected_commands: '(^|/|\s)(ssh|sshd|systemd|tmux|screen)(\s|:|$)'   # never signaled with their group
+  protected_commands: '(^|[/\\"\s])(ssh|sshd|systemd|tmux|screen)(\.exe)?(["\s:]|$)'   # never signaled with their group
   owner_grace_seconds: 600       # past the deadline of its owner, a process gets this long before it is an orphan
   term_wait_seconds: 5           # between SIGTERM and SIGKILL
   min_age_seconds: 900           # a process in a finished worktree must be older than this

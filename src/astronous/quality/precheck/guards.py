@@ -6,6 +6,7 @@ cheap to see in the diff and expensive to find later.
 
 import re
 
+from astronous.common.paths import same_place
 from astronous.quality.precheck.config import Guards
 from astronous.quality.precheck.context import Context
 from astronous.quality.precheck.globs import matches
@@ -19,11 +20,11 @@ def _test_paths(context: Context) -> list[str]:
 def _protected(context: Context) -> list[Item]:
     if not context.changes.compares_to_base:
         return []
-    patterns = context.config.guards.protected
+    patterns = tuple(same_place(pattern) for pattern in context.config.guards.protected)
     return [
         Item(path, "protected file changed; only a person changes it")
         for path in sorted(context.changes.status)
-        if matches(path, patterns)
+        if matches(same_place(path), patterns)
     ]
 
 

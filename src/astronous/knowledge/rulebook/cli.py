@@ -56,12 +56,19 @@ def _refuse_agents(command: str, environ: Mapping[str, str]) -> None:
         )
 
 
+def _who(options: argparse.Namespace) -> str:
+    """Name the person of a command that changes a rule. The others run where the system may not know the user."""
+    if options.command not in commands.PERSON_ONLY:
+        return ""
+    return getattr(options, "by", None) or getpass.getuser()
+
+
 def _context(options: argparse.Namespace, clock: Clock, environ: Mapping[str, str]) -> Context:
     home = (options.home or paths.home(environ)).absolute()
     return Context(
         home=home,
         owner=OwnerRules(home, clock=clock),
         options=options,
-        author=Author(getattr(options, "by", None) or getpass.getuser(), getattr(options, "why", "")),
+        author=Author(_who(options), getattr(options, "why", "")),
         editor=environ.get("VISUAL") or environ.get("EDITOR") or "",
     )

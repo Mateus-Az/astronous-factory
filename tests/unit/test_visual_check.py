@@ -676,7 +676,7 @@ class FilesAndCommandTest(unittest.TestCase):
     def capture(self, folder: str, scene="main-view", log=GOOD_LOG, image=True) -> Path:
         base = self.root / folder / scene
         (base / "frames").mkdir(parents=True)
-        (base / "log.txt").write_text(log)
+        (base / "log.txt").write_text(log, newline="\n")
         if image:
             (base / "frames" / "frame-3.png").write_bytes(
                 encode_png(32, 18, striped_rows(32, 18, 3), filter_kind=4)

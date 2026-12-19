@@ -166,7 +166,7 @@ class SearchTest(StoreCase):
 
     def test_the_areas_of_a_request_find_the_lessons_about_the_files_in_them(self) -> None:
         self.add(id="cart", files=["shop/cart.py"], topics=[])
-        for area in ("shop", "shop/", "shop/**", "shop/*.py", "*"):
+        for area in ("shop", "shop/", "shop/**", "shop/*.py", "*", str(Path("shop/cart.py"))):
             self.assertEqual(self.ids(files=(area,), topics=()), ["cart"], area)
         for area in ("sho", "site/**"):
             self.assertEqual(self.ids(files=(area,), topics=()), [], area)

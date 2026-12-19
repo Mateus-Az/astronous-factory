@@ -20,6 +20,7 @@ from astronous.planning.decomposer import (
     main,
     parse_request,
 )
+from astronous.planning.decomposer.areas import stays_inside_repository
 from astronous.planning.decomposer.graph import find_cycle, stable_order
 from astronous.planning.decomposer.model import MalformedRequestError
 from astronous.planning.decomposer.resume import ContinuationError, draft_continuation
@@ -290,7 +291,7 @@ class ParentAndQueueTest(unittest.TestCase):
         self.assertTrue(all(task.parent == "parent" for task in decision.tasks))
 
     def test_slice_waits_for_a_running_task_that_shares_a_path(self) -> None:
-        queue = [QueueTask(id="busy", areas=("tools/qa/render",), state="build")]
+        queue = [QueueTask(id="busy", areas=(str(Path("tools/qa/render")),), state="build")]
         task = run([make_slice("a", areas=["tools/qa"])], queue).tasks[0]
         self.assertEqual(task.waits_for, ("busy",))
 
@@ -347,6 +348,10 @@ class AcceptedPlanTest(unittest.TestCase):
         self.assertNotIn("after", task)
         self.assertNotIn("waits_for", task)
         self.assertEqual(task["estimate_minutes"], 25)
+
+    def test_an_absolute_path_of_this_system_is_never_an_area(self) -> None:
+        self.assertTrue(stays_inside_repository(str(Path("tools/qa"))))
+        self.assertFalse(stays_inside_repository(str(Path.cwd())))
 
     def test_emitted_task_normalizes_areas_and_keeps_continues_from(self) -> None:
         task = run([make_slice("a", areas=["./tools/qa/"], continues_from="prev-1")]).tasks[0]

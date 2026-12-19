@@ -7,6 +7,7 @@ from typing import Any, TypeVar
 
 from astronous.common.errors import ConfigError
 from astronous.common.files import read_yaml
+from astronous.common.names import problem_of
 from astronous.config.units import parse_duration, parse_size
 from astronous.execution.workspaces.model import CacheAccess, Limits, Project, Settings
 
@@ -46,7 +47,7 @@ def parse_settings(values: Any) -> Settings:
     limits = {**shipped["limits"], **_mapping(given.get("limits"), "limits", frozenset(shipped["limits"]))}
     projects = _mapping(given.get("projects"), "projects")
     shared = _mapping(given.get("defaults"), "defaults", _PROJECT_KEYS - {"repository"})
-    return Settings(
+    settings = Settings(
         limits=Limits(
             copies=_count(limits["copies"], "limits.copies"),
             disk=_read(parse_size, limits["disk"], "limits.disk"),
@@ -57,6 +58,10 @@ def parse_settings(values: Any) -> Settings:
         retry_after_s=_read(parse_duration, given.get("retry_after", shipped["retry_after"]), "retry_after"),
         projects={name: parse_project(name, value, shared) for name, value in projects.items()},
     )
+    for name in settings.projects:
+        if problem := problem_of(name, settings.projects):
+            raise ConfigError(f"projects.{name}: {problem}; choose another name")
+    return settings
 
 
 def parse_project(name: str, values: Any, shared: Mapping[str, Any] | None = None) -> Project:

@@ -1,7 +1,9 @@
 """Check interrupted registration of a plan without allowing an id to change meaning."""
 
+import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 
@@ -32,6 +34,7 @@ class PlanRecoveryTest(unittest.TestCase):
                 save_decision(PLAN, settings)
             self.assertFalse(Path(path).exists())
 
+    @unittest.skipIf(sys.platform == "win32", "reason: crash_each uses os.fork")
     def test_interrupted_plan_can_finish_its_missing_registry_entry(self) -> None:
         def save(root: Path, decision: Decision = PLAN) -> Path:
             settings = build_settings(
@@ -57,3 +60,20 @@ class PlanRecoveryTest(unittest.TestCase):
             other = replace(PLAN, id="two", parent="another")
             together(lambda: save(root), lambda: save(root, other))
             self.assertEqual(set(read_json(root / "parents.json")), {"parent", "another"})
+
+    def test_a_saved_plan_gets_its_missing_registry_entry_and_two_threads_keep_both(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            registry = Path(directory) / "parents.json"
+            settings = build_settings(
+                {"plans_dir": str(Path(directory) / "plans"), "registry_file": str(registry)}
+            )
+            save_decision(PLAN, settings)
+            registry.unlink()
+            save_decision(PLAN, settings)
+            self.assertEqual({"parent"}, set(read_json(registry)))
+            with self.assertRaises(StateError):
+                save_decision(replace(PLAN, summary="different"), settings)
+            others = [replace(PLAN, id=f"plan-{n}", parent=f"parent-{n}") for n in range(2)]
+            with ThreadPoolExecutor() as pool:
+                list(pool.map(lambda plan: save_decision(plan, settings), others))
+            self.assertEqual({"parent", "parent-0", "parent-1"}, set(read_json(registry)))

@@ -6,12 +6,16 @@ aggregates: [{file: pom.xml, contains: "<modules>"}, {file: settings.gradle, con
 gate: {cpu: 4, memory_gb: 4, timeout_minutes: 30}
 commands:
   build:
-    - {argv: ["{dir}/gradlew", -p, "{dir}", assemble], file: gradlew, confidence: 0.85, reason: the project ships gradlew, so the gate runs it instead of the system Gradle}
+    - {argv: ["{dir}/gradlew.bat", -p, "{dir}", assemble], platforms: [windows], file: gradlew.bat, confidence: 0.85, reason: the project ships gradlew.bat, so the gate runs it instead of the system Gradle}
+    - {argv: ["{dir}/gradlew", -p, "{dir}", assemble], platforms: [posix], file: gradlew, confidence: 0.85, reason: the project ships gradlew, so the gate runs it instead of the system Gradle}
     - {argv: [gradle, -p, "{dir}", assemble], file: "build.gradle*", confidence: 0.7, reason: a Gradle build file is present}
-    - {argv: ["{dir}/mvnw", -B, -q, -f, "{dir}/pom.xml", -DskipTests, package], file: mvnw, confidence: 0.85, reason: the project ships mvnw, so the gate runs it instead of the system Maven}
+    - {argv: ["{dir}/mvnw.cmd", -B, -q, -f, "{dir}/pom.xml", -DskipTests, package], platforms: [windows], file: mvnw.cmd, confidence: 0.85, reason: the project ships mvnw.cmd, so the gate runs it instead of the system Maven}
+    - {argv: ["{dir}/mvnw", -B, -q, -f, "{dir}/pom.xml", -DskipTests, package], platforms: [posix], file: mvnw, confidence: 0.85, reason: the project ships mvnw, so the gate runs it instead of the system Maven}
     - {argv: [mvn, -B, -q, -f, "{dir}/pom.xml", -DskipTests, package], file: pom.xml, confidence: 0.85, reason: pom.xml is present}
   test:
-    - {argv: ["{dir}/gradlew", -p, "{dir}", test], file: gradlew, confidence: 0.85, reason: the project ships gradlew, so the gate runs it instead of the system Gradle}
+    - {argv: ["{dir}/gradlew.bat", -p, "{dir}", test], platforms: [windows], file: gradlew.bat, confidence: 0.85, reason: the project ships gradlew.bat, so the gate runs it instead of the system Gradle}
+    - {argv: ["{dir}/gradlew", -p, "{dir}", test], platforms: [posix], file: gradlew, confidence: 0.85, reason: the project ships gradlew, so the gate runs it instead of the system Gradle}
     - {argv: [gradle, -p, "{dir}", test], file: "build.gradle*", confidence: 0.7, reason: a Gradle build file is present}
-    - {argv: ["{dir}/mvnw", -B, -f, "{dir}/pom.xml", test], file: mvnw, confidence: 0.85, reason: the project ships mvnw, so the gate runs it instead of the system Maven}
+    - {argv: ["{dir}/mvnw.cmd", -B, -f, "{dir}/pom.xml", test], platforms: [windows], file: mvnw.cmd, confidence: 0.85, reason: the project ships mvnw.cmd, so the gate runs it instead of the system Maven}
+    - {argv: ["{dir}/mvnw", -B, -f, "{dir}/pom.xml", test], platforms: [posix], file: mvnw, confidence: 0.85, reason: the project ships mvnw, so the gate runs it instead of the system Maven}
     - {argv: [mvn, -B, -f, "{dir}/pom.xml", test], file: pom.xml, confidence: 0.85, reason: pom.xml is present}

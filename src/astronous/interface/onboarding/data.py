@@ -120,6 +120,7 @@ def _candidate(raw: dict[str, Any]) -> Candidate:
         contains=raw.get("contains"),
         script=raw.get("script"),
         manager=raw.get("manager"),
+        platforms=_strings(raw.get("platforms", [])),
     )
 
 

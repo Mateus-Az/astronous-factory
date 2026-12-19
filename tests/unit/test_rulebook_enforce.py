@@ -1,5 +1,6 @@
 """Behavior of enforced rules on a change: what blocks, what passes, and what gives no answer instead of a guess."""
 
+import subprocess
 import sys
 import tempfile
 import time
@@ -8,6 +9,7 @@ import unittest.mock
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
+from unittest import mock
 
 from astronous.knowledge.rulebook import Book, Change, Report, Request, Rule, Runner, check_change
 from astronous.knowledge.rulebook.change import list_files, read_content, whole_tree
@@ -28,6 +30,11 @@ def enforced(name: str, kind: str, *value: str, **scope: tuple[str, ...]) -> Rul
 
 def allowing(*rules: Rule) -> Book:
     return Book(rules, allowed={rule.key: rule.permission for rule in rules if rule.permission})
+
+
+def create_junction(target: Path, link: Path) -> None:
+    """Link a folder the way any Windows user may, without the privilege a symbolic link needs."""
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], check=True, capture_output=True)
 
 
 class EnforceCase(unittest.TestCase):
@@ -137,6 +144,12 @@ class ScopeTest(EnforceCase):
         book = Book((enforced("role", "forbid", "bad", role=("builder",)),))
         self.assertEqual("blocked", self.judge(book, self.change("a.ts")).outcome)
 
+    def test_a_rule_judges_the_same_file_however_the_system_spells_its_path(self) -> None:
+        self.write("src/ui/form.ts", "bad\n")
+        book = Book((enforced("ui", "forbid", "bad", path=("src/ui/**",)),))
+        for path in ("src/ui/form.ts", str(Path("src/ui/form.ts"))):
+            self.assertEqual([("ui", path, 1)], self.places(self.judge(book, self.change(path))))
+
 
 class FileTest(EnforceCase):
     def test_a_forbidden_path_blocks_even_a_deletion(self) -> None:
@@ -172,10 +185,34 @@ class FileTest(EnforceCase):
         self.assertIsNone(read_content(project, "folder/secret.txt"))
         self.assertEqual(("link.txt",), list_files(project))
 
+    @unittest.skipUnless(sys.platform == "win32", "reason: only Windows has junctions")
+    def test_a_junction_is_not_followed(self) -> None:
+        self.write("outside/secret.txt", "bad")
+        self.write("project/own.txt", "fine")
+        project = self.root / "project"
+        create_junction(self.root / "outside", project / "folder")
+        self.assertIsNone(read_content(project, "folder/secret.txt"))
+        self.assertIsNone(read_content(project, str(Path("folder/secret.txt"))))
+        self.assertEqual(("own.txt",), list_files(project))
+
     def test_work_that_edits_the_rules_of_a_trusted_project_is_blocked(self) -> None:
         change = self.change(deleted=[".astronous/rules/a.md"])
         self.assertEqual("passed", self.judge(Book(), change).outcome)
         self.assertEqual("blocked", self.judge(Book(project_has_rules=True), change).outcome)
+
+    def test_the_folder_of_the_rules_is_known_in_any_case_where_the_system_opens_it_so(self) -> None:
+        report = self.judge(Book(project_has_rules=True), self.change(deleted=[".Astronous/rules/a.md"]))
+        self.assertEqual("blocked" if sys.platform == "win32" else "passed", report.outcome)
+
+    def test_a_file_that_cannot_be_opened_is_not_taken_as_clean(self) -> None:
+        self.write("a.ts", "debug")
+        change = self.change("a.ts")
+        rules = Book((enforced("no-debug", "forbid", "debug"), enforced("small", "max_size", "1", "bytes")))
+        with mock.patch.object(Path, "open", side_effect=PermissionError(13, "held")):
+            report = self.judge(rules, change)
+        self.assertEqual(
+            {"no-debug": "a.ts cannot be opened", "small": "a.ts cannot be opened"}, report.unanswered
+        )
 
     def test_an_empty_change_passes(self) -> None:
         self.assertEqual("passed", self.judge(Book((enforced("a", "forbid", "x"),)), self.change()).outcome)
@@ -228,6 +265,7 @@ class CommandTest(EnforceCase):
         time.sleep(1.5)
         self.assertFalse((self.root / "late").exists())
 
+    @unittest.skipIf(sys.platform == "win32", "reason: Windows has no POSIX signals")
     def test_a_check_killed_by_the_machine_is_not_the_fault_of_the_work(self) -> None:
         rule = self.python("killed", "import os; os.kill(os.getpid(), 9)")
         report = self.judge(allowing(rule), self.change("a.ts"))

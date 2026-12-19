@@ -1,7 +1,7 @@
 name: unknown
 label: A Makefile or scripts
 fallback: true
-markers: [Makefile, makefile, GNUmakefile, justfile, Taskfile.yml, scripts/check.sh, scripts/test.sh]
+markers: [Makefile, makefile, GNUmakefile, justfile, Taskfile.yml, scripts/check.sh, scripts/test.sh, scripts/check.ps1, scripts/test.ps1]
 extensions: []
 gate: {cpu: 2, memory_gb: 2, timeout_minutes: 20}
 commands:
@@ -10,7 +10,9 @@ commands:
   lint:
     - {argv: [make, -C, "{dir}", lint], file: "[Mm]akefile", contains: "lint:", confidence: 0.7, reason: the Makefile has a lint target}
   test:
-    - {argv: [bash, "{dir}/scripts/check.sh"], file: scripts/check.sh, confidence: 0.75, reason: scripts/check.sh is the usual single entry point}
+    - {argv: [powershell, -NoProfile, -ExecutionPolicy, Bypass, -File, "{dir}/scripts/check.ps1"], platforms: [windows], file: scripts/check.ps1, confidence: 0.75, reason: scripts/check.ps1 is the usual single entry point on Windows}
+    - {argv: [bash, "{dir}/scripts/check.sh"], platforms: [posix], file: scripts/check.sh, confidence: 0.75, reason: scripts/check.sh is the usual single entry point}
     - {argv: [make, -C, "{dir}", test], file: "[Mm]akefile", contains: "test:", confidence: 0.7, reason: the Makefile has a test target}
     - {argv: [just, --justfile, "{dir}/justfile", test], file: justfile, contains: test, confidence: 0.6, reason: the justfile has a test recipe}
-    - {argv: [bash, "{dir}/scripts/test.sh"], file: scripts/test.sh, confidence: 0.7, reason: scripts/test.sh is present}
+    - {argv: [powershell, -NoProfile, -ExecutionPolicy, Bypass, -File, "{dir}/scripts/test.ps1"], platforms: [windows], file: scripts/test.ps1, confidence: 0.7, reason: scripts/test.ps1 is present}
+    - {argv: [bash, "{dir}/scripts/test.sh"], platforms: [posix], file: scripts/test.sh, confidence: 0.7, reason: scripts/test.sh is present}

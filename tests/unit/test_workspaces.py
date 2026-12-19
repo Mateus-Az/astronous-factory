@@ -3,6 +3,7 @@
 import contextlib
 import json
 import os
+import signal
 import subprocess
 import sys
 import unittest
@@ -13,6 +14,7 @@ from unittest import mock
 
 from astronous.common.errors import ConfigError
 from astronous.common.files import write_json
+from astronous.common.trees import long_form
 from astronous.execution.workspaces import (
     CacheAccess,
     LeaseError,
@@ -23,7 +25,10 @@ from astronous.execution.workspaces import (
     WorkspaceError,
 )
 from astronous.execution.workspaces.model import Copy, State
-from tests.unit.workspaces_world import INSTALL, UNLIMITED, PoolCase, git
+from tests.unit.workspaces_world import INSTALL, UNLIMITED, PoolCase, git, link_target, python
+
+KILLED = -signal.SIGKILL if hasattr(signal, "SIGKILL") else signal.SIGTERM
+"""What a killed process returns: Windows has no signals, and gives the number `os.kill` passed on as its exit code."""
 
 
 class HandingOut(PoolCase):
@@ -67,9 +72,8 @@ class HandingOut(PoolCase):
             self.pool.lease(self.ask("job-1", project=replace(self.project, name="other")))
 
     def test_failed_preparation_of_a_request_still_gives_a_clean_checkout(self) -> None:
-        broken = replace(
-            self.project, prepare=(("sh", "-c", "echo bad > app.txt; echo no such package; exit 4"),)
-        )
+        script = "import pathlib, sys; pathlib.Path('app.txt').write_text('bad'); print('no such package'); sys.exit(4)"
+        broken = replace(self.project, prepare=(python(script),))
         workspace = self.pool.lease(self.ask("job-1", project=broken))
         self.assertIn("no such package", workspace.problem)
         self.assertEqual((workspace.path / "app.txt").read_text(), "one")
@@ -84,7 +88,7 @@ class HandingOut(PoolCase):
         self.pool.warm(self.project, self.base)
         tree = self.pool.lease(self.ask("job-1")).path
         self.assertEqual((tree / "installed/tool").read_text(), f"#!{tree}/installed/python\n")
-        self.assertEqual((tree / "installed/link").readlink(), tree / "installed/library")
+        self.assertEqual(link_target(tree / "installed/link"), tree / "installed/library")
         self.assertTrue(os.access(tree / "installed/tool", os.X_OK))
 
     def test_copies_in_use_have_names_of_their_own_that_stay(self) -> None:
@@ -175,12 +179,34 @@ class Isolation(PoolCase):
         self.assertEqual([path.name for path in shared.iterdir()], ["v1"])
         self.assertEqual(workspace.read_only, (shared,))
         self.assertEqual(shared.stat().st_mode & 0o222, 0)
+        if (
+            sys.platform == "win32" or os.geteuid() != 0
+        ):  # The mode stops no file of an administrator of Linux.
+            with self.assertRaises(PermissionError):
+                (shared / "evil").touch()
         self.assertTrue(Path(workspace.environment["OTHER"]).is_relative_to(workspace.path.parent))
+
+    def test_the_base_writes_again_to_a_closed_cache(self) -> None:
+        script = "import os, pathlib; pathlib.Path(os.environ['TOOL_CACHE'], pathlib.Path('deps.lock').read_text()).touch()"
+        project = replace(
+            self.project,
+            prepare=((sys.executable, "-c", script),),
+            caches={"TOOL_CACHE": CacheAccess.READ_ONLY},
+        )
+        self.pool.warm(project, self.base)
+        newer = self.commit({"deps.lock": "v2"})
+        self.pool.warm(project, newer)
+        shared = Path(self.pool.lease(self.ask("job-1", newer, project)).environment["TOOL_CACHE"])
+        self.assertEqual(sorted(path.name for path in shared.iterdir()), ["v1", "v2"])
 
     def test_cache_above_its_limit_is_emptied(self) -> None:
         project = replace(
             self.project,
-            prepare=(("sh", "-c", 'head -c 100000 /dev/zero > "$TOOL_CACHE/big"'),),
+            prepare=(
+                python(
+                    "import os, pathlib; pathlib.Path(os.environ['TOOL_CACHE'], 'big').write_bytes(bytes(100000))"
+                ),
+            ),
             caches={"TOOL_CACHE": CacheAccess.READ_ONLY},
         )
         pool = self.open(replace(UNLIMITED, cache=50_000))
@@ -316,7 +342,9 @@ class Warming(PoolCase):
         variants = (
             replace(self.project, prepare=((sys.executable, "-c", INSTALL + ";print()"),)),
             replace(self.project, environment={"MODE": "ci"}),
-            replace(self.project, versions=(("cat", str(version)),)),
+            replace(
+                self.project, versions=(python("import sys; print(open(sys.argv[1]).read())", str(version)),)
+            ),
         )
         for project in variants:
             self.assertTrue(self.pool.warm(project, self.base).built)
@@ -328,13 +356,13 @@ class Warming(PoolCase):
             self.pool.warm(replace(self.project, key_files=("dep.lock",)), self.base)
 
     def test_commands_that_change_the_project_are_refused(self) -> None:
-        project = replace(self.project, prepare=(("sh", "-c", "echo x >> deps.lock"),))
+        project = replace(self.project, prepare=(python("open('deps.lock', 'a').write('x')"),))
         with self.assertRaisesRegex(PrepareError, "changed files of the project: deps.lock"):
             self.pool.warm(project, self.base)
         self.assertEqual(self.pool.store.templates(), {})
 
     def test_failed_commands_wait_before_they_run_again(self) -> None:
-        project = replace(self.project, prepare=(("sh", "-c", "echo broken mirror; exit 3"),))
+        project = replace(self.project, prepare=(python("import sys; print('broken mirror'); sys.exit(3)"),))
         for _ in range(3):
             with self.assertRaisesRegex(PrepareError, "broken mirror"):
                 self.pool.warm(project, self.base)
@@ -387,7 +415,7 @@ class Room(PoolCase):
             pool.lease(self.ask("job-1"))
 
     def test_savings_compare_the_start_with_and_without_the_pool(self) -> None:
-        slow = replace(self.project, prepare=(("sleep", "0.4"),))
+        slow = replace(self.project, prepare=(python("import time; time.sleep(0.4)"),))
         self.pool.warm(slow, self.base)
         self.pool.lease(self.ask("job-1", project=slow))
         waited = self.pool.savings.read()["web-shop"][Start.READY]
@@ -471,7 +499,7 @@ class AfterACrash(PoolCase):
         script = (
             "import sys, os, signal; from pathlib import Path\n"
             "from astronous.execution.workspaces import *\n"
-            "def die(command): os.kill(os.getpid(), signal.SIGKILL)\n"
+            "def die(command): os.kill(os.getpid(), getattr(signal, 'SIGKILL', signal.SIGTERM))\n"
             "limits = Limits(99, 1 << 50, 0, 1 << 40)\n"
             "pool = Pool(Path(sys.argv[1]), Settings(limits, 100, 60, {}), Ports(die))\n"
             "project = Project('web-shop', Path(sys.argv[2]), prepare=(('x',),), key_files=('deps.lock',))\n"
@@ -487,10 +515,27 @@ class AfterACrash(PoolCase):
                 str(self.repository),
                 self.base,
             ]
-            self.assertEqual(subprocess.run([*arguments, action], check=False).returncode, -9)
+            self.assertEqual(subprocess.run([*arguments, action], check=False).returncode, KILLED)
         self.assertEqual(len(self.pool.recover().removed), 2)
         self.assertEqual(self.pool.warm(self.project, self.base).ready, 2)
         self.assertEqual(self.pool.lease(self.ask("job-1")).start, Start.READY)
+
+
+class LongPaths(PoolCase):
+    def test_copy_with_a_path_longer_than_260_characters_is_made_used_returned_and_removed(self) -> None:
+        deep = "/".join(["folder-" + "x" * 50] * 4) + "/" + "f" * 60 + ".txt"
+        self.base = self.commit({deep: "deep"})
+        self.assertEqual(self.pool.warm(self.project, self.base).ready, 2)
+        workspace = self.pool.lease(self.ask("job-1"))
+        self.assertGreater(len(str(workspace.path / deep)), 260)
+        file = long_form(workspace.path / deep)
+        self.assertEqual(file.read_text(), "deep")
+        file.write_text("changed")
+        git(workspace.path, "commit", "--quiet", "--all", "--message=work")
+        git(self.repository, "fetch", "--quiet", str(workspace.path), "+HEAD:refs/kept/job-1")
+        self.assertEqual(self.pool.release("job-1").kept, "")
+        self.assertFalse(workspace.path.exists())
+        self.assertEqual(list((self.home / "pool/trash").iterdir()), [])
 
 
 if __name__ == "__main__":

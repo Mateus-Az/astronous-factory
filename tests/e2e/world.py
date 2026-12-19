@@ -4,7 +4,6 @@ Everything goes through the `astronous` command. The only shortcuts are short le
 """
 
 import json
-import os
 import signal
 import subprocess
 import sys
@@ -22,6 +21,7 @@ from tests.e2e.ports import free_port
 from tests.e2e.preparation import OWNER, configure, create_remote, git, quick_flow, replace_once
 from tests.e2e.projects import Json, Sample
 from tests.e2e.script import Script
+from tests.e2e.system import person_environment
 
 Found = TypeVar("Found")
 PATIENCE_S = 90.0
@@ -217,24 +217,25 @@ class World:
     def write_configuration(self) -> None:
         # Through JSON, because the factory refuses the aliases YAML would use for a value that appears twice.
         plain = json.loads(json.dumps(self.configuration))
-        (self.home / "astronous.yaml").write_text(yaml.safe_dump(plain, sort_keys=False))
+        (self.home / "astronous.yaml").write_text(yaml.safe_dump(plain, sort_keys=False), encoding="utf-8")
 
     def use_flow_file(self) -> None:
         """Keep the flow in a file of this home, as a person does who wants other rules."""
-        (self.home / "flow.yaml").write_text(quick_flow())
+        (self.home / "flow.yaml").write_text(quick_flow(), encoding="utf-8")
         self.configuration["flows"] = {"quick": {"file": "flow.yaml"}}
         self.write_configuration()
 
     def change_flow(self, old: str, new: str) -> None:
         path = self.home / "flow.yaml"
-        path.write_text(replace_once(path.read_text(), old, new))
+        path.write_text(replace_once(path.read_text(encoding="utf-8"), old, new), encoding="utf-8")
 
     def _run(self, *arguments: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             _command(*arguments),
             env=self._environment(),
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=_COMMAND_TIMEOUT_S,
         )
 
@@ -250,10 +251,8 @@ class World:
             )
 
     def _environment(self) -> dict[str, str]:
-        known = {name: os.environ[name] for name in ("PATH", "LANG", "TMPDIR") if name in os.environ}
         return {
-            **known,
-            "HOME": str(self.root),
+            **person_environment(self.root),
             "ASTRONOUS_HOME": str(self.home),
             "PYTHONPATH": str(_SOURCE),
             "PYTHONDONTWRITEBYTECODE": "1",
@@ -261,7 +260,7 @@ class World:
         }
 
     def _log(self, name: str) -> str:
-        return (self.root / f"{name}.log").read_text(errors="replace")[-3000:]
+        return (self.root / f"{name}.log").read_text(encoding="utf-8", errors="replace")[-3000:]
 
 
 def _command(*arguments: str) -> list[str]:

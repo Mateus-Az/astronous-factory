@@ -1,0 +1,73 @@
+name: wsl
+# The factory on Windows through WSL 2: install Ubuntu, keep the checkout in the Linux home, run the Linux checks,
+# ask doctor to name WSL 2, turn on systemd in /etc/wsl.conf and enable the units of packaging/.
+# It uses the Windows runner of GitHub and the actions GitHub publishes; nothing third-party.
+on:
+  push: {branches: [main]}
+  pull_request:
+permissions: {contents: read}
+concurrency: {group: "wsl-${{ github.ref }}", cancel-in-progress: "${{ github.event_name == 'pull_request' }}"}
+jobs:
+  ubuntu-in-wsl-2:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env: {WSL_UTF8: "1"}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - name: what the runner has
+        shell: pwsh
+        run: |
+          wsl --version
+          wsl --status
+          wsl --list --verbose
+          exit 0
+      - name: install Ubuntu 24.04 on WSL 2
+        shell: pwsh
+        run: |
+          wsl --install --no-distribution
+          wsl --update
+          wsl --set-default-version 2
+          wsl --install -d Ubuntu-24.04 --no-launch --web-download
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "the download from the web failed; trying the store"
+            wsl --install -d Ubuntu-24.04 --no-launch
+          }
+          wsl --list --verbose
+      - name: it is a Linux kernel of WSL 2
+        shell: pwsh
+        run: |
+          wsl -d Ubuntu-24.04 -u root -- bash -c 'cat /proc/sys/kernel/osrelease; grep PRETTY_NAME /etc/os-release; command -v python3; command -v git; true'
+          wsl -d Ubuntu-24.04 -u root -- bash -ec 'grep -qiE "microsoft-standard|wsl2" /proc/sys/kernel/osrelease'
+      - name: a copy in the Linux home, never under /mnt
+        shell: pwsh
+        run: |
+          $source = (wsl -d Ubuntu-24.04 -u root -- wslpath -a "$env:GITHUB_WORKSPACE").Trim()
+          if ($LASTEXITCODE -ne 0) { throw "wslpath could not read $env:GITHUB_WORKSPACE" }
+          wsl -d Ubuntu-24.04 -u root -- bash -ec "mkdir -p /root/src && cp -a '$source' /root/src/factory"
+      - name: Python, Git and the factory inside Ubuntu
+        shell: pwsh
+        run: |
+          wsl -d Ubuntu-24.04 -u root -- bash -ec "export DEBIAN_FRONTEND=noninteractive; apt-get -qq update; apt-get -qq install -y --no-install-recommends python3 python3-venv git ca-certificates; cd /root/src/factory; python3 -m venv .venv; .venv/bin/python -m pip install -q -e '.[dev]'"
+      - name: scripts/check.sh, the checks of Linux
+        shell: pwsh
+        run: |
+          wsl -d Ubuntu-24.04 -u root -- bash -ec "cd /root/src/factory && . .venv/bin/activate && bash scripts/check.sh"
+      - name: doctor names WSL 2
+        shell: pwsh
+        run: |
+          wsl -d Ubuntu-24.04 -u root -- bash -ec 'cd /root/src/factory && . .venv/bin/activate && (astronous doctor || true) > /tmp/doctor.txt; cat /tmp/doctor.txt; grep -E "OK +wsl: WSL 2" /tmp/doctor.txt'
+      - name: doctor warns about /mnt/, the Windows disk
+        shell: pwsh
+        run: |
+          $mount = (wsl -d Ubuntu-24.04 -u root -- wslpath -a "$env:GITHUB_WORKSPACE").Trim()
+          if ($LASTEXITCODE -ne 0) { throw "wslpath could not read $env:GITHUB_WORKSPACE" }
+          wsl -d Ubuntu-24.04 -u root -- bash -ec "cd /root/src/factory && . .venv/bin/activate && cd '$mount' && (astronous doctor || true) > /tmp/doctor-mnt.txt; cat /tmp/doctor-mnt.txt; grep -E 'WARN +wsl-path:' /tmp/doctor-mnt.txt"
+      - name: systemd in /etc/wsl.conf, and the units of packaging/
+        shell: pwsh
+        run: |
+          wsl -d Ubuntu-24.04 -u root -- bash -ec "printf '[boot]\nsystemd=true\n' > /etc/wsl.conf && cat /etc/wsl.conf"
+          wsl --shutdown
+          Start-Sleep -Seconds 3
+          wsl -d Ubuntu-24.04 -u root -- bash -ec 'state=$(systemctl is-system-running --wait || true); echo "systemd: $state"; [ "$state" = running ] || [ "$state" = degraded ]'
+          wsl -d Ubuntu-24.04 -u root -- bash -ec 'set -e; install -d ~/.local/bin ~/.config/systemd/user; ln -sf /root/src/factory/.venv/bin/astronous ~/.local/bin/astronous; cp /root/src/factory/packaging/astronous.service /root/src/factory/packaging/astronous-worker@.service ~/.config/systemd/user/; loginctl enable-linger root; export XDG_RUNTIME_DIR=/run/user/0; for i in $(seq 30); do systemctl --user show-environment >/dev/null 2>&1 && break; sleep 1; done; systemctl --user daemon-reload; systemctl --user enable astronous.service; systemctl --user is-enabled astronous.service'

@@ -7,6 +7,7 @@ from typing import Any
 
 from astronous.common.errors import ConfigError
 from astronous.common.files import read_yaml
+from astronous.common.trees import long_form
 from astronous.quality.precheck.config import Licenses
 from astronous.quality.precheck.context import Context
 from astronous.quality.precheck.globs import select
@@ -73,7 +74,7 @@ def _asset_items(context: Context) -> list[Item]:
     for path in select(context.changes.status, licenses.asset_globs):
         if is_linked(root, path):
             problems.append(Item(path, "asset refused: it is a link; commit the file itself"))
-        elif digest := file_sha256(root / path):
+        elif digest := file_sha256(long_form(root) / path):
             reason = asset_problem(path, digest, manifest, licenses)
             problems += [Item(path, f"asset refused: {reason}")] if reason else []
     return problems

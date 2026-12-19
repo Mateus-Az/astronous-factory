@@ -6,6 +6,7 @@ import io
 import os
 import random
 import re
+import shlex
 import signal
 import socket
 import subprocess
@@ -21,6 +22,7 @@ from unittest import mock
 import yaml
 
 from astronous.common.errors import ConfigError
+from astronous.common.locks import try_lock
 from astronous.delivery.host import Delivery, HostError, parse_settings
 from astronous.delivery.host import cli as host_cli
 from astronous.delivery.host.assemble import build_connector
@@ -39,9 +41,20 @@ from astronous.delivery.host.secret import Secret, read_secret
 from astronous.delivery.host.settings import SecretSource, Webhook
 from astronous.delivery.host.state import State, StateFile
 from astronous.delivery.host.webhook import Doorbell
+from tests.unit.test_common_access import let_everyone_read
 from tests.unit.test_host_world import START, TOKEN, GitHubCase, HostCase, git
 
 DOCUMENTATION = Path(__file__).parents[2] / "docs/modules/host.md"
+SOURCE = Path(__file__).parents[2] / "src"
+WINDOWS = sys.platform == "win32"
+HANGS = """
+import subprocess, sys
+child = (
+    "import sys, time; from astronous.common.locks import lock; stream = open(sys.argv[1], 'a'); "
+    "lock(stream); stream.write('locked'); stream.flush(); time.sleep(30)"
+)
+subprocess.run([sys.executable, "-c", child, sys.argv[1]])
+"""
 PLAIN = {"host": "git", "remote": "/srv/web-shop.git", "clone": "clone"}
 GITHUB = {
     "host": "github",
@@ -109,10 +122,11 @@ class SettingsTest(unittest.TestCase):
             folder = Path(stack.enter_context(tempfile.TemporaryDirectory()))
             path = folder / "token"
             path.write_text(f"{TOKEN}\n", encoding="utf-8")
-            path.chmod(0o644)
-            with self.assertRaisesRegex(ConfigError, "chmod 600"):
+            let_everyone_read(path)
+            with self.assertRaisesRegex(ConfigError, "run: (chmod 600|icacls) ") as refused:
                 read_secret(SecretSource(file=path), {})
-            path.chmod(0o600)
+            remedy = str(refused.exception).split("run: ")[1]
+            subprocess.run(remedy if WINDOWS else shlex.split(remedy), check=True, capture_output=True)
             secret = read_secret(SecretSource(file=path), {})
             self.assertEqual(secret.reveal(), TOKEN)
             self.assertNotIn(TOKEN, f"{secret} {secret!r}")
@@ -165,19 +179,30 @@ class GitTest(HostCase):
         self.assertNotEqual(self.tips()["refs/heads/work"], commit)
 
     def test_a_command_that_hangs_is_stopped_with_its_children(self) -> None:
-        marker = self.root / "late"
-        script = self.root / "git"
-        script.write_text(f"#!/bin/sh\n(sleep 1; touch {marker}) &\nwait\n", encoding="utf-8")
-        script.chmod(0o700)
-        path = f"{self.root}:{os.environ['PATH']}"
+        program, alive = self.root / "ssh.py", self.root / "alive"
+        program.write_text(HANGS, encoding="utf-8")
+        ssh = " ".join(f'"{Path(part).as_posix()}"' for part in (sys.executable, program, alive))
+        variables = {"GIT_SSH_COMMAND": ssh, "GIT_SSH_VARIANT": "simple", "PYTHONPATH": str(SOURCE)}
+        remote = Remote(self.clone, "ssh://code.example/web-shop.git", variables)
         with (
-            mock.patch.dict(os.environ, {"PATH": path}),
-            mock.patch("astronous.delivery.host.git.SECONDS_PER_COMMAND", 0.2),
+            mock.patch("astronous.delivery.host.git.SECONDS_PER_COMMAND", 2.0),
             self.assertRaisesRegex(HostError, "took more than"),
         ):
-            Remote(self.clone, str(self.remote)).tips("main")
-        time.sleep(1.2)
-        self.assertFalse(marker.exists())
+            remote.tips("main")
+        self.assertEqual(alive.read_text(encoding="utf-8"), "locked")
+        self.assertTrue(_freed(alive), "the child of the child still runs")
+
+
+def _freed(path: Path) -> bool:
+    """Say whether the holder of the lock ends within a few seconds."""
+    with path.open("a") as stream:
+        for _ in range(500):
+            try:
+                try_lock(stream)
+                return True
+            except BlockingIOError:
+                time.sleep(0.01)
+    return False
 
 
 class WebhookTest(unittest.TestCase):
@@ -263,12 +288,18 @@ class CommandTest(GitHubCase):
         self.configure(poll="1h", webhook=webhook)
         environment = {**os.environ, "ASTRONOUS_HOME": str(self.home), "CODE_TOKEN": TOKEN, "HOOK": "shared"}
         command = [sys.executable, "-c", WATCH, "watch", "web-shop"]
-        process = subprocess.Popen(command, env=environment, stdout=subprocess.PIPE, text=True)
+        # A request to stop reaches only a process group of its own on Windows, and is named differently.
+        flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        process = subprocess.Popen(
+            command, env=environment, stdout=subprocess.PIPE, encoding="utf-8", creationflags=flags
+        )
         guard = threading.Timer(30, process.kill)
         guard.start()
         self.addCleanup(guard.cancel)
         assert process.stdout
         self.addCleanup(process.stdout.close)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
         self.assertIn("0 new event(s)", process.stdout.readline())
         self.world.add_issue()
         signature = "sha256=" + hmac.new(b"shared", b"{}", hashlib.sha256).hexdigest()
@@ -277,7 +308,7 @@ class CommandTest(GitHubCase):
         self.assertEqual(connection.getresponse().status, 204)
         connection.close()
         self.assertIn("1 new event(s)", process.stdout.readline())
-        process.send_signal(signal.SIGTERM)
+        process.send_signal(getattr(signal, "CTRL_BREAK_EVENT", signal.SIGTERM))
         self.assertEqual(process.wait(10), 0)
 
     def test_guide_works_as_written(self) -> None:
@@ -287,18 +318,29 @@ class CommandTest(GitHubCase):
         work = self.root / "guide"
         work.mkdir()
         environment = {**os.environ, "HOME": str(work), "ASTRONOUS_HOME": str(work / "factory")}
-        environment |= {"PYTHONPATH": str(DOCUMENTATION.parents[2] / "src"), "GIT_CONFIG_GLOBAL": "/dev/null"}
+        environment |= {"PYTHONPATH": str(SOURCE), "GIT_CONFIG_GLOBAL": os.devnull}
+        interpreter = f"""python3() {{ '{Path(sys.executable).as_posix()}' "$@"; }}"""
         done = subprocess.run(
-            ["bash", "-euo", "pipefail", "-c", "\n".join(blocks)],
+            [_bash(), "-euo", "pipefail", "-c", "\n".join((interpreter, *blocks))],
             cwd=work,
             env=environment,
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=60,
         )
         self.assertEqual(done.returncode, 0, done.stderr)
         for expected in ("would send: push r-1", "sent: push r-1", "Adds the cart", "merged     r-1"):
             self.assertIn(expected, done.stdout)
+
+
+def _bash() -> str:
+    if not WINDOWS:
+        return "bash"
+    # Windows finds its own `bash.exe` first, which starts Linux; the one that comes with Git is wanted.
+    command = ["git", "--exec-path"]
+    found = subprocess.run(command, capture_output=True, encoding="utf-8", check=True).stdout.strip()
+    return str(Path(found).parents[2] / "bin/bash.exe")
 
 
 WATCH = """

@@ -49,6 +49,14 @@ Commands of a module, with its own options, help and exit codes; `cli/forwarded.
 - **An answer is about what was shown.** `questions` prints the `--basis`, usually a commit. If the work changed, the coordinator refuses.
 - **`status`, `pause` and the others read only the `factory` section**, so they work while the rest of the file is being edited.
 
+## Windows
+
+- Ctrl+C or Ctrl+Break stops `start`, `worker` and the panel in order. Windows delivers no SIGTERM.
+- Output is UTF-8 whatever the code page of the console is.
+- `common.groups.Group` finds the program of a command through `PATH` and `PATHEXT`, so `npm` finds `npm.cmd`. It refuses to give a
+  `.cmd` or `.bat` file an argument with `& | < > ^ %` or a line break, because `cmd` would read it as a command.
+- `init` makes a `secrets` folder that only its owner, the system and administrators open (Python 3.11.10, 3.12.4 or newer).
+
 ## Simulate
 
 Runs the real `decide`, the real configuration and the coordinator's own placement over a pretend world: agents deliver, checks pass,
@@ -75,6 +83,7 @@ difference(active, new, Busy(accounts=...))  # changes, refusals, what needs a r
 | `checks` | What sections must agree on, and which profile areas and rule paths name no file of a project this machine has |
 | `loader` | Reads `astronous.yaml` and the files it points to |
 | `reload` | Difference between two configurations |
+| `platform` | What differs on Windows: how to stop, and whether a port may be shared |
 
 All keys: [CONFIGURATION.md](../CONFIGURATION.md).
 
@@ -84,5 +93,7 @@ All keys: [CONFIGURATION.md](../CONFIGURATION.md).
 - `validate` reads the rulebook next to the configuration file: its `folder` setting, else `rulebook/`, to check the rules and skills there.
 - Settings of `cleanup`, `lessons`, `loop_guard`, `merge_train`, `messaging`, `metrics`, `mutation`, `output_digest`, `precheck`, `roles`,
   `secrets_gate` and `usage` are accepted as written; their modules check them when they start.
+- On Windows `validate` reads the access list of a secret, because the mode of a file says nothing there. This account, the system and the
+  administrators may be in it; anybody else is refused, and the message has the `icacls` command that removes them.
 - A flow reports its first defect only; every other section reports all.
 - `--by` is a name, not a proof: whoever can read the operator's secret can use any. Run agents as another system user.

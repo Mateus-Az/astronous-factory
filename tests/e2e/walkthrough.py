@@ -3,18 +3,18 @@
 `python -m tests.e2e.walkthrough` writes the answers of a new run into the page.
 """
 
-import os
 import re
-import signal
 import subprocess
 import sys
 import tempfile
-from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
 import astronous
+from astronous.common.groups import Group
 from tests.e2e.ports import free_port
+from tests.e2e.system import person_environment, posix_paths
+from tests.support.guide import bash
 
 PAGE = Path(__file__).parents[2] / "docs" / "WALKTHROUGH.md"
 _SOURCE = Path(astronous.__file__).resolve().parents[1]
@@ -23,7 +23,7 @@ _MARK = "=====end of command====="
 _DEFAULT_PORT = "7410"
 _TIMEOUT_S = 100.0
 _ANSWER = (
-    'line=$(astronous questions | sed -n "s/^ *\\(astronous answer .*\\) approve|reject \\(.*\\)/\\1 approve \\2 --by owner/p")\n'
+    'line=$(astronous questions | tr -d "\\r" | sed -n "s/^ *\\(astronous answer .*\\) approve|reject \\(.*\\)/\\1 approve \\2 --by owner/p")\n'
     'echo "\\$ $line"; eval "$line"'
 )
 """Does what the page asks of a person: copy the printed command and choose."""
@@ -47,7 +47,12 @@ def run(steps: list[Step]) -> list[Step]:
     with tempfile.TemporaryDirectory(prefix="astronous-walkthrough-", ignore_cleanup_errors=True) as folder:
         home, port = Path(folder).resolve(), str(free_port())
         printed = _type(home, _script(home, port, steps))
-        shown = printed.replace(str(home), "/your/home").replace(port, _DEFAULT_PORT).split(f"{_MARK}\n")
+        shown = (
+            posix_paths(printed, home)
+            .replace(home.as_posix(), "/your/home")
+            .replace(port, _DEFAULT_PORT)
+            .split(f"{_MARK}\n")
+        )
     if len(shown) != len(steps) + 1:
         raise AssertionError(f"the page stopped after {len(shown) - 1} of {len(steps)} commands:\n{printed}")
     return [_answered(step, output) for step, output in zip(steps, shown, strict=False)]
@@ -77,7 +82,8 @@ def _split(block: str) -> list[Step]:
 
 
 def _script(home: Path, port: str, steps: list[Step]) -> str:
-    lines = [f'astronous() {{ "{sys.executable}" -P -m astronous.cli "$@"; }}', f"cd {home}"]
+    python = Path(sys.executable).as_posix()
+    lines = [f'astronous() {{ "{python}" -P -m astronous.cli "$@"; }}', f"cd {home.as_posix()}"]
     for step in steps:
         command = _ANSWER if step.command.startswith("astronous answer") else step.command
         # The page uses the default port; a factory of this computer may be using it.
@@ -91,35 +97,29 @@ def _script(home: Path, port: str, steps: list[Step]) -> str:
 
 def _type(home: Path, script: str) -> str:
     environment = {
-        "PATH": os.environ["PATH"],
-        "HOME": str(home),
+        **person_environment(home),
+        "HOME": home.as_posix(),
         "PYTHONPATH": str(_SOURCE),
         "LANG": "C.UTF-8",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        # The line ends that the installer of Git for Windows chose would add a warning to the page.
+        "GIT_CONFIG_NOSYSTEM": "1",
     }
-    environment["PYTHONDONTWRITEBYTECODE"] = "1"
-    shell = subprocess.Popen(
-        ["bash"],
-        env=environment,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        start_new_session=True,
+    shell = Group(
+        [bash()], env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
     )
     try:
-        return shell.communicate(script, timeout=_TIMEOUT_S)[0]
+        return _text(shell.communicate(script.encode(), timeout=_TIMEOUT_S)[0])
     except subprocess.TimeoutExpired as error:
-        raise AssertionError(
-            f"the page did not end in {_TIMEOUT_S:.0f} s; it printed:\n{error.output}"
-        ) from error
+        printed = _text(error.output or b"")
+        raise AssertionError(f"the page did not end in {_TIMEOUT_S:.0f} s; it printed:\n{printed}") from error
     finally:
-        _end_group(shell)
+        shell.end_now()
+        shell.wait()
 
 
-def _end_group(shell: subprocess.Popen[str]) -> None:
-    with suppress(ProcessLookupError):
-        os.killpg(shell.pid, signal.SIGKILL)
-    shell.wait()
+def _text(printed: bytes) -> str:
+    return printed.decode("utf-8", "replace").replace("\r\n", "\n")
 
 
 def _answered(step: Step, output: str) -> Step:
@@ -131,4 +131,4 @@ def _answered(step: Step, output: str) -> Step:
 
 if __name__ == "__main__":
     page = PAGE.read_text(encoding="utf-8")
-    PAGE.write_text(rewrite(page, run(read_steps(page))), encoding="utf-8")
+    PAGE.write_text(rewrite(page, run(read_steps(page))), encoding="utf-8", newline="\n")

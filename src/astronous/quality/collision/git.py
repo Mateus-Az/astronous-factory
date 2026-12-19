@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from astronous.common.errors import AdapterError
+from astronous.common.programs import run_captured
 
 # Inherited from a hook, these would point every command at the wrong repository; the last one resizes hunks.
 _PLACE_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_DIFF_OPTS")
@@ -50,14 +51,11 @@ class Git:
         """
         command = ["git", *_GLOBAL_OPTIONS, "-C", str(self.path), *arguments]
         try:
-            result = subprocess.run(
+            result = run_captured(
                 command,
-                input=stdin,
-                stdin=subprocess.DEVNULL if stdin is None else None,
-                capture_output=True,
-                timeout=self.timeout_seconds,
+                self.timeout_seconds,
+                stdin or b"",
                 env=self._environment() | dict(variables or {}),
-                check=False,
             )
         except subprocess.TimeoutExpired as error:
             raise AdapterError(

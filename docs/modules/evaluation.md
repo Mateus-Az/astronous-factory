@@ -134,6 +134,10 @@ implement the protocols `Agent` and `Judge`; `compare(pairs, case_count, rules)`
 - Checks run the code the agent wrote, with your user. Run untrusted agents inside a container or a virtual machine.
 - An agent that writes files which Python or a test tool loads on its own could fake a result; look at `changes`.
 - A campaign killed with `kill -9` cannot stop its agents; they end at their own limit.
+- On Windows Ctrl+C and Ctrl+Break stop a campaign and its agents. They are ended at once, without time to tidy up, and a
+  campaign ended from the task manager cannot stop its agents.
+- On Windows every command also receives the variables that system needs (`SYSTEMROOT`, `TEMP`, `PATHEXT` and alike), and
+  `HOME` in `pass_environment` brings `USERPROFILE`. A backslash in `--check` and `--setup` belongs to a path there.
 - The cost limit trusts `run_cost_limit`: an agent that spends more than that in one run can pass it.
 - Time is measured while other runs go on. Use `parallel: 1` when time matters.
 - Not tested with a real agent: the tests use scripted agents and small programs.

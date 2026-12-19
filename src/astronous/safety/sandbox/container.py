@@ -1,6 +1,5 @@
 """Runs a command in a container made from an image that is already on the machine."""
 
-import os
 import subprocess
 from collections.abc import Mapping
 from pathlib import Path
@@ -8,6 +7,7 @@ from pathlib import Path
 from astronous.safety.sandbox.bubblewrap import INSIDE, RELAY
 from astronous.safety.sandbox.errors import SandboxError
 from astronous.safety.sandbox.model import CONTROL, ISOLATION, SANDBOX_HOME, Launch, Plan, Protection, Stop
+from astronous.safety.sandbox.system import container_path, container_user_args
 
 CLIENT_VARIABLES = (
     "PATH",
@@ -16,6 +16,13 @@ CLIENT_VARIABLES = (
     "DBUS_SESSION_BUS_ADDRESS",
     "DOCKER_HOST",
     "CONTAINER_HOST",
+    "DOCKER_CONFIG",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "SYSTEMROOT",
+    "TEMP",
+    "TMP",
 )
 ANSWER_SECONDS = 30.0
 LATE_SECONDS = 60
@@ -26,8 +33,8 @@ class Container:
         self._program = program
         self._image = image
         self._client = {name: caller[name] for name in CLIENT_VARIABLES if name in caller}
-        self._is_podman = Path(program).name == "podman"
-        self.name = Path(program).name
+        self.name = Path(program).stem.lower()
+        self._is_podman = self.name == "podman"
         self.protections = ISOLATION | CONTROL | ({Protection.CRASH} if self._is_podman else frozenset())
 
     def launch(self, plan: Plan) -> Launch:
@@ -35,19 +42,28 @@ class Container:
         argv = [self._program, "run", "--rm", "--interactive", "--pull=never", f"--name={_name(plan)}"]
         argv += ["--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges"]
         # LIMIT: SELinux separation is off, because relabelling the files of the owner would be worse.
-        argv += ["--security-opt=label=disable", f"--user={os.getuid()}:{os.getgid()}", "--entrypoint="]
+        argv += ["--security-opt=label=disable", *container_user_args(self._is_podman), "--entrypoint="]
         if self._is_podman:
-            argv += ["--userns=keep-id", f"--timeout={int(limits.time) + LATE_SECONDS}"]
+            argv += [f"--timeout={int(limits.time) + LATE_SECONDS}"]
         argv += [f"--cpus={limits.cpu}", f"--memory={limits.memory}", f"--memory-swap={limits.memory}"]
         argv += [f"--pids-limit={limits.processes}", f"--shm-size={limits.temporary}", "--ulimit=core=0"]
         argv += [f"--ulimit=nofile={limits.open_files}", f"--ulimit=fsize={limits.disk}"]
-        argv += [f"--tmpfs={folder}:size={limits.temporary},mode=1777" for folder in ("/tmp", SANDBOX_HOME)]
-        argv += [_bind(mount.source, mount.target, mount.writable) for mount in plan.mounts]
+        argv += [
+            f"--tmpfs={folder}:size={limits.temporary},mode=1777"
+            for folder in ("/tmp", SANDBOX_HOME.as_posix())
+        ]
+        argv += [_bind(mount.source, container_path(mount.target), mount.writable) for mount in plan.mounts]
         command = plan.command
         if plan.gate:
-            argv += [_bind(RELAY, INSIDE / "relay.py", False), _bind(plan.gate, INSIDE / "gate", False)]
-            command = ("python3", "-I", "-S", str(INSIDE / "relay.py"), str(INSIDE / "gate"), *command)
-        argv += [f"--env-file={self._write_environment(plan)}", f"--workdir={plan.workspace}", self._image]
+            relay_inside = (INSIDE / "relay.py").as_posix()
+            gate_inside = (INSIDE / "gate").as_posix()
+            argv += [_bind(RELAY, relay_inside, False), _bind(plan.gate, gate_inside, False)]
+            command = ("python3", "-I", "-S", relay_inside, gate_inside, *command)
+        argv += [
+            f"--env-file={self._write_environment(plan)}",
+            f"--workdir={container_path(plan.workspace)}",
+            self._image,
+        ]
         return Launch((*argv, *command), self._client)
 
     def end(self, plan: Plan) -> Stop | None:
@@ -68,7 +84,7 @@ class Container:
 
     def _write_environment(self, plan: Plan) -> Path:
         """Pass variables in a private file: arguments are visible to every user of the machine."""
-        environment = {"HOME": str(SANDBOX_HOME), "TMPDIR": "/tmp", **plan.environment}
+        environment = {"HOME": SANDBOX_HOME.as_posix(), "TMPDIR": "/tmp", **plan.environment}
         environment.pop("PATH", None)
         broken = sorted(name for name, value in environment.items() if "\n" in value)
         if broken:
@@ -84,7 +100,7 @@ def _name(plan: Plan) -> str:
     return f"astronous-sandbox-{plan.run_id}"
 
 
-def _bind(source: Path, target: Path, writable: bool) -> str:
+def _bind(source: Path, target: str, writable: bool) -> str:
     if any(mark in f"{source}{target}" for mark in ',"\n'):
         raise SandboxError(
             f"a container cannot mount {target}: its path has a comma, a quote or a line break"

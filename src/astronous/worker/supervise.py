@@ -1,6 +1,5 @@
 """Watches one piece of work until it ends, and ends it when it is told to, is silent or takes too long."""
 
-import os
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
@@ -8,6 +7,7 @@ from dataclasses import dataclass, replace
 from astronous.adapters import Adapter, Cause, Handle, Observation, WindowReading
 from astronous.common.clock import Clock
 from astronous.common.errors import AstronousError
+from astronous.common.processes import close_wake, create_wake, signal_wake
 
 POLL_S = 2.0
 
@@ -24,8 +24,8 @@ class StopSignal:
         self._lock = threading.Lock()
         self._abandoned = False
         self.reason = ""
-        self.descriptor = os.eventfd(0, os.EFD_CLOEXEC)
-        """Can be read once a request came, so a wait for a process ends at once."""
+        self.descriptor = create_wake()
+        """Signaled once a request came, so a wait for a process ends at once."""
 
     def request(self, reason: str) -> None:
         if not self._event.is_set():
@@ -39,16 +39,17 @@ class StopSignal:
             self._announce()
 
     def close(self) -> None:
-        """Release the descriptor. Only the thread that runs the job calls it, as its last step."""
+        """Release the handle. Only the thread that runs the job calls it, as its last step."""
         with self._lock:
-            os.close(self.descriptor)
-            self.descriptor = -1
+            if self.descriptor >= 0:
+                close_wake(self.descriptor)
+                self.descriptor = -1
 
     def _announce(self) -> None:
         with self._lock:
             self._event.set()
             if self.descriptor >= 0:
-                os.eventfd_write(self.descriptor, 1)
+                signal_wake(self.descriptor)
 
     def is_set(self) -> bool:
         """Tell whether the work must end now.

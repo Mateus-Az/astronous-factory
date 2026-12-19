@@ -9,6 +9,9 @@ from pathlib import Path
 from typing import IO, TextIO
 
 from astronous.common.errors import AdapterError, ConfigError
+from astronous.common.files import UTF16_MARKS
+from astronous.common.paths import with_slashes
+from astronous.common.trees import long_form
 from astronous.safety.secrets_gate.gate import Gate
 from astronous.safety.secrets_gate.model import Finding, Report
 
@@ -22,8 +25,6 @@ hides the content of any file."""
 
 HISTORY_OPTIONS = ("-p", "--cc", *DIFF_OPTIONS, "--format=%x00%H")
 """`--cc` also shows what a merge commit adds by itself; Git leaves merges out by default."""
-
-UTF16_MARKS = (b"\xff\xfe", b"\xfe\xff")
 
 
 def check_diff(gate: Gate, worktree: Path, base_ref: str) -> Report:
@@ -63,6 +64,7 @@ def check_folder(gate: Gate, root: Path) -> Report:
 
 def check_log(gate: Gate, source: TextIO, label: str, clean_output: Path | None = None) -> Report:
     """Check a log line by line; with `clean_output`, also write a masked copy and leave the original alone."""
+    label = with_slashes(label)
     findings = gate.scan_name(label)
     masker = gate.masker()
     with _optional_atomic_writer(clean_output) as sink:
@@ -79,13 +81,17 @@ def check_log(gate: Gate, source: TextIO, label: str, clean_output: Path | None 
 
 def open_log(path: Path) -> TextIO:
     """Open a log so that bytes that are not UTF-8 survive a round trip."""
-    return path.open(encoding="utf-8", errors="surrogateescape", newline="")
+    with path.open("rb") as stream:
+        is_utf16 = stream.read(2).startswith(UTF16_MARKS)
+    # Windows PowerShell 5 writes UTF-16 when the output of a program goes to a file.
+    return path.open(encoding="utf-16" if is_utf16 else "utf-8", errors="surrogateescape", newline="")
 
 
 def _check_files(gate: Gate, root: Path, mode: str, names: Iterable[str]) -> Report:
     findings: list[Finding] = []
     too_big: list[str] = []
     checked = 0
+    root = long_form(root)
     for name in names:
         path = root / name
         try:

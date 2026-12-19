@@ -16,7 +16,8 @@ from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any, TypeVar
 
-from astronous.common.files import append_line, exclusive_lock, write_json
+from astronous.common.files import append_line, exclusive_lock, once_free, write_json
+from astronous.common.names import file_name, name_of
 from astronous.knowledge.messaging.model import Message, Receipt
 
 LOG = logging.getLogger(__name__)
@@ -33,23 +34,23 @@ class MessageStore:
         self._root = root
 
     def save(self, message: Message) -> None:
-        write_json(self._root / "inbox" / message.recipient / f"{message.id}.json", message.to_dict())
+        write_json(self._message_path(message.id, message.recipient), message.to_dict())
 
     def holds(self, message: Message) -> bool:
-        return (self._root / "inbox" / message.recipient / f"{message.id}.json").exists()
+        return self._message_path(message.id, message.recipient).exists()
 
     def inbox(self, recipient: str) -> list[Message]:
         """Return the messages of one inbox, oldest first. A missing inbox is an empty one."""
-        folder = self._root / "inbox" / recipient
+        folder = self._root / "inbox" / file_name(recipient)
         loaded = (self._load(path, Message.from_dict) for path in sorted(folder.glob("*.json")))
         return [message for message in loaded if message is not None]
 
     def recipients(self) -> list[str]:
-        return sorted(path.name for path in (self._root / "inbox").glob("*") if path.is_dir())
+        return sorted(name_of(path.name) for path in (self._root / "inbox").glob("*") if path.is_dir())
 
     def find(self, message_id: str, recipients: list[str]) -> Message | None:
         for recipient in recipients:
-            message = self._load(self._root / "inbox" / recipient / f"{message_id}.json", Message.from_dict)
+            message = self._load(self._message_path(message_id, recipient), Message.from_dict)
             if message is not None:
                 return message
         return None
@@ -59,8 +60,8 @@ class MessageStore:
         return found or Receipt()
 
     def receipts_of(self, message_id: str) -> dict[str, Receipt]:
-        folder = self._root / "receipts" / message_id
-        pairs = ((path.stem, self._load(path, _receipt_from)) for path in folder.glob("*.json"))
+        folder = self._root / "receipts" / file_name(message_id)
+        pairs = ((name_of(path.stem), self._load(path, _receipt_from)) for path in folder.glob("*.json"))
         return {name: receipt for name, receipt in pairs if receipt is not None}
 
     def save_receipt(self, message_id: str, recipient: str, receipt: Receipt) -> None:
@@ -68,7 +69,7 @@ class MessageStore:
 
     def locked(self, recipient: str) -> AbstractContextManager[None]:
         """Serialize read-then-write of one recipient's receipts; other recipients are not blocked."""
-        return exclusive_lock(self._root / "locks" / f"{recipient}.lock")
+        return exclusive_lock(self._root / "locks" / f"{file_name(recipient)}.lock")
 
     def message_locked(self, message_id: str) -> AbstractContextManager[None]:
         """Serialize cancel, confirm and delivery of one message, so a cancelled message is never delivered or confirmed.
@@ -80,13 +81,13 @@ class MessageStore:
 
     def inbox_locked(self, recipient: str) -> AbstractContextManager[None]:
         """Serialize the check-then-write of senders to one inbox, apart from the readers' lock."""
-        return exclusive_lock(self._root / "locks" / "inbox" / f"{recipient}.lock")
+        return exclusive_lock(self._root / "locks" / "inbox" / f"{file_name(recipient)}.lock")
 
     def cancelled_ids(self) -> set[str]:
-        return {path.stem for path in (self._root / "cancelled").glob("*.json")}
+        return {name_of(path.stem) for path in (self._root / "cancelled").glob("*.json")}
 
     def mark_cancelled(self, message_id: str, reason: str, at: float) -> None:
-        write_json(self._root / "cancelled" / f"{message_id}.json", {"reason": reason, "at": at})
+        write_json(self._root / "cancelled" / f"{file_name(message_id)}.json", {"reason": reason, "at": at})
 
     def record(self, event: str, message_id: str, recipient: str, at: float) -> None:
         """Append to the trail. The trail is evidence, not state: a failure here must not stop a message."""
@@ -96,13 +97,16 @@ class MessageStore:
         except OSError as error:
             LOG.warning("trail not written (%s); the %s of %s still happened", error, event, message_id)
 
+    def _message_path(self, message_id: str, recipient: str) -> Path:
+        return self._root / "inbox" / file_name(recipient) / f"{file_name(message_id)}.json"
+
     def _receipt_path(self, message_id: str, recipient: str) -> Path:
-        return self._root / "receipts" / message_id / f"{recipient}.json"
+        return self._root / "receipts" / file_name(message_id) / f"{file_name(recipient)}.json"
 
     def _load(self, path: Path, build: Callable[[Any], T]) -> T | None:
         """Return the built value, None when the file is gone, and quarantine a file that cannot be read."""
         try:
-            return build(json.loads(path.read_text(encoding="utf-8")))
+            return build(json.loads(once_free(lambda: path.read_text(encoding="utf-8"), "read", path)))
         except FileNotFoundError:
             return None
         except (ValueError, TypeError):
@@ -113,7 +117,7 @@ class MessageStore:
         target = self._root / "quarantine" / f"{path.parent.name}__{path.name}"
         target.parent.mkdir(parents=True, exist_ok=True)
         try:
-            path.replace(target)
+            once_free(lambda: path.replace(target), "move", path)
         except FileNotFoundError:
             return  # another reader quarantined it first
         LOG.warning("%s is corrupt; moved to %s", path.name, target)

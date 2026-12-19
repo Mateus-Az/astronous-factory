@@ -12,6 +12,7 @@ from threading import BoundedSemaphore
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
+from astronous.config.platform import ALLOW_REUSE_ADDRESS
 from astronous.interface.panel.routes import Request, Response, refuse
 from astronous.interface.panel.sessions import Session
 
@@ -61,6 +62,7 @@ def load_files(folder: Path = WEB) -> dict[str, Response]:
 
 
 class Server(ThreadingHTTPServer):
+    allow_reuse_address = ALLOW_REUSE_ADDRESS
     daemon_threads = True
     block_on_close = False
     request_queue_size = 64

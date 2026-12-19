@@ -5,6 +5,7 @@ import os
 import re
 import tempfile
 from collections.abc import Collection
+from contextlib import suppress
 from pathlib import Path
 from typing import BinaryIO
 
@@ -18,10 +19,12 @@ _CHUNK = 1024 * 1024
 class BlobStore:
     def __init__(self, folder: Path) -> None:
         self._folder = folder
+        self._left: set[str] = set()
+        """What Windows did not delete because somebody read it. The next `remove` tries again."""
         folder.mkdir(parents=True, exist_ok=True)
 
     def has(self, sha256: str) -> bool:
-        return self._path(sha256).exists()
+        return self._path(sha256).exists() and sha256 not in self._left
 
     def save(self, sha256: str, stream: BinaryIO, size: int) -> bool:
         """Store `size` bytes of a stream; True when the content is new. Always reads the stream to the end.
@@ -39,9 +42,12 @@ class BlobStore:
                 found = _copy(stream, target, size)
             if found != sha256:
                 raise invalid(f"the content has the hash {found}", "Send the file again")
-            is_new = not path.exists()
+            if path.exists():
+                # The same name has the same content, and Windows does not replace a file that somebody reads.
+                self._left.discard(sha256)
+                return False
             Path(temporary).replace(path)
-            return is_new
+            return True
         except OSError as error:
             raise StorageError(f"evidence cannot be stored: {error}") from error
         finally:
@@ -59,8 +65,15 @@ class BlobStore:
         return path
 
     def remove(self, hashes: Collection[str]) -> None:
-        for sha256 in hashes:
-            self._path(sha256).unlink(missing_ok=True)
+        """Delete what is stored under these hashes. A file that somebody reads does not keep the others.
+
+        LIMIT: what is still open is forgotten when the coordinator ends; sweep the folder when that fills a disk.
+        """
+        self._left.update(hashes)
+        for sha256 in tuple(self._left):
+            with suppress(PermissionError):
+                self._path(sha256).unlink(missing_ok=True)
+                self._left.discard(sha256)
 
     def _path(self, sha256: str) -> Path:
         if not _HASH.fullmatch(sha256):

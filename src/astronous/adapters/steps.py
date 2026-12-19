@@ -1,7 +1,7 @@
 """Runs the steps of a command job in order, in one process group, and writes down each result.
 
-It runs alone, as `python -I steps.py <folder>`, so that the steps go on when the worker restarts. For that reason it uses
-only the standard library. `plan.json` lists commands that are already complete; the results go to `results.jsonl`.
+It runs alone, as `python -I steps.py <folder>`, so that the steps go on when the worker restarts. Besides the
+standard library it loads only `common`. `plan.json` lists commands that are already complete; the results go to `results.jsonl`.
 """
 
 import json
@@ -11,6 +11,12 @@ import sys
 import time
 from pathlib import Path
 from typing import Any
+
+if __name__ == "__main__":
+    # `-I` leaves only the standard library in reach. This installation goes last, so it hides nothing.
+    sys.path.append(str(Path(__file__).resolve().parents[2]))
+
+from astronous.common.commands import startable
 
 PLAN = "plan.json"
 RESULTS = "results.jsonl"
@@ -41,10 +47,12 @@ def _skip() -> dict[str, Any]:
 def _run(command: list[str]) -> dict[str, Any]:
     start, began = _output_size(), time.monotonic()
     try:
-        exit_code = subprocess.run(command, stdin=subprocess.DEVNULL, stderr=subprocess.STDOUT).returncode
+        found = startable(command, Path.cwd())
+        exit_code = subprocess.run(found, stdin=subprocess.DEVNULL, stderr=subprocess.STDOUT).returncode
         status = "passed" if exit_code == 0 else "failed"
     except OSError as error:
-        print(f"could not start {command[0]}: {error}", flush=True)
+        sys.stdout.buffer.write(f"could not start {command[0]}: {error}\n".encode("utf-8", "replace"))
+        sys.stdout.flush()
         exit_code, status = None, "launch"
     duration = round(time.monotonic() - began, 3)
     return {

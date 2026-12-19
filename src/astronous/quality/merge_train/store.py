@@ -1,9 +1,11 @@
 """Batches and the ledger of finished branches, on disk. Only live batches are read on every cycle."""
 
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import asdict, replace
 from pathlib import Path
+from typing import TypeVar
 
 from astronous.common.clock import Clock
 from astronous.common.errors import StateError
@@ -11,6 +13,10 @@ from astronous.common.files import exclusive_lock, read_json, write_json
 from astronous.common.locks import try_lock
 from astronous.quality.merge_train.errors import MergeTrainError
 from astronous.quality.merge_train.model import Batch, LedgerEntry
+
+_Result = TypeVar("_Result")
+_BUSY_TRIES = 20
+_BUSY_PAUSE_S = 0.05
 
 
 class Store:
@@ -65,7 +71,7 @@ class Store:
 
     def save(self, batch: Batch) -> Batch:
         stamped = replace(batch, updated_at=self._clock())
-        write_json(self._path("live", batch.number), stamped.to_dict())
+        _patiently(lambda: write_json(self._path("live", batch.number), stamped.to_dict()))
         return stamped
 
     def close(self, batch: Batch, outcomes: dict[str, LedgerEntry]) -> Batch:
@@ -76,15 +82,15 @@ class Store:
         stamped = replace(batch, updated_at=self._clock())
         if outcomes:
             entries = {name: asdict(entry) for name, entry in (self.ledger() | outcomes).items()}
-            write_json(self._directory / "ledger.json", entries)
-        write_json(self._path("closed", batch.number), stamped.to_dict())
+            _patiently(lambda: write_json(self._directory / "ledger.json", entries))
+        _patiently(lambda: write_json(self._path("closed", batch.number), stamped.to_dict()))
         return stamped
 
     def forget_live(self, number: int) -> None:
-        self._path("live", number).unlink(missing_ok=True)
+        _patiently(lambda: self._path("live", number).unlink(missing_ok=True))
 
     def ledger(self) -> dict[str, LedgerEntry]:
-        stored = read_json(self._directory / "ledger.json", {})
+        stored = _patiently(lambda: read_json(self._directory / "ledger.json", {}))
         try:
             return {name: LedgerEntry.from_dict(entry) for name, entry in stored.items()}
         except (KeyError, TypeError, ValueError) as error:
@@ -101,9 +107,19 @@ class Store:
     def _find(self, place: str, number: int) -> Batch | None:
         """Read a batch, or return None when its file is not there: another process may close it at any time."""
         path = self._path(place, number)
-        data = read_json(path)
+        data = _patiently(lambda: read_json(path))
         if data is None and not path.exists():
             return None
         if not isinstance(data, dict):
             raise StateError(f"{path} does not hold a batch; restore it or remove it")
         return Batch.from_dict(data)
+
+
+def _patiently(action: Callable[[], _Result]) -> _Result:
+    """Try again for a second: Windows refuses to replace, read or delete a file while another lane uses it."""
+    for _ in range(_BUSY_TRIES):
+        try:
+            return action()
+        except PermissionError:
+            time.sleep(_BUSY_PAUSE_S)
+    return action()

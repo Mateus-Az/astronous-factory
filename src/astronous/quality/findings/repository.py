@@ -7,6 +7,7 @@ import tempfile
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 
+from astronous.common.programs import run_captured
 from astronous.quality.findings.errors import FindingError
 from astronous.quality.findings.model import Change
 
@@ -92,11 +93,9 @@ def _git(repository: Path, *arguments: str, environ: Mapping[str, str] | None = 
     # Inherited GIT_* variables would point Git at another repository.
     clean = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
     try:
-        done = subprocess.run(
+        done = run_captured(
             command,
-            capture_output=True,
-            check=False,
-            timeout=_TIMEOUT_S,
+            _TIMEOUT_S,
             env=clean | {"GIT_LFS_SKIP_SMUDGE": "1", "GIT_TERMINAL_PROMPT": "0"} | dict(environ or {}),
         )
     except (OSError, subprocess.TimeoutExpired) as error:

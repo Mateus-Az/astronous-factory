@@ -1,7 +1,7 @@
 """One request from `astronous submit` to the target branch, with every shipped example and the real parts in one process.
 
-Only the world outside is replaced: the agent is a script, the gates run `test` and `cp`, and the project is a small
-local repository. `tests/e2e` plays more scenes with separate processes.
+Only the world outside is replaced: the agent and the gates are small Python programs, and the project is a
+small local repository. `tests/e2e` plays more scenes with separate processes.
 """
 
 import contextlib
@@ -44,6 +44,15 @@ else:
     answer = {{"verdict": "APPROVE", "summary": "read", "findings": [], "reviewed_sha": git("rev-parse", "HEAD")}}
 pathlib.Path(os.environ["ASTRONOUS_OUTPUT"]).write_text(json.dumps(answer))
 print(json.dumps({{"type": "result"}}))
+"""
+GATE = """
+import pathlib, shutil, sys
+
+if not pathlib.Path("result.txt").stat().st_size:
+    sys.exit("result.txt is empty")
+for kept in map(pathlib.Path, sys.argv[1:]):
+    kept.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile("result.txt", kept)
 """
 
 
@@ -106,6 +115,8 @@ class ExampleJourneyTest(CommandTest):
             configuration.setdefault("factory", {})["listen"] = f"127.0.0.1:{probe.getsockname()[1]}"
         agent = root / "agent.py"
         agent.write_text(AGENT)
+        gate_program = root / "gate.py"
+        gate_program.write_text(GATE)
         for adapter in configuration["adapters"].values():
             by_file = ["{input_file}"] if adapter.get("input") == "file" else []
             adapter["start"] = [sys.executable, str(agent), *by_file]
@@ -116,14 +127,8 @@ class ExampleJourneyTest(CommandTest):
         gates = configuration["gates"]
         for gate in gates.values():
             pattern = gate.get("files", "").replace("*", "all")
-            gate["steps"] = {
-                "found": ["test", "-s", "result.txt"],
-                **(
-                    {"kept": ["sh", "-c", 'mkdir -p "${1%/*}" && cp result.txt "$1"', "sh", pattern]}
-                    if pattern
-                    else {}
-                ),
-            }
+            check = [sys.executable, str(gate_program)]
+            gate["steps"] = {"found": check, **({"kept": [*check, pattern]} if pattern else {})}
         project = next(iter(configuration["projects"].values()))
         project["repository"] = str(remote)
         return remote, set(gates[project["gates"]["evidence"]]["variants"])

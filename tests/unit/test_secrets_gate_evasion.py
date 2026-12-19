@@ -4,6 +4,7 @@ import io
 import json
 import os
 import subprocess
+import sys
 import threading
 import unittest
 from datetime import timedelta
@@ -204,9 +205,14 @@ class BranchTest(RepositoryTestCase):
         with mock.patch.dict(os.environ, {"GIT_DIR": str(other / ".git")}):
             self.assert_found(repo, {("a.py", 1, "github-token")})
 
+    @unittest.skipIf(sys.platform == "win32", "reason: Windows paths cannot contain quotes or tabs")
     def test_a_path_that_git_quotes_is_read(self) -> None:
         repo = self.commit({'odd "name"\t/.env': b"A=1\n"})
         self.assert_found(repo, {('odd "name"\t/.env', 0, "sensitive-file")})
+
+    def test_a_non_ascii_path_that_git_quotes_is_read(self) -> None:
+        repo = self.commit({"café/.env": b"A=1\n"})
+        self.assert_found(repo, {("café/.env", 0, "sensitive-file")})
 
     def test_what_a_merge_commit_adds_by_itself_is_found(self) -> None:
         repo = self.commit({"a.txt": b"one\ntwo\n"})
@@ -230,6 +236,7 @@ class BranchTest(RepositoryTestCase):
         self.assert_found(repo, {("a.txt", 2, "github-token")})
         self.assertEqual({("a.txt", 2, "github-token")}, found(check_repo(self.gate(), repo)))
 
+    @unittest.skipIf(sys.platform == "win32", "reason: Windows filenames are always Unicode")
     def test_a_tracked_file_whose_name_is_not_utf8_is_scanned(self) -> None:
         repo = self.commit({os.fsdecode(b"caf\xe9.py"): f'key = "{GITHUB_TOKEN}"\n'.encode()})
         self.assertEqual(1, len(check_repo(self.gate(), repo).findings))
@@ -244,7 +251,10 @@ class FolderTest(TemporaryDirectoryTestCase):
         with self.assertRaises(ConfigError):
             check_folder(self.gate(), self.root / "mistyped")
 
-    @unittest.skipIf(os.geteuid() == 0, "the administrator reads every file")
+    @unittest.skipIf(  # reason: POSIX chmod semantics only; Windows ACLs are tested below
+        sys.platform == "win32" or os.geteuid() == 0,
+        "POSIX chmod semantics only; the administrator reads every file",
+    )
     def test_what_cannot_be_read_is_an_error_not_a_clean_scan(self) -> None:
         folder = self.root / "state"
         (folder / "closed").mkdir(parents=True)
@@ -259,6 +269,28 @@ class FolderTest(TemporaryDirectoryTestCase):
                 finally:
                     path.chmod(mode)
 
+    @unittest.skipUnless(sys.platform == "win32", "reason: Windows ACL permission check")
+    def test_unreadable_path_raises_adapter_error_on_windows(self) -> None:
+        folder = self.root / "state"
+        (folder / "closed").mkdir(parents=True)
+        (folder / "a.txt").write_text("x\n", encoding="utf-8")
+        for path in (folder / "a.txt", folder / "closed"):
+            with self.subTest(path=path.name):
+                subprocess.run(
+                    ["icacls", str(path), "/deny", "*S-1-1-0:(RD)"],
+                    check=True,
+                    capture_output=True,
+                )
+                try:
+                    with self.assertRaisesRegex(AdapterError, path.name):
+                        check_folder(self.gate(), folder)
+                finally:
+                    subprocess.run(
+                        ["icacls", str(path), "/reset"],
+                        check=True,
+                        capture_output=True,
+                    )
+
     def test_a_file_over_the_limit_is_named_in_the_report(self) -> None:
         folder = self.root / "state"
         folder.mkdir()
@@ -267,6 +299,7 @@ class FolderTest(TemporaryDirectoryTestCase):
         self.assertEqual(("big.txt",), report.files_too_big)
         self.assertEqual(1, report.to_dict()["summary"]["files_too_big"])
 
+    @unittest.skipIf(sys.platform == "win32", "reason: Windows filenames are always Unicode")
     def test_a_file_name_that_is_not_utf8_does_not_break_the_report(self) -> None:
         folder = self.root / "state"
         folder.mkdir()

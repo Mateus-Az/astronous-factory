@@ -5,6 +5,7 @@ from __future__ import annotations
 import posixpath
 from collections.abc import Sequence
 
+from astronous.safety.guard import windows
 from astronous.safety.guard.options import Arguments, OptionSyntax, split_arguments
 
 _REMOVERS = {
@@ -46,11 +47,14 @@ _FOLDER_ENDINGS = ("/", "/.", "/..")
 
 
 def is_remover(name: str) -> bool:
-    return name in _REMOVERS
+    return name in _REMOVERS or name in ("remove-item", "ri", "rd", "del", "erase")
 
 
 def removed_paths(name: str, args: Sequence[str]) -> list[str]:
     """Return what the command takes away from its place; `mv` removes its sources."""
+    win_targets = windows.removed_paths(name, args)
+    if win_targets is not None:
+        return win_targets
     if name in _REMOVERS:
         return list(split_arguments(args, _REMOVERS[name]).operands)
     if name == "mv":
@@ -64,6 +68,9 @@ def written_paths(name: str, args: Sequence[str]) -> list[str]:
     LIMIT: a copy onto a folder is recognized by its spelling (`.`, a final `/`, several sources, `-t`); a plain name is
     taken as the file itself, because whether it is a folder is not in the text.
     """
+    win_targets = windows.written_paths(name, args)
+    if win_targets:
+        return win_targets
     if name == "dd":
         return [arg.removeprefix("of=") for arg in args if arg.startswith("of=")]
     if name in _WRITERS:

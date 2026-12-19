@@ -11,7 +11,7 @@ from astronous.knowledge.lessons.text import clean, stable_slug
 _MAX_FILES = 6
 _MAX_RULE = 240
 _TELLING = re.compile(r"error|fail|assert|exception|expected|panic", re.IGNORECASE)
-_CHANGES_EACH_TIME = re.compile(r"0x[0-9a-f]+|\d+|/\S+/")
+_CHANGES_EACH_TIME = re.compile(r"0x[0-9a-f]+|\d+|(?:\b[A-Za-z]:)?/\S+/")
 """Numbers, addresses and folders, which differ between two runs of one failure."""
 _ID_CHARS = 60
 
@@ -24,7 +24,7 @@ def from_check(job: str, key: str, reason: str, files: Sequence[str]) -> list[di
     if not line:
         return []
     named = [file for file in files if any(file.endswith(found) for found in find_paths(printed))]
-    cause = " ".join(_CHANGES_EACH_TIME.sub(" ", line).split())
+    cause = " ".join(_CHANGES_EACH_TIME.sub(" ", line.replace("\\", "/")).split())
     return _with_scope(
         key,
         named or files,

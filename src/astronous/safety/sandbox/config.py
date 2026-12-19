@@ -14,6 +14,7 @@ from astronous.common.errors import ConfigError
 from astronous.common.files import read_yaml
 from astronous.safety.sandbox.hosts import parse_host
 from astronous.safety.sandbox.model import Level, Limits, Role
+from astronous.safety.sandbox.system import backend_problem
 
 BUNDLED_CONFIG = Path(__file__).with_name("defaults.yaml")
 BACKENDS = ("bubblewrap", "container", "plain")
@@ -52,6 +53,11 @@ def load_config(user_file: Path | None = None, home: Path | None = None) -> Conf
     settings = dict(read_yaml(BUNDLED_CONFIG))
     user = (read_yaml(user_file) if user_file else None) or {}
     _known(user, settings, "the settings")
+    if "backends" in user:
+        for name in _texts(user["backends"], "backends"):
+            problem = backend_problem(name)
+            if problem:
+                raise ConfigError(f"sandbox: {problem}")
     return _parse(_merge(settings, user), home or Path.home())
 
 
@@ -152,6 +158,6 @@ def _texts(value: Any, name: str) -> tuple[str, ...]:
 
 def _paths(value: Any, name: str, home: Path) -> tuple[Path, ...]:
     paths = tuple(home / item[2:] if item.startswith("~/") else Path(item) for item in _texts(value, name))
-    if any(not path.is_absolute() for path in paths):
+    if any(not path.root for path in paths):
         raise ConfigError(f"sandbox: {name} must hold absolute paths, or paths that start with ~/")
     return paths

@@ -121,6 +121,7 @@ class Launch:
 
     argv: tuple[str, ...]
     environment: Mapping[str, str]
+    job_limits: Limits | None = None
 
 
 class Backend(Protocol):

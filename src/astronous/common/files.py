@@ -1,17 +1,26 @@
 """Atomic and locked file access for state that must survive a crash."""
 
+import codecs
 import json
 import os
 import tempfile
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 import yaml
 
+from astronous.common.access import held_by_another
 from astronous.common.errors import ConfigError, StateError
 from astronous.common.locks import lock
+
+_HELD_S = 2.0
+"""How long to wait for another program to close a file; a scanner or a reader holds it for milliseconds."""
+_LONGEST_PAUSE_S = 0.02
+UTF16_MARKS = (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
+_Result = TypeVar("_Result")
 
 
 class _UniqueKeyLoader(yaml.SafeLoader):
@@ -32,15 +41,19 @@ class _UniqueKeyLoader(yaml.SafeLoader):
 
 
 def write_text(path: Path, text: str) -> None:
-    """Replace a file in one step: readers see the old content or the new, never half of it."""
+    """Replace a file in one step: readers see the old content or the new, never half of it.
+
+    Raises:
+        PermissionError: Another program kept the file open, on Windows, or the folder does not allow the change.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as stream:
             stream.write(text)
             stream.flush()
             os.fsync(stream.fileno())
-        Path(temporary).replace(path)
+        once_free(lambda: Path(temporary).replace(path), "replace", path)
     except BaseException:
         Path(temporary).unlink(missing_ok=True)
         raise
@@ -61,9 +74,8 @@ def read_json(path: Path, default: Any = None) -> Any:
         StateError: The file exists and is not valid JSON. Corrupt state is never read as empty.
     """
     try:
-        return json.loads(
-            path.read_text(encoding="utf-8"), parse_constant=_no_constant, object_pairs_hook=_unique_object
-        )
+        text = once_free(lambda: path.read_text(encoding="utf-8"), "read", path)
+        return json.loads(text, parse_constant=_no_constant, object_pairs_hook=_unique_object)
     except FileNotFoundError:
         return default
     except (ValueError, RecursionError) as error:
@@ -75,13 +87,46 @@ def read_json(path: Path, default: Any = None) -> Any:
 def read_yaml(path: Path, default: Any = None) -> Any:
     """Return the parsed configuration, or `default` when the file does not exist."""
     try:
-        return yaml.load(path.read_text(encoding="utf-8"), _UniqueKeyLoader)  # noqa: S506 - a SafeLoader
+        text = once_free(lambda: path.read_text(encoding="utf-8"), "read", path)
+        return yaml.load(text, _UniqueKeyLoader)  # noqa: S506 - a SafeLoader
     except FileNotFoundError:
         return default
     except (yaml.YAMLError, ValueError, RecursionError) as error:
         raise ConfigError(f"{path} is not valid YAML: {error}") from error
     except OSError as error:
         raise ConfigError(f"{path} could not be read: {error}") from error
+
+
+def once_free(action: Callable[[], _Result], verb: str, path: Path) -> _Result:
+    """Act on a file, again for a moment while another program holds it open: Windows then reads and replaces nothing.
+
+    Args:
+        verb: What `action` does to `path`, for the message.
+
+    Raises:
+        PermissionError: It was still refused at the end.
+    """
+    deadline, pause = time.monotonic() + _HELD_S, 0.001
+    while True:
+        try:
+            return action()
+        except OSError as error:
+            if not held_by_another(error):
+                raise
+            if time.monotonic() >= deadline:
+                reason = f"cannot {verb} {path}: another program holds it open, or it is not allowed"
+                raise PermissionError(error.errno, reason, str(path)) from error
+        time.sleep(pause)
+        pause = min(pause * 2, _LONGEST_PAUSE_S)
+
+
+def decode_written(content: bytes, errors: str = "strict") -> str:
+    """Read a text that a person or a shell wrote. Windows PowerShell 5 writes UTF-16, and Notepad may put a mark first.
+
+    Raises:
+        UnicodeDecodeError: It is neither UTF-8 nor marked as UTF-16.
+    """
+    return content.decode("utf-16" if content.startswith(UTF16_MARKS) else "utf-8-sig", errors)
 
 
 def _no_constant(token: str) -> Any:

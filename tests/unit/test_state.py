@@ -6,6 +6,7 @@ import json
 import os
 import random
 import subprocess
+import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -324,8 +325,11 @@ class ExecutionTest(unittest.TestCase):
         self.assertFalse(is_process_alive(f"{os.getpid()}:1"))
 
     def test_ended_process_that_nobody_collected_counts_as_dead(self) -> None:
-        with subprocess.Popen(["true"]) as process:
-            os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT)
+        with subprocess.Popen([sys.executable, "-c", ""]) as process:
+            if sys.platform == "win32":
+                process.wait(5)
+            else:
+                os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT)
             with self.assertRaisesRegex(StateError, "not running"):
                 process_handle(process.pid)
 

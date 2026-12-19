@@ -94,7 +94,10 @@ checked when it loads, and one that could merge without a person's approval is r
 
 ## Quick start
 
-Requires Python 3.11 or newer and Git.
+Requires Python 3.11 or newer and Git (Git for Windows on Windows). The factory runs on Linux and
+natively on Windows; [Platforms](docs/PLATFORMS.md) says what was proved on each.
+
+Linux:
 
 ```sh
 git clone https://github.com/Mateus-Az/astronous-factory.git
@@ -103,6 +106,20 @@ python3 -m venv .venv && . .venv/bin/activate
 python3 -m pip install -e .
 
 astronous init                   # writes ~/.astronous/astronous.yaml and its secrets
+astronous doctor                 # checks Python, Git, agent programs and folders
+astronous validate               # lists every problem with its line and how to fix it
+```
+
+Windows (PowerShell):
+
+```powershell
+git clone https://github.com/Mateus-Az/astronous-factory.git
+Set-Location astronous-factory
+python -m venv .venv; .\.venv\Scripts\Activate.ps1
+python -m pip install -e .
+
+astronous init                   # writes %USERPROFILE%\.astronous\astronous.yaml and its secrets
+astronous doctor                 # checks Python, Git, agent programs (.cmd included) and folders
 astronous validate               # lists every problem with its line and how to fix it
 ```
 

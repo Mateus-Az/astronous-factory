@@ -1,5 +1,6 @@
 """Loading of `astronous.yaml`: what is completed, and what is refused with file, line, path, defect and fix."""
 
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,6 +9,7 @@ from astronous.common.errors import ConfigError
 from astronous.config import Configuration, load, load_factory
 from astronous.config.model import PoolMachine
 from tests.unit.test_cli_home import make_home
+from tests.unit.test_common_access import let_everyone_read
 
 THREE_PROJECTS = """\
 version: 1
@@ -236,9 +238,15 @@ REFUSALS = (
     (
         "timeout: 45m}",
         "timeout: 45m, unavailable: [0]}",
-        "gates.site-full.unavailable: must be a list of exit codes from 1 to 255, such as [2, 75], not [0]",
+        "gates.site-full.unavailable: must be a list of exit codes from 1 up, such as [2, 75], not [0]",
+    ),
+    (
+        "timeout: 45m}",
+        "timeout: 45m, unavailable: [4294967296]}",
+        "gates.site-full.unavailable: must be a list of exit codes from 1 up",
     ),
     ("timeout: 45m}", "timeout: 45m, ran: ../ran.txt}", "gates.site-full.ran: must be a path inside"),
+    ("timeout: 45m}", "timeout: 45m, ran: 'C:\\ran.txt'}", "gates.site-full.ran: must be a path inside"),
     (
         "timeout: 45m}",
         "timeout: 45m, pool: {gpu-a: {}}}",
@@ -480,16 +488,22 @@ class RefusalTest(ConfigurationTest):
             found, ["astronous.yaml:19: looks like a secret; keep it in a file and write its path here"]
         )
 
-    def test_secret_file_readable_by_others_or_missing_is_refused(self) -> None:
+    def test_secret_file_readable_by_others_is_refused(self) -> None:
         path = make_home(self.home, THREE_PROJECTS)
-        (self.home / "secrets" / "worker").chmod(0o644)
+        let_everyone_read(self.home / "secrets" / "worker")
         (self.home / "secrets" / "operator").unlink()
         with self.assertRaises(ConfigError) as caught:
             load(path)
         message = str(caught.exception)
         self.assertIn("factory.secrets.worker: ", message)
-        self.assertIn("run: chmod 600", message)
+        self.assertIn("run: icacls " if sys.platform == "win32" else "run: chmod 600", message)
         self.assertIn("`astronous init` creates it", message)
+
+    def test_missing_secret_file_is_refused(self) -> None:
+        path = make_home(self.home, THREE_PROJECTS)
+        (self.home / "secrets" / "operator").unlink()
+        with self.assertRaisesRegex(ConfigError, "factory.secrets.operator: .*`astronous init` creates it"):
+            load(path)
 
     def test_module_settings_in_two_places_are_refused(self) -> None:
         (self.home / "config").mkdir()

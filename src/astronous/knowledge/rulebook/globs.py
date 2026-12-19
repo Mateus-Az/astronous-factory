@@ -7,6 +7,8 @@ import re
 from collections.abc import Callable, Sequence
 from functools import lru_cache
 
+from astronous.common.paths import with_slashes
+
 _MAX_LENGTH = 300
 _MAX_DOUBLE_STARS = 3
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
@@ -29,7 +31,7 @@ def check_pattern(pattern: str) -> str:
 
 def matches(pattern: str, path: str) -> bool:
     """Tell whether a file of the project fits the pattern."""
-    return _compile(pattern).fullmatch(path) is not None
+    return _compile(pattern).fullmatch(with_slashes(path)) is not None
 
 
 def depth(pattern: str) -> int:
@@ -45,7 +47,7 @@ def overlaps(pattern: str, area: str) -> bool:
 
 def covers(pattern: str, area: str) -> bool:
     """Tell whether every file of `area` surely fits the pattern. A last name with a dot is taken as a file."""
-    plain = area.removeprefix("./")
+    plain = with_slashes(area).removeprefix("./")
     is_file = "*" not in plain and "." in plain.rpartition("/")[2]
     parts = plain.split("/") if is_file else _parts(area)
     deep = "/".join([_ANYTHING] * 3)
@@ -55,7 +57,7 @@ def covers(pattern: str, area: str) -> bool:
 
 @lru_cache(maxsize=16384)
 def _parts(pattern: str) -> tuple[str, ...]:
-    plain = pattern.removeprefix("./")
+    plain = with_slashes(pattern).removeprefix("./")
     if plain.endswith("/"):
         plain += "**"
     elif "*" not in plain and "?" not in plain:

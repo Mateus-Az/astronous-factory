@@ -9,13 +9,16 @@ import logging
 import os
 import shutil
 import socket
+import time
 from collections.abc import Callable, Collection, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import BoundedSemaphore
 from typing import Any, BinaryIO, cast
 from urllib.parse import parse_qsl, urlsplit
 
+from astronous.config.platform import ALLOW_REUSE_ADDRESS
 from astronous.coordinator.api import Api, Call, Reply, Role, refuse
 from astronous.coordinator.blobs import MAX_BYTES
 from astronous.coordinator.errors import RefusalError, invalid
@@ -24,6 +27,8 @@ _log = logging.getLogger(__name__)
 MAX_BODY = 4 * 1024 * 1024
 MAX_CONNECTIONS = 512
 IDLE_CONNECTION_S = 120.0
+_LAST_BYTES_S = 1.0
+"""How long a refused caller may go on sending before its connection is closed."""
 
 
 @dataclass(frozen=True)
@@ -41,6 +46,7 @@ class Server(ThreadingHTTPServer):
     # Closing must not wait for a worker that keeps its connection open.
     block_on_close = False
     request_queue_size = 128
+    allow_reuse_address = ALLOW_REUSE_ADDRESS
 
     def __init__(self, address: tuple[str, int], api: Api, door: Door) -> None:
         self.api = api
@@ -86,8 +92,10 @@ class _Handler(BaseHTTPRequestHandler):
         except RefusalError as error:
             # What the caller still sends is not read, so the connection cannot be used again.
             self.close_connection = True
-            reply = refuse(error)
-        self._send(reply)
+            self._send(refuse(error))
+            self._read_away()
+        else:
+            self._send(reply)
 
     def _route(self) -> Reply:
         parts = urlsplit(self.path)
@@ -107,6 +115,20 @@ class _Handler(BaseHTTPRequestHandler):
             )
         self._require_size(size, MAX_BODY)
         return self.server.api.handle(Call(self.command, path, role, query, self._read_body(size)))
+
+    def _read_away(self) -> None:
+        """Take what the caller still sends: a connection closed on unread bytes can lose the answer on its way."""
+        left = min(self._stated_size(), MAX_BODY)
+        self.connection.settimeout(_LAST_BYTES_S)
+        deadline = time.monotonic() + _LAST_BYTES_S
+        with suppress(OSError):
+            self.connection.shutdown(socket.SHUT_WR)
+            while left > 0 and time.monotonic() < deadline and (chunk := self.rfile.read1(min(left, 65536))):
+                left -= len(chunk)
+
+    def _stated_size(self) -> int:
+        text = self.headers.get("Content-Length", "0")
+        return int(text) if text.isascii() and text.isdigit() else 0
 
     def _require_direct_call(self) -> None:
         """Refuse a web page: a browser adds `Origin`, and a rebound name shows in `Host`."""

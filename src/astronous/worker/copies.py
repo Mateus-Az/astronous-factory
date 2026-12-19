@@ -14,6 +14,7 @@ from typing import Any
 
 from astronous.common.errors import AstronousError
 from astronous.common.files import read_json, write_json
+from astronous.execution.system import link_folder
 from astronous.execution.workspaces import (
     LeaseError,
     Pool,
@@ -171,7 +172,7 @@ def plain_copy(project: str, tree: Path) -> Path:
 def _link(place: Path, target: Path) -> None:
     place.unlink(missing_ok=True)
     place.parent.mkdir(parents=True, exist_ok=True)
-    place.symlink_to(target.absolute(), target_is_directory=True)
+    link_folder(place, target.absolute())
 
 
 def _require_template(pool: Pool, project: Project, base: str, wait: Callable[[float], bool]) -> None:

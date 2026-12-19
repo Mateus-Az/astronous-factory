@@ -4,6 +4,7 @@ import fnmatch
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
+from astronous.common.paths import with_slashes
 from astronous.planning.context_pack.model import Lesson, Message, Neighbor, Task
 from astronous.planning.context_pack.text import fold
 
@@ -25,7 +26,7 @@ class RelatedNeighbor:
 
 def paths_overlap(first: str, second: str) -> bool:
     """True when two paths are equal or one is a directory that contains the other."""
-    a, b = first.rstrip("/"), second.rstrip("/")
+    a, b = with_slashes(first).rstrip("/"), with_slashes(second).rstrip("/")
     return a == b or a.startswith(b + "/") or b.startswith(a + "/")
 
 
@@ -98,8 +99,9 @@ def _overlaps_any(path: str, others: Iterable[str]) -> bool:
 
 def _matches(candidate: str, pattern: str) -> bool:
     """Compare a file or an area with the scope of a lesson; either side may be a pattern or a folder."""
+    candidate, pattern = with_slashes(candidate), with_slashes(pattern)
     return (
-        fnmatch.fnmatch(candidate, pattern)
-        or fnmatch.fnmatch(pattern, candidate)
+        fnmatch.fnmatchcase(candidate, pattern)
+        or fnmatch.fnmatchcase(pattern, candidate)
         or paths_overlap(candidate.rstrip("/*"), pattern.rstrip("/*"))
     )

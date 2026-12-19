@@ -2,6 +2,8 @@
 
 import sys
 
+from astronous.common.console import prepare_console
 from astronous.routing.model_policy.cli import main
 
+prepare_console()
 sys.exit(main())

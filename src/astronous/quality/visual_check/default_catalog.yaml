@@ -6,7 +6,7 @@ frame: 240                  # frame number every scene is judged on, unless the 
 frames: '{id}/frames/frame-{frame}.{ext}'  # each scene's frame under captures; {ext} tries png, then ppm
 log: '{id}/log.txt'         # each scene's log under captures; {id} and {frame} are available
 validation_pattern: 'validation summary: errors=(?P<errors>\d+)(?: warnings=(?P<warnings>\d+))?'
-exit_pattern: '^exit_code=(?P<code>[1-9]\d*)'
+exit_pattern: '^exit_code=(?P<code>-?[1-9]\d*)'
 all_on_file: null           # KEY=VALUE lines that switch every optional feature on
 settings_prefix: APP_       # added to a key of that file when it does not start with it
 sanity:

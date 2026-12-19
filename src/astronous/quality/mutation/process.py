@@ -1,14 +1,14 @@
 """The two outside programs the check uses: Git, and the user's test command. Argument lists only."""
 
 import os
-import signal
 import subprocess
 import tempfile
 from collections.abc import Mapping, Sequence
-from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
+from astronous.common.groups import Group
+from astronous.common.programs import end_group, wait_for
 from astronous.quality.mutation.errors import MutationError
 
 OUTPUT_TAIL_BYTES = 4000
@@ -49,31 +49,20 @@ def run_command(
     """Run a command in its own process group and kill the whole group at the limit or on interruption."""
     with tempfile.TemporaryFile() as output:
         try:
-            process = subprocess.Popen(
-                list(argv),
+            process = Group(
+                argv,
                 cwd=cwd,
                 env=dict(environ),
                 stdout=output,
                 stderr=subprocess.STDOUT,
                 stdin=subprocess.DEVNULL,
-                start_new_session=True,
             )
         except OSError as error:
             raise MutationError(f"could not start {argv[0]!r} ({error}); check `command`") from error
         try:
-            returncode: int | None = process.wait(timeout=max(timeout_s, 0.05))
-        except subprocess.TimeoutExpired:
-            returncode = None
+            returncode = wait_for(process, max(timeout_s, 0.05))
         finally:
-            _kill_group(process)
+            end_group(process, _GRACE_S)
         output.seek(max(0, output.seek(0, os.SEEK_END) - OUTPUT_TAIL_BYTES))
         tail = output.read().decode("utf-8", "replace")
     return CommandResult(returncode, tail)
-
-
-def _kill_group(process: subprocess.Popen[bytes]) -> None:
-    for sent in (signal.SIGTERM, signal.SIGKILL):
-        with suppress(ProcessLookupError):  # The group may already be gone.
-            os.killpg(process.pid, sent)
-        with suppress(subprocess.TimeoutExpired):
-            process.wait(_GRACE_S)

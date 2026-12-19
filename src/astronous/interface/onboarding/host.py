@@ -10,11 +10,17 @@ import time
 from pathlib import Path
 from typing import Protocol
 
+from astronous.common.access import remedy_if_exposed
+from astronous.common.programs import run_captured
+from astronous.interface.onboarding import platform as onboarding_platform
+from astronous.interface.onboarding.platform import Platform
+
 VERSION_TIMEOUT_SECONDS = 5
 VERSION_OUTPUT_BYTES = 400
 
 
 class Host(Protocol):
+    def platform(self) -> Platform: ...
     def python_version(self) -> tuple[int, int, int]: ...
     def which(self, program: str) -> str | None: ...
     def version_output(self, argv: tuple[str, ...]) -> str | None: ...
@@ -24,27 +30,25 @@ class Host(Protocol):
     def port_is_free(self, port: int) -> bool: ...
     def clock_skew_seconds(self, directory: Path) -> float | None: ...
     def mode(self, path: Path) -> int | None: ...
+    def remedy_if_exposed(self, path: Path) -> str: ...
     def is_writable_folder(self, path: Path) -> bool: ...
     def has_entries(self, path: Path) -> bool | None: ...
 
 
 class RealHost:
+    def platform(self) -> Platform:
+        return onboarding_platform.current()
+
     def python_version(self) -> tuple[int, int, int]:
         info = sys.version_info
         return info.major, info.minor, info.micro
 
     def which(self, program: str) -> str | None:
-        return shutil.which(program)
+        return onboarding_platform.which(program)
 
     def version_output(self, argv: tuple[str, ...]) -> str | None:
         try:
-            done = subprocess.run(  # noqa: S603 - a fixed argument list, no shell
-                argv,
-                capture_output=True,
-                timeout=VERSION_TIMEOUT_SECONDS,
-                check=False,
-                stdin=subprocess.DEVNULL,
-            )
+            done = run_captured(argv, VERSION_TIMEOUT_SECONDS)
         except (OSError, subprocess.SubprocessError):
             return None
         return done.stdout[:VERSION_OUTPUT_BYTES].decode("utf-8", errors="replace").strip()
@@ -59,10 +63,7 @@ class RealHost:
         return os.cpu_count() or 1
 
     def memory_bytes(self) -> int | None:
-        try:
-            return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
-        except (ValueError, OSError, AttributeError):
-            return None
+        return onboarding_platform.memory_bytes()
 
     def port_is_free(self, port: int) -> bool:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
@@ -85,8 +86,17 @@ class RealHost:
         except OSError:
             return None
 
+    def remedy_if_exposed(self, path: Path) -> str:
+        """Return the command that hides a secret from other accounts; empty when only its owner can read it."""
+        return remedy_if_exposed(path)
+
     def is_writable_folder(self, path: Path) -> bool:
-        return path.is_dir() and os.access(path, os.W_OK | os.X_OK)
+        # Only a new file tells: `os.access` does not read the access lists of Windows.
+        try:
+            with tempfile.TemporaryFile(dir=path):
+                return True
+        except OSError:
+            return False
 
     def has_entries(self, path: Path) -> bool | None:
         if not path.is_dir():

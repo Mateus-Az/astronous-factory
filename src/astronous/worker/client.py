@@ -2,7 +2,7 @@
 
 import http.client
 import json
-import select
+import selectors
 import socket
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -129,9 +129,9 @@ class Connection:
 
 
 def _has_input(connection: socket.socket) -> bool:
-    poll = select.poll()
-    poll.register(connection, select.POLLIN)
-    return bool(poll.poll(0))
+    with selectors.DefaultSelector() as selector:
+        selector.register(connection, selectors.EVENT_READ)
+        return bool(selector.select(0))
 
 
 def _read_answer(status: int, payload: bytes) -> dict[str, Any]:

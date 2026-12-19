@@ -8,6 +8,7 @@ import time
 import unittest
 from pathlib import Path
 
+from astronous.common.processes import start_time
 from astronous.interface.onboarding import detect, load_catalog, plan, run_checks, scan
 from astronous.interface.onboarding.check import Planned, copy_project
 from astronous.interface.onboarding.errors import OnboardingError
@@ -31,7 +32,12 @@ class CheckTest(unittest.TestCase):
             Path(self.temporary.name, "shop"), world.PYTHON, {".git/config": "x", "node_modules/a.js": ""}
         )
         self.runner = ProcessRunner()
-        self.environ = {"PATH": os.environ["PATH"], "SECRET_TOKEN": "must-not-leak", "HOME": "/nowhere"}
+        self.environ = {
+            **os.environ,
+            "PATH": os.environ["PATH"],
+            "SECRET_TOKEN": "must-not-leak",
+            "HOME": "/nowhere",
+        }
 
     def run_one(self, *argv: str, timeout: float = 20.0) -> RunResult:
         return run_checks([planned(*argv)], self.root, IGNORE, self.runner, self.environ, timeout)[0].result
@@ -89,6 +95,7 @@ class CheckTest(unittest.TestCase):
         result = self.run_one("no-such-program-xyz", "--version")
         self.assertEqual(result.outcome, "missing")
 
+    @unittest.skipIf(sys.platform == "win32", "reason: runs a POSIX sh script directly")
     def test_a_script_of_the_project_is_run_from_the_copy(self) -> None:
         script = self.root / "run.sh"
         script.write_text("#!/bin/sh\npwd\n")
@@ -97,9 +104,38 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(result.outcome, "passed")
         self.assertIn("astronous-check-", result.tail)
 
+    @unittest.skipUnless(sys.platform == "win32", "reason: runs a Windows .cmd script directly")
+    def test_a_windows_script_of_the_project_is_run_from_the_copy(self) -> None:
+        script = self.root / "run.cmd"
+        script.write_text(f'@"{sys.executable}" -c "import os; print(os.getcwd())"\r\n', encoding="utf-8")
+        result = self.run_one("./run.cmd")
+        self.assertEqual(result.outcome, "passed")
+        self.assertIn("astronous-check-", result.tail)
+
+    @unittest.skipUnless(sys.platform == "win32", "reason: tests Windows .cmd shim on PATH")
+    def test_a_cmd_shim_on_path_runs_without_the_extension(self) -> None:
+        bin_dir = Path(self.temporary.name, "bin")
+        bin_dir.mkdir()
+        (bin_dir / "fake-npm.cmd").write_text("@echo shim-ok\r\n", encoding="utf-8")
+        env = {**self.environ, "PATH": f"{bin_dir}{os.pathsep}{self.environ['PATH']}"}
+        result = run_checks([planned("fake-npm")], self.root, IGNORE, self.runner, env, 20.0)[0].result
+        self.assertEqual(result.outcome, "passed")
+        self.assertIn("shim-ok", result.tail)
+
     def test_the_copy_is_removed_afterwards(self) -> None:
         result = self.run_one(sys.executable, "-c", "import os; print(os.getcwd())")
         self.assertFalse(Path(result.tail.strip()).exists())
+
+    def test_what_a_passing_command_leaves_running_is_ended(self) -> None:
+        wait = "import sys, time; time.sleep(60)"
+        start = f"import subprocess, sys; print(subprocess.Popen([sys.executable, '-c', {wait!r}], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).pid)"
+        done = ProcessRunner().run((sys.executable, "-c", start), self.root, 30, dict(os.environ))
+        self.assertEqual(done.outcome, "passed", done.tail)
+        child = int(done.tail)
+        deadline = time.monotonic() + 10
+        while start_time(child) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(start_time(child), "")
 
     def test_a_project_larger_than_the_limit_is_refused_before_anything_runs(self) -> None:
         import astronous.interface.onboarding.check as check

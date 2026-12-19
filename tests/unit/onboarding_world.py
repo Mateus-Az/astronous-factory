@@ -9,6 +9,7 @@ from pathlib import Path
 
 from astronous.common.errors import ConfigError
 from astronous.config import load
+from astronous.interface.onboarding.platform import POSIX, Platform
 from astronous.interface.onboarding.runner import RunResult
 from astronous.interface.onboarding.terminal import Terminal
 
@@ -95,9 +96,15 @@ class FakeHost:
     free_ports: bool = True
     skew: float | None = 0.1
     modes: dict[Path, int] = field(default_factory=dict)
+    exposed: tuple[Path, ...] = ()
+    """Secrets whose access list on Windows lets others in, whatever their mode says."""
     entries: dict[Path, bool | None] = field(default_factory=dict)
     writable: bool = True
     asked: list[Path] = field(default_factory=list)
+    os_platform: Platform = POSIX
+
+    def platform(self) -> Platform:
+        return self.os_platform
 
     def python_version(self) -> tuple[int, int, int]:
         return self.python
@@ -125,6 +132,12 @@ class FakeHost:
 
     def mode(self, path: Path) -> int | None:
         return self.modes.get(path)
+
+    def remedy_if_exposed(self, path: Path) -> str:
+        if path in self.exposed:
+            return f'icacls "{path}"'
+        is_open = not self.os_platform.is_windows and self.modes[path] & 0o077
+        return f"chmod 600 {path}" if is_open else ""
 
     def is_writable_folder(self, path: Path) -> bool:
         return self.writable

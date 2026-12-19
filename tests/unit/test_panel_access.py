@@ -3,6 +3,7 @@
 import json
 import re
 import stat
+import sys
 import threading
 import unittest
 
@@ -54,9 +55,14 @@ class SessionsTest(PanelTest):
         again = open_sessions(self.home, make_settings(), lambda: self.now)
         self.assertTrue(again.accepts(session))
         file = self.home / "panel" / "sessions.json"
-        self.assertEqual(stat.S_IMODE(file.stat().st_mode), 0o600)
         self.assertNotIn(session.cookie, file.read_text(encoding="utf-8"))
         self.assertNotIn(session.key, file.read_text(encoding="utf-8"))
+
+    @unittest.skipIf(sys.platform == "win32", "reason: the mode of a file says nothing on Windows")
+    def test_the_file_of_sessions_is_private(self) -> None:
+        self.enter()
+        file = self.home / "panel" / "sessions.json"
+        self.assertEqual(stat.S_IMODE(file.stat().st_mode), 0o600)
 
     def test_two_processes_never_spend_one_link_twice(self) -> None:
         token, found = self.sessions.issue_link(), []

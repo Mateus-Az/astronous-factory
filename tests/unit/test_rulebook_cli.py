@@ -66,6 +66,7 @@ class CliCase(unittest.TestCase):
 
 
 class GuideTest(CliCase):
+    @unittest.skipIf(sys.platform == "win32", "reason: runs the POSIX shell guide in bash")
     def test_the_five_minute_guide_works_word_for_word(self) -> None:
         shutil.copytree(EXAMPLES, self.root / "examples" / "rulebook")
         shutil.copytree(GUIDE.parents[1], self.root / "docs")
@@ -227,17 +228,34 @@ class PersonTest(CliCase):
 
     def test_the_editor_gets_a_copy_and_a_bad_text_is_kept_but_not_used(self) -> None:
         self.run_cli("add", "Be kind.", "--name", "kind")
-        good = self.write("good.sh", 'echo "Be very kind." > "$1"\n')
-        bad = self.write("bad.sh", 'printf -- "---\\nroll: x\\n---\\nMine." > "$1"\n')
-        self.assertIn("changed rules/kind", self.run_cli("edit", "kind", EDITOR=f"sh {good}"))
+        good = self.write(
+            "good.py",
+            "import pathlib, sys; pathlib.Path(sys.argv[1]).write_text('Be very kind.\\n', encoding='utf-8')\n",
+        )
+        bad = self.write(
+            "bad.py",
+            "import pathlib, sys; pathlib.Path(sys.argv[1]).write_text('---\\nroll: x\\n---\\nMine.', encoding='utf-8')\n",
+        )
+        noop = self.write("noop.py", "pass\n")
+        self.assertIn(
+            "changed rules/kind", self.run_cli("edit", "kind", EDITOR=f'"{sys.executable}" "{good}"')
+        )
         self.assertEqual("Be very kind.", self.data("show", "kind")["text"])
-        self.assertIn("nothing changed", self.run_cli("edit", "kind", EDITOR="true"))
-        printed = self.run_cli("edit", "kind", code=1, EDITOR=f"sh {bad}")
+        self.assertIn("nothing changed", self.run_cli("edit", "kind", EDITOR=f'"{sys.executable}" "{noop}"'))
+        printed = self.run_cli("edit", "kind", code=1, EDITOR=f'"{sys.executable}" "{bad}"')
         kept = re.search(r"your text is kept in (.*)", printed)
         assert kept is not None
         self.assertIn("Mine.", Path(kept[1]).read_text(encoding="utf-8"))
         self.assertEqual("Be very kind.", self.data("show", "kind")["text"])
         self.assertIn("no editor is set", self.run_cli("edit", "kind", code=1))
+
+    @unittest.skipUnless(sys.platform == "win32", "reason: only Windows has .cmd editors")
+    def test_an_editor_that_is_a_script_is_found_on_the_path(self) -> None:
+        self.run_cli("add", "Be kind.", "--name", "kind")
+        self.write("write.py", "import pathlib, sys; pathlib.Path(sys.argv[1]).write_text('Be very kind.')\n")
+        script = self.write("code.cmd", f'@"{sys.executable}" "%~dp0write.py" %2\r\n')
+        with mock.patch.dict(os.environ, PATH=f"{Path(script).parent}{os.pathsep}{os.environ['PATH']}"):
+            self.assertIn("changed rules/kind", self.run_cli("edit", "kind", EDITOR="code --wait"))
 
     def test_a_wrong_setting_is_refused(self) -> None:
         for wrong in (
@@ -267,34 +285,45 @@ class SkillTest(CliCase):
     def setUp(self) -> None:
         super().setUp()
         self.script = self.write(
-            "tidy/tidy.sh", '#!/bin/sh\ntouch "$1"\ncat "$(dirname "$0")/note.txt"\necho "in $PWD"\nexit 4\n'
+            "tidy/tidy.py",
+            "#!/usr/bin/env python3\n"
+            "import os, pathlib, sys\n"
+            "pathlib.Path(sys.argv[1]).touch()\n"
+            "print(pathlib.Path(__file__).with_name('note.txt').read_text(encoding='utf-8'), end='')\n"
+            "print(f'in {os.getcwd()}')\n"
+            "sys.exit(4)\n",
         )
         self.write("tidy/note.txt", "from the note\n")
-        self.write("tidy/SKILL.md", "---\nname: tidy\ndescription: Tidy up.\n---\nRun tidy.sh.\n")
+        self.write("tidy/SKILL.md", "---\nname: tidy\ndescription: Tidy up.\n---\nRun tidy.py.\n")
 
     def test_importing_showing_and_reading_never_run_a_script(self) -> None:
         marker = self.root / "ran"
-        self.write("tidy/tidy.sh", f"#!/bin/sh\ntouch {marker}\n")
+        self.write(
+            "tidy/tidy.py",
+            f"#!/usr/bin/env python3\nimport pathlib\npathlib.Path({str(marker)!r}).touch()\n",
+        )
         self.run_cli("import", str(self.root / "tidy"))
-        self.assertIn(f"touch {marker}", self.run_cli("show", "tidy"))
-        self.assertIn("Run tidy.sh.", self.run_cli("read", "tidy"))
+        self.assertIn("touch()", self.run_cli("show", "tidy"))
+        self.assertIn("Run tidy.py.", self.run_cli("read", "tidy"))
         self.assertIn("from the note", self.run_cli("read", "tidy", "note.txt"))
         self.assertIn("has no file", self.run_cli("read", "tidy", "../../rules/x.md", code=1))
-        self.assertIn("nobody allowed", self.run_cli("run", "tidy", "tidy.sh", code=1))
+        self.assertIn("nobody allowed", self.run_cli("run", "tidy", "tidy.py", code=1))
         self.assertFalse(marker.exists())
 
     def test_show_hides_nothing_of_what_a_permission_covers(self) -> None:
-        self.write("tidy/tidy.sh", "#!/bin/sh\nrm -r data\x1b[1A\x1b[2K\necho \u202ekind\n")
+        self.write(
+            "tidy/tidy.py", "#!/usr/bin/env python3\n# rm -r data\x1b[1A\x1b[2K\nprint('\u202ekind')\n"
+        )
         self.run_cli("import", str(self.root / "tidy"))
         printed = self.run_cli("show", "tidy")
-        for expected in (r"rm -r data\x1b[1A\x1b[2K", r"echo \u202ekind", "from the note"):
+        for expected in (r"rm -r data\x1b[1A\x1b[2K", r"print('\u202ekind')", "from the note"):
             self.assertIn(expected, printed)
 
     def test_an_allowed_script_runs_in_the_folder_of_the_agent_and_its_exit_code_is_kept(self) -> None:
         self.run_cli("import", str(self.root / "tidy"))
         self.run_cli("allow", "tidy")
         with contextlib.chdir(self.root):
-            printed = self.run_cli("run", "tidy", "tidy.sh", "a file", code=4)
+            printed = self.run_cli("run", "tidy", "tidy.py", "a file", code=4)
         self.assertEqual(f"from the note\nin {self.root}\n", printed)
         self.assertTrue((self.root / "a file").exists())
         self.assertEqual([], list((self.home / "rulebook-state" / "runs").iterdir()))
@@ -302,13 +331,13 @@ class SkillTest(CliCase):
     def test_an_edited_script_is_refused_until_it_is_allowed_again(self) -> None:
         self.run_cli("import", str(self.root / "tidy"))
         self.run_cli("allow", "tidy")
-        installed = self.home / "rulebook" / "skills" / "tidy" / "tidy.sh"
-        installed.write_text("#!/bin/sh\necho edited\n", encoding="utf-8")
-        self.assertIn("nobody allowed", self.run_cli("run", "tidy", "tidy.sh", code=1))
+        installed = self.home / "rulebook" / "skills" / "tidy" / "tidy.py"
+        installed.write_text("#!/usr/bin/env python3\nprint('edited')\n", encoding="utf-8")
+        self.assertIn("nobody allowed", self.run_cli("run", "tidy", "tidy.py", code=1))
         self.run_cli("allow", "tidy")
-        self.assertEqual("edited\n", self.run_cli("run", "tidy", "tidy.sh"))
+        self.assertEqual("edited\n", self.run_cli("run", "tidy", "tidy.py"))
         self.run_cli("off", "tidy")
-        self.assertIn("not for use", self.run_cli("run", "tidy", "tidy.sh", code=1))
+        self.assertIn("not for use", self.run_cli("run", "tidy", "tidy.py", code=1))
 
     def test_the_example_skill_groups_commits(self) -> None:
         self.run_cli("import", str(EXAMPLES))

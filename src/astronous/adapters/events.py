@@ -14,8 +14,9 @@ from typing import Any
 
 from astronous.adapters.model import AdapterDefinition, Match, PauseRule, QuotaReadingRule
 
-_LAUNCH_EXIT_CODES = (126, 127)
-"""What `sh` answers when a command is missing or cannot be executed."""
+_LAUNCH_EXIT_CODES = (126, 127, 9009, 0xC0000135)
+"""What `sh` answers when a command is missing or cannot be executed, what `cmd` answers, and what Windows reports when
+a library is missing."""
 _FIRST_MILLISECOND_STAMP = 1e11
 """Above it an epoch is in milliseconds: in seconds it would be past the year 5000."""
 

@@ -12,6 +12,7 @@ from pathlib import Path
 
 import yaml
 
+from astronous.common.access import make_private
 from astronous.common.errors import ConfigError
 from astronous.common.files import exclusive_lock, write_text
 from astronous.config import load
@@ -151,6 +152,7 @@ def _create_private(path: Path, text: str) -> bool:
     except FileExistsError:
         return False
     with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+        make_private(path)  # Windows ignores the mode, so the list is set while the file is still empty.
         stream.write(text)
     return True
 

@@ -8,11 +8,20 @@ import os
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 
+from astronous.common.trees import long_form, walk
+from astronous.execution.system import (
+    SYSTEM_VARIABLES,
+    TEMPORARY_VARIABLES,
+    allow_new_files,
+    occupied_bytes,
+    refuse_new_files,
+)
 from astronous.execution.workspaces.model import CacheAccess, Project
 
 _ALWAYS = (
     *("PATH", "HOME", "USER", "LANG", "LC_ALL", "SSL_CERT_FILE", "SSL_CERT_DIR"),
     *("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy"),
+    *SYSTEM_VARIABLES,
 )
 _WRITE = 0o222
 
@@ -25,7 +34,9 @@ def command_environment(project: Project, environ: Mapping[str, str] = os.enviro
 
 def private_environment(project: Project, folder: Path) -> dict[str, str]:
     """Give every cache, and temporary files, a folder that disappears with the copy."""
-    places = {name: folder / "cache" / name for name in project.caches} | {"TMPDIR": folder / "tmp"}
+    places = {name: folder / "cache" / name for name in project.caches} | dict.fromkeys(
+        TEMPORARY_VARIABLES, folder / "tmp"
+    )
     for place in places.values():
         place.mkdir(parents=True, exist_ok=True)
     return {name: str(place) for name, place in places.items()}
@@ -42,12 +53,15 @@ class SharedCaches:
         """Allow writing and return the variables. The caller holds the project's lock."""
         for name in self._project.caches:
             (self.root / name).mkdir(parents=True, exist_ok=True)
+        allow_new_files(self.root)
         _set_write(self.root, allowed=True)
         return {name: str(self.root / name) for name in self._project.caches}
 
     def close(self) -> int:
         """Remove write permission and return the size in bytes."""
-        return _set_write(self.root, allowed=False)
+        size = _set_write(self.root, allowed=False)
+        refuse_new_files(self.root)
+        return size
 
     def for_agent(self) -> dict[str, str]:
         """Return the variables of the caches an agent may read."""
@@ -59,7 +73,7 @@ def _set_write(root: Path, *, allowed: bool) -> int:
     size = 0
     for path in _walk(root):
         status = path.lstat()
-        size += status.st_blocks * 512
+        size += occupied_bytes(status)
         # A file with a second link is also part of a prepared tree, where it must keep its permissions.
         if path.is_dir() or status.st_nlink == 1:
             mode = status.st_mode & 0o7777
@@ -72,7 +86,8 @@ def _walk(root: Path) -> Iterator[Path]:
     if not root.is_dir():
         return
     yield root
-    for folder, _, files in os.walk(root):
+    root = long_form(root)
+    for folder, _, files in walk(root):
         if folder != str(root):
             yield Path(folder)
         for name in files:

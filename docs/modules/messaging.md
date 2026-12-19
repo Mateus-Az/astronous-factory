@@ -64,6 +64,8 @@ Data lives in `$ASTRONOUS_HOME/messaging` (`--root` overrides); `--now EPOCH` fi
 
 - In the running factory, what an agent edits outside its declared places is not known before it delivers. A delivery names at most 100 files
   and a moved base 1,000; a base that was rewritten names none.
+- On Windows the folders of recipients and the files of messages have names written another way (`%a` for `A`), because there two names
+  that differ only in case are one. Move a store between systems by sending its messages again.
 - Cooperative: only an agent, or a script it calls, that runs `read` sees a message; a command already running is not interrupted.
 - Nothing deletes old messages, so scans grow with history. Expiry is derived: the trail has no `expired` event.
 - Readers of a broadcast are those that already read it plus the `audience` the caller passes.

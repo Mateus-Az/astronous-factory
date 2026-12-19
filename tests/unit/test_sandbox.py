@@ -6,6 +6,7 @@ import itertools
 import os
 import random
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -29,6 +30,7 @@ from astronous.safety.sandbox.machine import Finding, inspect
 from astronous.safety.sandbox.model import CONTROL, ISOLATION, Mount, Plan, Protection, Role, level_of
 from astronous.safety.sandbox.plain import Plain
 from astronous.safety.sandbox.scope import Scoped
+from astronous.safety.sandbox.system import IS_WINDOWS, windows_backend_problem
 from tests.unit.sandbox_world import MEGABYTE, SMALL, SandboxTestCase, small_config
 
 PLAIN = Finding("plain", Plain())
@@ -81,6 +83,20 @@ class SettingsTest(SandboxTestCase):
         ):
             with self.subTest(text), self.assertRaises(ConfigError):
                 self.load(text)
+
+    def test_linux_only_backends_are_refused_on_windows(self) -> None:
+        for name in ("bubblewrap", "plain+scope", "bubblewrap+scope", "scope", "systemd"):
+            problem = windows_backend_problem(name)
+            self.assertIsNotNone(problem, name)
+            assert problem is not None
+            self.assertIn("container", problem)
+            self.assertIn("plain", problem)
+        for name in ("plain", "container"):
+            self.assertIsNone(windows_backend_problem(name), name)
+        if IS_WINDOWS:
+            for text in ("backends: [bubblewrap]", "backends: [plain+scope]", "backends: [systemd]"):
+                with self.subTest(text), self.assertRaisesRegex(ConfigError, "container.*plain"):
+                    self.load(text)
 
 
 class GrantsTest(SandboxTestCase):
@@ -210,6 +226,7 @@ class ChoiceTest(SandboxTestCase):
         for missing in CONTROL:
             self.assertEqual(level_of((ISOLATION | CONTROL) - {missing}), Level.ISOLATED)
 
+    @unittest.skipIf(IS_WINDOWS, "reason: bubblewrap and systemd are Linux-only")
     def test_a_tool_that_is_installed_and_broken_is_reported_and_not_used(self) -> None:
         tools = self.root / "tools"
         tools.mkdir()
@@ -226,12 +243,23 @@ class ChoiceTest(SandboxTestCase):
         self.assertIsNone(findings["plain+scope"].backend)
         self.assertIsNotNone(findings["plain"].backend)
 
+    @unittest.skipIf(IS_WINDOWS, "reason: systemd scopes are Linux-only")
     def test_a_scope_without_control_of_the_processor_is_not_trusted(self) -> None:
         with mock.patch("astronous.safety.sandbox.machine._probe", return_value="1\n2\nmax 100000"):
             findings = {finding.name: finding for finding in inspect(load_config(), os.environ)}
         for name, finding in findings.items():
             if name.endswith("+scope"):
                 self.assertIn("does not control", finding.problem)
+
+    @unittest.skipUnless(IS_WINDOWS, "reason: Windows backend inspection")
+    def test_windows_reports_bubblewrap_unavailable_with_alternatives(self) -> None:
+        findings = {finding.name: finding for finding in inspect(load_config(), os.environ)}
+        self.assertIsNone(findings["bubblewrap"].backend)
+        self.assertIn("container", findings["bubblewrap"].problem)
+        self.assertIn("plain", findings["bubblewrap"].problem)
+        self.assertIsNotNone(findings["plain"].backend)
+        assert findings["plain"].backend is not None
+        self.assertEqual(level_of(findings["plain"].backend.protections), Level.PLAIN)
 
     def test_an_unknown_role_and_an_empty_command_are_refused(self) -> None:
         sandbox = Sandbox(small_config(), os.environ, [PLAIN])
@@ -242,19 +270,25 @@ class ChoiceTest(SandboxTestCase):
 
 class PlainTest(SandboxTestCase):
     def test_the_evidence_says_what_the_plain_backend_does_not_protect(self) -> None:
-        evidence = self.run_in(PLAIN, "true").evidence
+        evidence = self.run_in(PLAIN, sys.executable, "-c", "").evidence
         self.assertEqual((evidence.backend, evidence.level), ("plain", "plain"))
-        self.assertEqual(set(evidence.not_protected), set(Protection))
+        self.assertEqual(set(evidence.not_protected), set(Protection) - Plain().protections)
+        self.assertIn(Protection.FILES, evidence.not_protected)
+        self.assertIn(Protection.NETWORK, evidence.not_protected)
 
     def test_the_evidence_names_variables_and_never_their_values(self) -> None:
-        evidence = self.run_in(PLAIN, "true", environment={"API_TOKEN": "the-secret-value"}).evidence
+        evidence = self.run_in(
+            PLAIN, sys.executable, "-c", "", environment={"API_TOKEN": "the-secret-value"}
+        ).evidence
         self.assertIn("API_TOKEN", evidence.environment)
         self.assertNotIn("the-secret-value", str(evidence.as_dict()))
 
     def test_the_exit_code_and_both_streams_come_back(self) -> None:
-        result = self.run_in(PLAIN, "sh", "-c", "echo out; echo err >&2; exit 7")
+        code = "import sys; sys.stdout.buffer.write(b'out\\n'); sys.stderr.buffer.write(b'err\\n'); raise SystemExit(7)"
+        result = self.run_in(PLAIN, sys.executable, "-c", code)
         self.assertEqual((result.output, result.errors, result.evidence.exit_code), ("out\n", "err\n", 7))
 
+    @unittest.skipIf(IS_WINDOWS, "reason: POSIX signals are Linux-only")
     def test_a_command_ended_by_a_signal_reports_it_as_a_shell_does(self) -> None:
         self.assertEqual(self.run_in(PLAIN, "sh", "-c", "kill -9 $$").evidence.exit_code, 137)
 
@@ -264,7 +298,9 @@ class PlainTest(SandboxTestCase):
         self.assertIn("cannot start no-such-command", result.errors)
 
     def test_a_protected_path_that_appears_is_reported(self) -> None:
-        evidence = self.run_in(PLAIN, "mkdir", "-p", ".git/hooks").evidence
+        evidence = self.run_in(
+            PLAIN, sys.executable, "-c", "from pathlib import Path; Path('.git/hooks').mkdir(parents=True)"
+        ).evidence
         self.assertEqual(evidence.protected_created, (str(self.workspace / ".git" / "hooks"),))
 
 
@@ -275,8 +311,11 @@ class ArgumentsTest(SandboxTestCase):
         return Plan("run-1", self.root, ("true",), self.workspace, limits=SMALL, **values)  # type: ignore[arg-type]
 
     def test_no_backend_puts_a_value_of_a_variable_in_its_arguments(self) -> None:
-        bubblewrap = Bubblewrap("/usr/bin/bwrap", ())
-        for backend in (Plain(), bubblewrap, Scoped(bubblewrap, {}), Container("podman", "image", {})):
+        backends: list[Plain | Bubblewrap | Scoped | Container] = [Plain(), Container("podman", "image", {})]
+        if not IS_WINDOWS:
+            bubblewrap = Bubblewrap("/usr/bin/bwrap", ())
+            backends += [bubblewrap, Scoped(bubblewrap, {})]
+        for backend in backends:
             with self.subTest(backend.name):
                 self.assertNotIn("the-secret-value", " ".join(backend.launch(self.plan()).argv))
 
@@ -353,7 +392,7 @@ class ModuleTest(unittest.TestCase):
         folder = Path(__file__).parents[2] / "src" / "astronous" / "safety" / "sandbox"
         for name in ("launcher.py", "relay.py"):
             answer = subprocess.run(
-                ["python3", "-I", "-S", "-c", f"import runpy; runpy.run_path({str(folder / name)!r})"]
+                [sys.executable, "-I", "-S", "-c", f"import runpy; runpy.run_path({str(folder / name)!r})"]
             )
             self.assertEqual(answer.returncode, 0)
 

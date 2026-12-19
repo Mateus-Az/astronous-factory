@@ -14,6 +14,7 @@ from pathlib import Path
 from astronous.common.files import append_line
 from astronous.knowledge.rulebook.folders import Files
 from astronous.knowledge.rulebook.model import Problem, RulebookError
+from astronous.knowledge.rulebook.system import when_free
 
 Snapshot = Mapping[str, str]
 """Path of each file of an item to the digest of its content."""
@@ -146,7 +147,7 @@ def write_bytes(path: Path, content: bytes) -> None:
         stream.write(content)
         stream.flush()
         os.fsync(stream.fileno())
-    temporary.replace(path)
+    when_free(lambda: temporary.replace(path))
 
 
 def last_undoable(

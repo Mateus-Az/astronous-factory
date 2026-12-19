@@ -120,6 +120,7 @@ class _Scanner:
         self._parts: list[str] = []
         self._in_word = False
         self._in_assignment = False
+        self._in_windows_path = False
         self._pending_redirect: str | None = None
         self._heredocs: list[_HereDocument] = []
         self._words: list[str] = []
@@ -192,7 +193,7 @@ class _Scanner:
                 self._pending_redirect = None
             else:
                 self._words += words
-        self._parts, self._in_word, self._in_assignment = [], False, False
+        self._parts, self._in_word, self._in_assignment, self._in_windows_path = [], False, False, False
 
     def _end_command(self) -> None:
         self._end_word()
@@ -237,7 +238,8 @@ class _Scanner:
             self._plain("~")
             return
         self.pos = match.end()
-        home, user = self.environment.get("HOME", UNKNOWN), match.group(1)
+        home = self.environment.get("HOME") or self.environment.get("USERPROFILE", UNKNOWN)
+        user = match.group(1)
         if not user:
             self._add(home)
         elif user == "+":
@@ -266,7 +268,19 @@ class _Scanner:
             if char == terminator:
                 self.pos += 1
                 return
-            if char == "\\" and following and following in '"\\$`\n':
+            if char == "\\" and following == "\\" and not self._parts and self._is_unc_ahead(self.pos):
+                self._parts.append("\\\\")
+                self.pos += 2
+            elif (
+                char == "\\"
+                and following == '"'
+                and self.pos >= 2
+                and self.text[self.pos - 1] == ":"
+                and self.text[self.pos - 2].isalpha()
+            ):
+                self._parts.append("\\")
+                self.pos += 1
+            elif char == "\\" and following and following in '"\\$`\n':
                 self._parts.append(following.strip("\n"))
                 self.pos += 2
             elif char == "$":
@@ -278,10 +292,31 @@ class _Scanner:
                 self.pos += 1
 
     def _escape(self) -> None:
+        if self._starts_windows_path():
+            self._in_windows_path = True
+        if self._in_windows_path:
+            self._add("\\")
+            self.pos += 1
+            return
         following = self.text[self.pos + 1 : self.pos + 2]
         if following != "\n":
             self._add(following)
         self.pos += 2
+
+    def _starts_windows_path(self) -> bool:
+        if not self._in_word and self._is_unc_ahead(self.pos):
+            return True
+        if len(self._parts) == 2 and self._parts[1] == ":" and self._parts[0].isalpha():
+            return True
+        prefix = "".join(self._parts)
+        return len(prefix) == 2 and prefix[1] == ":" and prefix[0].isalpha()
+
+    def _is_unc_ahead(self, pos: int) -> bool:
+        return (
+            self.text[pos : pos + 2] == "\\\\"
+            and pos + 2 < len(self.text)
+            and self.text[pos + 2] not in " \t\n\r\"'\\;&|()<>"
+        )
 
     def _dollar(self, *, quoted: bool = False) -> None:
         start, following = self.pos, self.text[self.pos + 1 : self.pos + 2]

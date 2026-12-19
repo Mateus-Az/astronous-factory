@@ -5,6 +5,7 @@ import stat
 from datetime import date
 from pathlib import Path
 
+from astronous.common.access import remedy_if_exposed
 from astronous.common.errors import ConfigError
 from astronous.config import sections
 from astronous.config.checks import Parts, check_parts
@@ -125,8 +126,8 @@ def _check_secret_files(root: Reader, factory: Factory) -> None:
             continue
         if not stat.S_ISREG(found.st_mode) or found.st_size == 0:
             entry.refuse(key, f"{path} must be a file with the secret in it")
-        elif found.st_mode & 0o077:
-            entry.refuse(key, f"{path} can be read by other users; run: chmod 600 {path}")
+        elif remedy := remedy_if_exposed(path):
+            entry.refuse(key, f"{path} can be read by other users; run: {remedy}")
 
 
 def _check_module_files(root: Reader, folder: Path, configuration: Configuration) -> None:

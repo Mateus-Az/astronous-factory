@@ -1,5 +1,6 @@
 """Ways cleanup could remove or signal what it must keep. Each one was possible once."""
 
+import getpass
 import os
 import subprocess
 import sys
@@ -8,10 +9,30 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import yaml
+
 from astronous.common.errors import AdapterError
-from astronous.safety.cleanup import FactsStaleError, Kind, Scope, Verdict
+from astronous.common.groups import Group
+from astronous.safety.cleanup import (
+    FactsStaleError,
+    Kind,
+    Scope,
+    Services,
+    Verdict,
+    build_context,
+    clean_up,
+    list_candidates,
+    load_config,
+)
 from astronous.safety.cleanup.model import ProcessTarget
-from astronous.safety.cleanup.probe import LOCAL, list_processes, make_runner
+from astronous.safety.cleanup.owners import Register
+from astronous.safety.cleanup.probe import (
+    LOCAL,
+    START_TOLERANCE_SECONDS,
+    list_processes,
+    local_start_time,
+    make_runner,
+)
 from astronous.safety.cleanup.processes import terminate
 from tests.unit.test_cleanup import DAY, CleanupCase, GitCase, git
 
@@ -63,6 +84,9 @@ class WorktreeSafetyTest(GitCase):
         self.assertIn("volume brake", execution.kept[0]["reason"])
         self.assertTrue(path.exists())
 
+    @unittest.skipIf(  # reason: Windows filenames are UTF-16 and cannot hold invalid UTF-8 bytes
+        sys.platform == "win32", "Windows filenames are UTF-16 and cannot hold invalid UTF-8 bytes"
+    )
     def test_a_name_that_is_not_utf8_does_not_stop_the_report(self) -> None:
         self.write_facts({})
         (self.trees / os.fsdecode(b"caf\xe9")).mkdir()
@@ -157,13 +181,11 @@ class ProcessSafetyTest(CleanupCase):
 
 
 class ProbeTest(CleanupCase):
-    def start(self, *arguments: str, cwd: Path | None = None) -> subprocess.Popen[bytes]:
+    def start(self, *arguments: str, cwd: Path | None = None) -> Group:
         code = "import time; print(flush=True); time.sleep(60)"
-        child = subprocess.Popen(
-            [sys.executable, "-c", code, *arguments], cwd=cwd or self.root, stdout=subprocess.PIPE
-        )
+        child = Group([sys.executable, "-c", code, *arguments], cwd=cwd or self.root, stdout=subprocess.PIPE)
         self.addCleanup(child.wait)
-        self.addCleanup(child.kill)
+        self.addCleanup(child.end_now)
         assert child.stdout is not None
         self.addCleanup(child.stdout.close)
         child.stdout.readline()
@@ -171,12 +193,15 @@ class ProbeTest(CleanupCase):
 
     def test_arguments_cannot_forge_the_record_of_another_process(self) -> None:
         forged = "999999991|999999991|0|agent|/srv/trees/web-cart|x"
-        child = self.start(*(f"a{end}{forged}" for end in ("\n", "\r", " ", "\x0b")))
+        child = self.start(*(f"a{end}{forged}" for end in ("\n", "\r", "\u2028", "\x0b")))
         found = {item.pid: item for item in list_processes(make_runner(["{machine}"]), LOCAL)}
         self.assertNotIn(999999991, found)
         self.assertIn("web-cart", found[child.pid].command)
         self.assertLess(abs(found[child.pid].started_at - time.time()), 30)
 
+    @unittest.skipIf(  # reason: Windows filenames cannot contain |, newlines or non-UTF-8 bytes
+        sys.platform == "win32", "Windows filenames cannot contain |, newlines or non-UTF-8 bytes"
+    )
     def test_a_folder_with_separators_or_other_bytes_is_read_as_it_is(self) -> None:
         folders = [self.root.resolve() / name for name in ("a|b", "a\nb", os.fsdecode(b"caf\xe9"))]
         for folder in folders:
@@ -184,6 +209,70 @@ class ProbeTest(CleanupCase):
         children = [self.start(cwd=folder) for folder in folders]
         found = {item.pid: item.cwd for item in list_processes(make_runner(["{machine}"]), LOCAL)}
         self.assertEqual([str(folder) for folder in folders], [found[child.pid] for child in children])
+
+    def test_probe_reports_parent_start_time_command_memory_and_unicode_cwd(self) -> None:
+        folder = self.root.resolve() / "with space" / "café"
+        folder.mkdir(parents=True)
+        marker = "astronous-probe-marker"
+        child = self.start(marker, cwd=folder)
+        found = {item.pid: item for item in list_processes(make_runner(["{machine}"]), LOCAL)}
+        info = found[child.pid]
+        self.assertEqual(os.getpid(), info.ppid)
+        self.assertGreater(info.memory_bytes, 0)
+        self.assertIn(marker, info.command)
+        self.assertEqual(str(folder), info.cwd)
+        self.assertEqual(getpass.getuser(), info.user)
+        started = local_start_time(child.pid)
+        self.assertIsNotNone(started)
+        assert started is not None
+        self.assertLessEqual(abs(started - info.started_at), START_TOLERANCE_SECONDS)
+        child.end_now()
+        child.wait(timeout=10)
+        self.assertIsNone(local_start_time(child.pid))
+
+    def test_real_cleanup_ends_finished_work_process_and_spares_unrelated_or_mismatched_start(self) -> None:
+        trees = self.root.resolve() / "trees"
+        finished_dir = trees / "web-cart"
+        unrelated_dir = self.root.resolve() / "unrelated"
+        finished_dir.mkdir(parents=True)
+        unrelated_dir.mkdir(parents=True)
+        orphan = self.start("orphan-work", cwd=finished_dir)
+        unrelated = self.start("outside-work", cwd=unrelated_dir)
+        future = time.time() + 3600
+        self.now = future
+        self.configure(worktrees={"root": str(trees)})
+        self.write_facts({"web-cart": "main"})
+        real_services = Services(
+            run=make_runner(["{machine}"]),
+            clock=lambda: future,
+            sleep=lambda seconds: None,
+        )
+        settings = self.home / "config" / "cleanup.yaml"
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text(yaml.safe_dump({"worktrees": {"root": str(trees)}}))
+        ctx = build_context(load_config(self.home, settings), real_services)
+        _, execution = clean_up(ctx, Scope(frozenset({Kind.PROCESS})), wide=False)
+        orphan.wait(timeout=10)
+        removed_ids = [item["id"] for item in execution.removed]
+        self.assertEqual([f"process:{LOCAL}:{orphan.pid}"], removed_ids)
+        self.assertIsNone(unrelated.poll())
+        unrelated_start = local_start_time(unrelated.pid)
+        assert unrelated_start is not None
+        Register(self.home / "cleanup").add(
+            self.registered(
+                machine=LOCAL,
+                remote_pid=unrelated.pid,
+                remote_started_at=unrelated_start - 600,
+                command_prefix="",
+                folder="",
+            )
+        )
+        audit = list_candidates(
+            build_context(load_config(self.home, settings), real_services), Scope(frozenset({Kind.PROCESS}))
+        )
+        verdicts = {entry.candidate.id: entry.candidate.verdict for entry in audit.entries}
+        self.assertEqual(Verdict.PROTECTED, verdicts[f"process:{LOCAL}:{unrelated.pid}"])
+        self.assertIsNone(unrelated.poll())
 
 
 class CaptureSafetyTest(GitCase):

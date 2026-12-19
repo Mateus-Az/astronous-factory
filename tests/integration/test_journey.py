@@ -13,7 +13,7 @@ from astronous.quality.collision import build_settings as build_collision
 from astronous.quality.collision import parse_branches, plan_notices, scan
 from astronous.quality.merge_train.train import ExitCode
 from astronous.routing.usage import Reading
-from tests.integration.driver import PROVIDER, Driver, Session
+from tests.integration.driver import KILLED, PROVIDER, Driver, Session
 from tests.integration.world import CART, CART_TEST, NOW
 
 HOUR = 3600.0
@@ -113,7 +113,7 @@ class JourneyTest(Driver):
         self.submit(REQUEST)
         self.tracker.move("cart-total", Order("build"))
         code, answer = self.build("cart-total", Session(GOOD, end="crash"))
-        self.assertEqual((code, answer.valid), (-9, False))
+        self.assertEqual((code, answer.valid), (KILLED, False))
 
         (lost,) = self.recover()
         self.assertEqual((lost.id, lost.worktree), ("cart-total", str(self.worktree_of("cart-total"))))

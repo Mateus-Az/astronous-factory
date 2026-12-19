@@ -58,6 +58,6 @@ worker: a local process, or a lease held by another machine. `transitions`, `exe
 - A squashed or rebased merge reads as not merged. A commit reverted in the base still reads as merged.
 - Git is read from the local clone: fetch first. It needs Git 2.41 or newer. A stale clone errs towards "not merged".
 - Recovery also voids verdicts already finished in that stage.
-- The command line finds processes through `/proc`, so `start` works on Linux only.
+- The command line finds processes of this machine only, on Linux and on Windows.
 - `max_parallel` only marks requests as `no_slot` in the queue; it does not refuse a start.
 - A quiet `reconcile` runs two Git processes per repository and checks the file date of every open request.

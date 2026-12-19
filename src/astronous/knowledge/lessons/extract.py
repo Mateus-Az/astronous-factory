@@ -28,7 +28,8 @@ def find_paths(text: str) -> list[str]:
     The cost of the pattern grows with the square of a word, so a word no path can be, and what follows the
     first characters of a huge text, is not looked at.
     """
-    words = _WORD.findall(text[:_MOST_READ])
+    # A log may come from a Windows machine, also on Linux.
+    words = _WORD.findall(text[:_MOST_READ].replace("\\", "/"))
     return [path for word in words if len(word) <= _LONGEST_PATH for path in _PATH.findall(word)]
 
 

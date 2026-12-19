@@ -4,7 +4,6 @@ import contextlib
 import io
 import json
 import os
-import signal
 import subprocess
 import sys
 import tempfile
@@ -22,6 +21,7 @@ from astronous.quality.mutation.cli import DEFAULTS_FILE
 from astronous.quality.mutation.operators import Mutation, dead_lines, mutate_line, replace_line
 from astronous.quality.mutation.process import expand_command
 from astronous.quality.mutation.report import MutationResult, Report
+from tests.unit.programs_world import STOPPABLE, ask_to_stop, ends_soon
 
 SRC = Path(__file__).resolve().parents[2] / "src"
 OLD = "def old(value):\n    if value < 1:\n        return 0\n    return value\n"
@@ -133,7 +133,7 @@ class TemporaryRepositoryCase(unittest.TestCase):
         for batch, message in ((before or {"README": "x\n"}, "base"), (changed, "change")):
             for name, text in batch.items():
                 (repo / name).parent.mkdir(parents=True, exist_ok=True)
-                (repo / name).write_text(text)
+                (repo / name).write_text(text, newline="\n")
             self.git(repo, "add", "-A")
             self.git(repo, "commit", "-q", "-m", message)
         return repo
@@ -290,13 +290,7 @@ class RunTest(TemporaryRepositoryCase):
         repo = self.make_repo({"calc.py": LEAF, "tests/check_calc.py": hang})
         self.run_check(repo, max_mutations=1, min_run_timeout_s=1, time_limit_s=20)
         pid = int(marker.read_text())
-        deadline = time.monotonic() + 3
-        while Path(f"/proc/{pid}").exists() and time.monotonic() < deadline:
-            time.sleep(0.05)
-        alive = Path(f"/proc/{pid}").exists()
-        if alive:
-            os.kill(pid, signal.SIGKILL)
-        self.assertFalse(alive, "a child of the test command outlived the timeout")
+        self.assertTrue(ends_soon(pid), "a child of the test command outlived the timeout")
 
     def test_a_second_run_waits_instead_of_undoing_the_mutation_of_a_live_one(self) -> None:
         marker = self.root / "mutated"
@@ -391,24 +385,24 @@ class RunTest(TemporaryRepositoryCase):
             journal.recover(self.state, repo)
         self.assertFalse((repo.parent / "outside.py").exists())
 
-    def test_sigterm_during_a_mutation_restores_the_file_and_stops_the_run(self) -> None:
+    def test_a_request_to_stop_during_a_mutation_restores_the_file_and_stops_the_run(self) -> None:
         hang = HEAD + "import time\nif first_above([5], 5) != -1:\n    time.sleep(60)\n"
         repo = self.make_repo({"calc.py": LEAF, "tests/check_calc.py": hang})
         original = (repo / "calc.py").read_bytes()
         request = self.root / "request.yaml"
         files.write_text(request, "min_run_timeout_s: 60\ntime_limit_s: 60\nmax_mutations: 1\n")
         argv = [sys.executable, "-m", "astronous.quality.mutation", "--worktree", str(repo)]
-        argv += ["--command", f"{sys.executable} tests/check_calc.py", "--state-dir", str(self.state)]
+        argv += ["--command", f'"{sys.executable}" tests/check_calc.py', "--state-dir", str(self.state)]
         argv += ["--input", str(request), "--output-json", str(self.root / "out.json")]
         process = subprocess.Popen(
-            argv, env={**os.environ, "PYTHONPATH": str(SRC)}, stdout=subprocess.DEVNULL
+            argv, env={**os.environ, "PYTHONPATH": str(SRC)}, stdout=subprocess.DEVNULL, **STOPPABLE
         )
         self.addCleanup(process.kill)
         deadline = time.monotonic() + 10
         while (repo / "calc.py").read_bytes() == original and time.monotonic() < deadline:
             time.sleep(0.02)
         self.assertNotEqual((repo / "calc.py").read_bytes(), original, "the mutation never started")
-        process.send_signal(signal.SIGTERM)
+        ask_to_stop(process)
         self.assertEqual(process.wait(timeout=10), 143)
         self.assertEqual((repo / "calc.py").read_bytes(), original)
 
@@ -706,7 +700,8 @@ class ReviewDefectTest(TemporaryRepositoryCase):
         journal.clear(self.state, repo.resolve())
 
         original = (repo / "calc.py").read_bytes()
-        rel_repo = Path(os.path.relpath(repo, Path.cwd()))
+        self.enterContext(contextlib.chdir(self.root))  # Windows has no relative path to another drive.
+        rel_repo = Path(os.path.relpath(repo, self.root))
         journal.record(self.state, rel_repo, "calc.py", original)
         (repo / "calc.py").write_bytes(b"mutated")
         self.assertEqual(journal.recover(self.state, rel_repo), 1)

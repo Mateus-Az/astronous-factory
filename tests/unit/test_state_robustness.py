@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+import sys
 import unittest
 from dataclasses import replace
 from unittest import mock
@@ -46,6 +47,7 @@ class MergeProofTest(RepositoryTestCase):
         with mock.patch.dict(os.environ, {"GIT_DIR": str(other / ".git")}):
             self.assertFalse(self.merged())
 
+    @unittest.skipIf(sys.platform == "win32", "reason: Windows filenames are always Unicode")
     def test_a_branch_name_that_is_not_utf8_does_not_stop_the_others(self) -> None:
         (self.clone / ".git" / "refs" / "heads" / os.fsdecode(b"caf\xe9")).write_text(f"{self.tip}\n")
         self.assertIn("work", Repository(self.clone).tips("main"))

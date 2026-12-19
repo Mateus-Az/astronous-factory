@@ -6,12 +6,15 @@ from functools import partial
 from typing import Any, TypeVar
 
 from astronous.common.errors import ConfigError
+from astronous.common.names import problem_of
 from astronous.config import units
 from astronous.config.document import Node
 from astronous.config.problems import Problems, unknown
 
 _Value = TypeVar("_Value")
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+_LARGEST_EXIT_CODE = 0xFFFFFFFF
+"""Windows reports why a program could not start with such numbers; a missing library is 3221225781."""
 _PLACEHOLDER = re.compile(r"\{([A-Za-z_]+)\}")
 
 
@@ -52,6 +55,8 @@ class Reader:
                 self.refuse(
                     name, "a name starts with a letter or digit and uses only those, `.`, `_` and `-`"
                 )
+            elif problem := problem_of(name, self._entries):
+                self.refuse(name, f"{problem}; choose another name")
         return tuple(name for name in self._entries if _NAME.fullmatch(name))
 
     def children(self) -> Iterator[tuple[str, "Reader"]]:
@@ -171,8 +176,10 @@ def _names(value: Any) -> tuple[str, ...]:
 
 
 def _exit_codes(value: Any) -> tuple[int, ...]:
-    if not isinstance(value, list) or not all(type(item) is int and 1 <= item <= 255 for item in value):
-        raise ConfigError(f"must be a list of exit codes from 1 to 255, such as [2, 75], not {value!r}")
+    if not isinstance(value, list) or not all(
+        type(item) is int and 1 <= item <= _LARGEST_EXIT_CODE for item in value
+    ):
+        raise ConfigError(f"must be a list of exit codes from 1 up, such as [2, 75], not {value!r}")
     return tuple(value)
 
 

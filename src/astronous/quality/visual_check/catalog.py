@@ -14,6 +14,7 @@ from typing import Any
 
 from astronous.common import files
 from astronous.common.errors import ConfigError
+from astronous.common.names import problem_of
 from astronous.quality.visual_check.measures import Box, Sanity
 
 DEFAULT_CATALOG = Path(__file__).with_name("default_catalog.yaml")
@@ -150,6 +151,8 @@ def _check_scenes(scenes: tuple[Scene, ...]) -> None:
             raise ConfigError(
                 f"scene id '{scene_id}' appears twice; ids name capture folders and must be unique"
             )
+        if reason := problem_of(scene_id, counts):
+            raise ConfigError(f"scene id '{scene_id}' cannot name a folder: it {reason}")
     for scene in scenes:
         if scene.stability is not None and "frame" not in pattern_fields(scene.frames):
             raise ConfigError(

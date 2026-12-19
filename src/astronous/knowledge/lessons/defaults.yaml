@@ -14,7 +14,7 @@ audit:
 # First matching cause wins. `extract` turns a failure record into a proposal for its cause.
 causes:
   - name: machine
-    pattern: "killed|no space left|connection (closed|reset|timed out|refused)|cannot allocate"
+    pattern: "killed|no space left|connection (closed|reset|timed out|refused)|cannot allocate|not enough (space on|memory)|forcibly closed|actively refused|paging file|insufficient system resources"
     rule: "A machine error (disk, memory, connection) is not your code: check the machine and retry before changing anything."
   - name: missing-test
     pattern: "did not run|was not run|not tested"

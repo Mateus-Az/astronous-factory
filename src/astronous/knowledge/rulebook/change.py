@@ -6,6 +6,10 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from astronous.common.paths import with_slashes
+from astronous.common.trees import long_form
+from astronous.knowledge.rulebook.system import is_link
+
 Line = tuple[int, str]
 MAX_FILE_BYTES = 20 * 1024 * 1024
 _PROBE_BYTES = 4096
@@ -17,6 +21,8 @@ class Content:
     text: str | None
     """None for a binary file, and for one that is too large."""
     is_too_large: bool = False
+    is_unreadable: bool = False
+    """It is there, and the system refused to open it."""
 
 
 @dataclass(frozen=True)
@@ -50,8 +56,8 @@ def whole_tree(folder: Path, paths: tuple[str, ...]) -> Change:
 
 def read_content(folder: Path, path: str) -> Content | None:
     """Read a file of the project. A link is not followed: it could lead outside."""
-    target = folder / path
-    if any((folder / parent).is_symlink() for parent in list(PurePosixPath(path).parents)[:-1]):
+    target, names = long_form(folder) / path, PurePosixPath(with_slashes(path))
+    if any(is_link(folder / parent) for parent in list(names.parents)[:-1]):
         return None
     try:
         status = target.lstat()
@@ -63,8 +69,10 @@ def read_content(folder: Path, path: str) -> Content | None:
             is_too_large = status.st_size > MAX_FILE_BYTES
             if not is_binary and not is_too_large:
                 content += stream.read()
-    except OSError:
+    except (FileNotFoundError, NotADirectoryError):
         return None
+    except OSError:
+        return Content(0, None, is_unreadable=True)
     if is_binary or is_too_large:
         return Content(status.st_size, None, is_too_large and not is_binary)
     return Content(status.st_size, content.decode("utf-8", errors="replace"))
@@ -74,6 +82,6 @@ def list_files(folder: Path) -> tuple[str, ...]:
     """List the files below a folder without following links. Hidden folders and files are skipped."""
     found: list[str] = []
     for parent, folders, files in os.walk(folder):
-        folders[:] = [name for name in folders if name[0] != "."]
+        folders[:] = [name for name in folders if name[0] != "." and not is_link(Path(parent, name))]
         found += [(Path(parent) / name).relative_to(folder).as_posix() for name in files if name[0] != "."]
     return tuple(sorted(found))

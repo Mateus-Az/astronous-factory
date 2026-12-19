@@ -9,8 +9,9 @@ from typing import Any
 from urllib.parse import quote, urlencode
 
 from astronous.common.errors import AstronousError, ConfigError
+from astronous.common.files import decode_written
 from astronous.config.model import Factory
-from astronous.config.sections import ANY_ADDRESS
+from astronous.config.sections import calling_address
 
 JsonObject = dict[str, Any]
 
@@ -60,16 +61,15 @@ def connect(factory: Factory) -> Client:
     Raises:
         ConfigError: The secret cannot be read, or cannot travel in a header.
     """
-    host = "127.0.0.1" if factory.host == ANY_ADDRESS else factory.host
-    return Client(host, factory.port, read_secret(factory.operator_secret))
+    return Client(calling_address(factory.host), factory.port, read_secret(factory.operator_secret))
 
 
 def read_secret(path: Path) -> str:
     try:
-        secret = path.read_text(encoding="ascii").strip()
+        secret = decode_written(path.read_bytes()).strip()
     except (OSError, UnicodeDecodeError) as error:
         raise ConfigError(f"the secret in {path} cannot be read: {error}") from error
-    if not secret or not secret.isprintable():
+    if not secret or not secret.isascii() or not secret.isprintable():
         raise ConfigError(
             f"{path} must hold one line of text; `astronous init` writes a new one if you delete it"
         )

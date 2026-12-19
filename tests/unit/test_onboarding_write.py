@@ -2,6 +2,7 @@
 
 import multiprocessing
 import stat
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -49,7 +50,10 @@ class WriteTest(unittest.TestCase):
         self.assertFalse(data["accounts"]["account-a"]["enabled"])
         self.assertIn("shop", data["projects"])
         for name in ("worker", "operator"):
-            self.assertEqual(stat.S_IMODE((self.config.parent / "secrets" / name).stat().st_mode), 0o600)
+            secret_path = self.config.parent / "secrets" / name
+            self.assertTrue(secret_path.read_text(encoding="utf-8").strip())
+            if sys.platform != "win32":
+                self.assertEqual(stat.S_IMODE(secret_path.stat().st_mode), 0o600)
 
     def test_a_second_project_is_added_and_the_first_stays_untouched(self) -> None:
         self.add("shop")
@@ -114,7 +118,7 @@ class WriteTest(unittest.TestCase):
         self.assertEqual(data["machines"], {})
 
     def test_two_processes_adding_at_once_both_end_up_in_the_file(self) -> None:
-        context = multiprocessing.get_context("fork")
+        context = multiprocessing.get_context("spawn" if sys.platform == "win32" else "fork")
         workers = [
             context.Process(target=_add_in_process, args=(str(self.config), str(self.root), f"proj{i}"))
             for i in range(6)

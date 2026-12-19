@@ -6,9 +6,8 @@ Pure: no clock, no environment and no files are read here. The resolver is the o
 from __future__ import annotations
 
 import os
-import posixpath
 
-from astronous.safety.guard import checks
+from astronous.safety.guard import checks, winpaths
 from astronous.safety.guard.analyzer import analyze
 from astronous.safety.guard.context import (
     Budget,
@@ -43,17 +42,21 @@ def evaluate(event: Event, policy: Policy, resolve_real: Resolver = os.path.real
     """
     environment = dict(event.environment or {})
     if event.current_dir:
-        environment["PWD"] = posixpath.normpath(event.current_dir)
+        environment["PWD"] = winpaths.normalize(event.current_dir)
+    # Windows calls it otherwise, and Git Bash and PowerShell give every command a `HOME` all the same.
+    home = environment.get("HOME") or environment.get("USERPROFILE", "")
+    if home:
+        environment["HOME"] = home
     context = Context(
         policy=policy,
         scope=event.scope,
         current_branch=event.current_branch,
-        roots=build_roots(event.scope, environment.get("HOME", ""), resolve_real),
+        roots=build_roots(event.scope, home, resolve_real),
         homes=build_homes(environment, resolve_real),
         resolve_real=resolve_real,
     )
     walk = Walk(
-        cwd=posixpath.normpath(event.current_dir) if event.current_dir else None,
+        cwd=winpaths.normalize(event.current_dir) if event.current_dir else None,
         environment=environment,
         violations=[],
         budget=Budget(len(event.command) + NESTED_CHARACTERS),

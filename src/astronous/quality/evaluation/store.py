@@ -5,7 +5,6 @@ One file per run, replaced in one step, so a crash loses at most the runs in pro
 
 import json
 import math
-import shutil
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
@@ -15,6 +14,7 @@ from astronous.common import files
 from astronous.common.errors import StateError
 from astronous.common.locks import try_lock
 from astronous.quality.evaluation.model import RunResult
+from astronous.quality.evaluation.trees import discard
 
 ID_LENGTH = 16
 """Hexadecimal digits of a hash in names: 64 bits, enough for any number of configurations."""
@@ -41,7 +41,7 @@ class Store:
                     f"another campaign is running in {self.folder}; run this again when it ends, "
                     "and it reuses the finished runs, or choose another --state-dir"
                 ) from error
-            shutil.rmtree(self.work_folder, ignore_errors=True)
+            discard(self.work_folder)
             yield
 
     def describe(self, configuration: str, description: Mapping[str, Any]) -> None:

@@ -36,7 +36,7 @@ class AgentAdapter:
         if self._definition.input is InputMode.STDIN:
             stdin = assignment.input
         elif self._definition.input is InputMode.FILE:
-            input_file.write_text(assignment.input, encoding="utf-8")
+            input_file.write_text(assignment.input, encoding="utf-8", newline="\n")
         environment = {**self._environ, **own, **assignment.environment}
         process = launch(Launch(arguments, assignment.directory, environment, stdin), folder / _PROCESS)
         return Handle(process, OutputReader(process.output))

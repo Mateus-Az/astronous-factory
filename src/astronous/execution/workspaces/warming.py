@@ -103,7 +103,7 @@ class Warmer:
             checkout.move(self._store.tree(copy), commit)
             self._finish(replace(copy, commit=commit), claim)
         except BaseException:
-            self._inventory.drop(copy)
+            self._inventory.drop(copy, claim)
             raise
         finally:
             claim.end()
@@ -128,7 +128,7 @@ class Warmer:
                 checkout.move(self._store.tree(copy), commit)
                 self._finish(replace(copy, bytes=written), claim)
             except BaseException:
-                self._inventory.drop(copy)
+                self._inventory.drop(copy, claim)
                 raise
             finally:
                 claim.end()

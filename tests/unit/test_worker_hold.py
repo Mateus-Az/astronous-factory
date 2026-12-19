@@ -43,7 +43,7 @@ class HoldsTest(unittest.TestCase):
         holds, free = self.offer({"gpu": sleeper, "cpu": ("/nonexistent/ask-owner",)}, timeout_s=0.2)
         self.assertEqual((free["gpu"], free["cpu"], free["agent"]), (0.0, 0.0, 4.0))
         self.assertIn("did not answer within 0.2 s", holds.answers["gpu"])
-        self.assertIn("/nonexistent/ask-owner cannot start: No such file", holds.answers["cpu"])
+        self.assertTrue(holds.answers["cpu"].startswith("/nonexistent/ask-owner cannot start: "))
 
     def test_nothing_is_offered_before_the_first_answer_or_after_another_question(self) -> None:
         holds = Holds()

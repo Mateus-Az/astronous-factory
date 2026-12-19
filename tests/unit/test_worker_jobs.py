@@ -5,6 +5,7 @@ import hashlib
 import json
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -368,7 +369,7 @@ class CommandJobTest(JobCase):
     def use_pool(self, script: str, kind: str = "command", **spec: Any) -> tuple[Outcome, list[str]]:
         """Run a step on a machine of a pool; also return the machine and the run that each call was told."""
         calls = self.root / "calls"
-        told = f'echo "$ASTRONOUS_POOL_MACHINE $ASTRONOUS_POOL_RUN" >>{calls}; '
+        told = f'echo "$ASTRONOUS_POOL_MACHINE $ASTRONOUS_POOL_RUN" >>"{calls.as_posix()}"; '
         steps = [{"name": "remote", "command": ["sh", "-c", told + script]}]
         with mock.patch("astronous.worker.command_jobs._ASK_AGAIN_S", 0.0):
             outcome = self.perform(kind, steps=steps, unavailable=[75], pool_machine="gpu-a", **spec)
@@ -376,7 +377,7 @@ class CommandJobTest(JobCase):
 
     def test_lost_pool_machine_is_asked_again_for_the_same_run_and_its_answer_counts(self) -> None:
         mark = self.root / "dropped"
-        script = f"test -e {mark} || {{ touch {mark}; exit 75; }}; echo ok >shot.png; echo t1 >ran.txt"
+        script = f'test -e "{mark.as_posix()}" || {{ touch "{mark.as_posix()}"; exit 75; }}; echo ok >shot.png; echo t1 >ran.txt'
         outcome, calls = self.use_pool(script, files="*.png", variants=["wide"])
         self.assertEqual((outcome.finished, outcome.cause), (True, Cause.OK), outcome.output)
         self.assertEqual([item.name for item in outcome.evidence], ["shot.png"])
@@ -398,7 +399,7 @@ class CommandJobTest(JobCase):
 
     def test_required_tests_are_read_where_the_second_try_ran(self) -> None:
         mark = self.root / "dropped"
-        script = f"test -e {mark} || {{ touch {mark}; exit 75; }}; echo t1 >ran.txt"
+        script = f'test -e "{mark.as_posix()}" || {{ touch "{mark.as_posix()}"; exit 75; }}; echo t1 >ran.txt'
         required = {"required_tests": ["t1"]}
         with mock.patch("astronous.worker.command_jobs.look", return_value=required):
             outcome, _ = self.use_pool(script, ran="ran.txt")
@@ -420,7 +421,12 @@ class CommandJobTest(JobCase):
         full = OSError(errno.ENOSPC, "No space left on device")
         copying = WorkspaceError("the tree could not be copied")
         copying.__cause__ = shutil.Error([("a", "b", str(full))])
-        cases = ((NoRoomError("4 copies, 0 of them kept"), True), (full, True), (copying, True))
+        on_windows = WorkspaceError("the tree could not be copied")
+        on_windows.__cause__ = shutil.Error(
+            [("a", "b", "[WinError 112] There is not enough space on the disk")]
+        )
+        kept = NoRoomError("4 copies, 0 of them kept")
+        cases = ((kept, True), (full, True), (copying, True), (on_windows, True))
         for error, waits in (*cases, (GitError("unknown revision"), False), (OSError("broken"), False)):
             with self.subTest(error=error), mock.patch.object(self.copies, "check_out", side_effect=error):
                 outcome = self.perform("command", steps=[{"name": "check", "command": ["true"]}])
@@ -435,7 +441,7 @@ class CommandJobTest(JobCase):
         """Run a gate on a change of `files` in a request about `a.txt`; also say whether its step ran."""
         mark, tip = self.root / "ran", self.commit("work", files, self.base)
         outcome = self.check(
-            f"touch {mark}",
+            f'touch "{mark.as_posix()}"',
             job="gate",
             input={"areas": ["a.txt"]},
             workspace={"start_commit": tip, "expected_base": self.base},
@@ -551,7 +557,7 @@ class CommandJobTest(JobCase):
         tip = self.commit("work", {"shots/cart/log.txt": "validation summary: errors=0\n"}, self.base)
         old = self.frames(self.FRAME, tip)
         self.assertIs(old.cause, Cause.INVALID_OUTPUT)
-        self.assertIn("cart/log.txt", old.output["reason"])
+        self.assertIn("cart/log.txt", old.output["reason"].replace("\\", "/"))
 
     def test_project_without_captures_is_not_judged_by_its_frames(self) -> None:
         outcome = self.check("echo x >proof.txt", job="evidence", files="proof.txt", visual_check={})
@@ -561,7 +567,16 @@ class CommandJobTest(JobCase):
         (self.root / "private.txt").write_text("private")
         for files in ("../../../private.txt", str(self.root / "private.txt")):
             self.assertFalse(self.check("true", files=files).finished)
-        linked = self.check(f"echo new >{self.root}/new; ln -s {self.root}/new link.txt", files="link.txt")
+        target = self.root / "new"
+        target.write_text("new\n")
+        probe = self.root / "probe-link"
+        try:
+            probe.symlink_to(target)
+        except OSError:
+            return
+        probe.unlink()
+        link_code = f"from pathlib import Path; Path('link.txt').symlink_to({target.as_posix()!r})"
+        linked = self.check(f'"{Path(sys.executable).as_posix()}" -c "{link_code}"', files="link.txt")
         self.assertEqual((linked.cause, linked.evidence), (Cause.INVALID_OUTPUT, ()))
 
     def test_secrets_in_the_output_are_hidden(self) -> None:

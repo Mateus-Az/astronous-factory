@@ -9,6 +9,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from astronous.common.trees import long_form
 from astronous.quality.precheck.config import Limits
 from astronous.quality.precheck.git import Git
 from astronous.quality.precheck.globs import matches
@@ -102,7 +103,7 @@ def read_text(root: Path, path: str, limits: Limits) -> str | None:
     """Return a file's text, or `None` when it is missing, behind a link, binary or over the size limit."""
     if path.lower().endswith(limits.binary_suffixes):
         return None
-    file = root / path
+    file = long_form(root) / path
     try:
         if not file.is_file() or is_linked(root, path) or file.stat().st_size > limits.max_file_bytes:
             return None

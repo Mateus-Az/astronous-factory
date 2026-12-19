@@ -5,6 +5,7 @@ import io
 import json
 import os
 import subprocess
+import sys
 import threading
 import unittest
 from pathlib import Path
@@ -101,6 +102,7 @@ class FingerprintTest(GuardTestCase):
         (self.repo / "part" / "a.txt").write_text("one and two")
         self.assertNotEqual(before, fingerprint(self.repo / "part"))
 
+    @unittest.skipIf(sys.platform == "win32", "reason: Windows file names are always Unicode")
     def test_a_file_name_that_is_not_utf8_is_read(self) -> None:
         before = fingerprint(self.repo)
         (self.repo / os.fsdecode(b"caf\xe9")).write_text("x")

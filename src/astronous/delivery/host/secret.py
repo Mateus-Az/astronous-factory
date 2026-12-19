@@ -1,10 +1,11 @@
 """Reads a secret from the place the configuration names, and keeps it out of every text."""
 
 import re
-import stat
 from collections.abc import Mapping
 
+from astronous.common.access import remedy_if_exposed
 from astronous.common.errors import ConfigError
+from astronous.common.files import decode_written
 from astronous.delivery.host.settings import SecretSource
 
 
@@ -32,9 +33,9 @@ def read_secret(source: SecretSource, environ: Mapping[str, str]) -> Secret:
     else:
         place = str(source.file)
         try:
-            if stat.S_IMODE(source.file.stat().st_mode) & 0o077:
-                raise ConfigError(f"{place} can be read by other users; run: chmod 600 {place}")
-            value = source.file.read_text(encoding="utf-8")
+            if remedy := remedy_if_exposed(source.file):
+                raise ConfigError(f"{place} can be read by other users; run: {remedy}")
+            value = decode_written(source.file.read_bytes())
         except (OSError, UnicodeDecodeError) as error:
             raise ConfigError(f"cannot read the secret in {place}: {type(error).__name__}") from error
     if not re.fullmatch(r"[!-~]+", value.strip()):

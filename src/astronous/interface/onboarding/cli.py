@@ -101,7 +101,7 @@ def _dispatch(
     )
     if args.command == "add":
         return commands.add(options, host, terminal)
-    return commands.check(options, runner, terminal, environ)
+    return commands.check(options, runner, terminal, environ, host.platform().name)
 
 
 def run() -> None:

@@ -7,6 +7,7 @@ from fnmatch import fnmatch
 from functools import partial
 from pathlib import Path
 
+from astronous.common.paths import comparable
 from astronous.safety.cleanup import git
 from astronous.safety.cleanup.context import Context
 from astronous.safety.cleanup.model import Candidate, Entry, Findings, Kind, Verdict, printable
@@ -83,8 +84,13 @@ def _check_request(ctx: Context, owner: str, found: Findings) -> None:
         found.doubts.append("no known request owns it; set worktrees.remove_unowned to remove such worktrees")
 
 
+def _is_inside(cwd: str, folder: Path) -> bool:
+    target, current = comparable(str(folder)), comparable(cwd)
+    return current == target or current.startswith(f"{target}/")
+
+
 def _check_git(ctx: Context, path: Path, real: Path, found: Findings) -> None:
-    inside = [p for p in ctx.table.processes(LOCAL) if p.cwd == str(real) or p.cwd.startswith(f"{real}/")]
+    inside = [p for p in ctx.table.processes(LOCAL) if _is_inside(p.cwd, real)]
     if LOCAL in ctx.table.unreachable:
         found.doubts.append("the processes of this machine could not be listed")
     found.require(

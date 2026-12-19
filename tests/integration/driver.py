@@ -3,6 +3,7 @@ translates nothing: what one module writes is what the next one reads."""
 
 import itertools
 import json
+import signal
 import subprocess
 import sys
 from collections.abc import Mapping
@@ -42,6 +43,8 @@ from tests.integration.world import FactoryCase, branch_diff, git
 
 PROGRAMS = Path(__file__).with_name("programs")
 PROVIDER = "provider-a"
+KILLED = int(signal.SIGTERM) if sys.platform == "win32" else -int(signal.SIGKILL)
+"""What `Popen` reports for an agent that ended itself the hard way."""
 
 
 @dataclass(frozen=True)
@@ -112,7 +115,7 @@ class Driver(FactoryCase):
         script.write_text(json.dumps({"files": session.files, "end": session.end}), encoding="utf-8")
         command = [sys.executable, str(PROGRAMS / "fake_agent.py"), str(script)]
         pipe = subprocess.PIPE
-        with subprocess.Popen(command, cwd=worktree, stdin=pipe, stdout=pipe, text=True) as worker:
+        with subprocess.Popen(command, cwd=worktree, stdin=pipe, stdout=pipe, encoding="utf-8") as worker:
             self.workers[number] = worker
             execution = Execution("builder", handle=number, session=number, worktree=str(worktree))
             self.tracker.start(request_id, execution)

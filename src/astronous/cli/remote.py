@@ -11,6 +11,7 @@ from astronous.cli import render
 from astronous.cli.client import Client, CoordinatorError, connect
 from astronous.cli.context import Answer, Context
 from astronous.common.errors import ConfigError
+from astronous.common.paths import with_slashes
 from astronous.config import load, load_factory
 from astronous.config.problems import unknown
 from astronous.coordinator.intake import MAX_ATTACHMENT_BYTES
@@ -39,7 +40,7 @@ def submit(context: Context) -> Answer:
         "title": options.title,
         "text": sys.stdin.read() if options.text == "-" else options.text or options.title,
         "done_when": "\n".join(options.done_when),
-        "areas": options.area,
+        "areas": _areas(options.area),
         "depends_on": options.after,
         "priority": options.priority,
         "risk": options.risk,
@@ -80,6 +81,11 @@ def _read_attachments(paths: Sequence[Path]) -> list[tuple[str, str, bytes]]:
     return files
 
 
+def _areas(given: Sequence[str]) -> list[str]:
+    """Spell areas as Git does: a terminal of Windows completes `src` to `.\\src\\`, which names no file there."""
+    return [with_slashes(area).removeprefix("./") for area in given]
+
+
 def edit(context: Context) -> Answer:
     options, client = context.options, _client(context)
     changes: dict[str, object] = {}
@@ -87,7 +93,8 @@ def edit(context: Context) -> Answer:
         changes["text"] = sys.stdin.read() if options.text == "-" else options.text
     if options.done_when is not None:
         changes["done_when"] = "\n".join(options.done_when)
-    for field, given in (("areas", options.area), ("depends_on", options.after)):
+    areas = options.area if options.area is None else _areas(options.area)
+    for field, given in (("areas", areas), ("depends_on", options.after)):
         if given is not None:
             changes[field] = [item for item in given if item]
     if options.risk is not None:

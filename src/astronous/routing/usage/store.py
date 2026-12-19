@@ -69,7 +69,7 @@ class UsageStore:
     def _records(self, name: str) -> list[dict[str, Any]]:
         path = self.directory / name
         try:
-            lines = path.read_text(encoding="utf-8").splitlines()
+            lines = files.once_free(lambda: path.read_text(encoding="utf-8"), "read", path).splitlines()
         except FileNotFoundError:
             return []
         try:

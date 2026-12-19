@@ -62,7 +62,7 @@ class Scoped:
                 stderr=subprocess.DEVNULL,
                 stdin=subprocess.DEVNULL,
                 timeout=ANSWER_SECONDS,
-                text=True,
+                encoding="utf-8",
                 check=False,
             )
         except (OSError, subprocess.TimeoutExpired) as error:

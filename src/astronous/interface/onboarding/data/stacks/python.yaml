@@ -12,10 +12,15 @@ commands:
   test:
     - {argv: [uv, run, pytest, "{dir}"], manager: uv, contains: pytest, file: pyproject.toml, confidence: 0.8, reason: uv.lock and pytest in pyproject.toml}
     - {argv: [poetry, run, pytest, "{dir}"], manager: poetry, contains: pytest, file: pyproject.toml, confidence: 0.8, reason: poetry.lock and pytest in pyproject.toml}
-    - {argv: [python3, -m, pytest, "{dir}"], contains: pytest, file: pyproject.toml, confidence: 0.85, reason: pytest is named in pyproject.toml}
-    - {argv: [python3, -m, pytest, "{dir}"], contains: pytest, file: tox.ini, confidence: 0.8, reason: pytest is named in tox.ini}
-    - {argv: [python3, -m, pytest, "{dir}"], contains: pytest, file: requirements.txt, confidence: 0.7, reason: pytest is named in requirements.txt}
-    - {argv: [python3, -m, unittest, discover, -s, "{dir}"], file: "**/test_*.py", confidence: 0.5, reason: test_*.py files exist, so the standard test runner is the safest guess}
+    - {argv: [python, -m, pytest, "{dir}"], platforms: [windows], contains: pytest, file: pyproject.toml, confidence: 0.85, reason: pytest is named in pyproject.toml}
+    - {argv: [python3, -m, pytest, "{dir}"], platforms: [posix], contains: pytest, file: pyproject.toml, confidence: 0.85, reason: pytest is named in pyproject.toml}
+    - {argv: [python, -m, pytest, "{dir}"], platforms: [windows], contains: pytest, file: tox.ini, confidence: 0.8, reason: pytest is named in tox.ini}
+    - {argv: [python3, -m, pytest, "{dir}"], platforms: [posix], contains: pytest, file: tox.ini, confidence: 0.8, reason: pytest is named in tox.ini}
+    - {argv: [python, -m, pytest, "{dir}"], platforms: [windows], contains: pytest, file: requirements.txt, confidence: 0.7, reason: pytest is named in requirements.txt}
+    - {argv: [python3, -m, pytest, "{dir}"], platforms: [posix], contains: pytest, file: requirements.txt, confidence: 0.7, reason: pytest is named in requirements.txt}
+    - {argv: [python, -m, unittest, discover, -s, "{dir}"], platforms: [windows], file: "**/test_*.py", confidence: 0.5, reason: test_*.py files exist, so the standard test runner is the safest guess}
+    - {argv: [python3, -m, unittest, discover, -s, "{dir}"], platforms: [posix], file: "**/test_*.py", confidence: 0.5, reason: test_*.py files exist, so the standard test runner is the safest guess}
   lint:
     - {argv: [ruff, check, "{dir}"], contains: ruff, file: pyproject.toml, confidence: 0.85, reason: ruff is configured in pyproject.toml}
-    - {argv: [python3, -m, flake8, "{dir}"], file: .flake8, confidence: 0.7, reason: .flake8 is present}
+    - {argv: [python, -m, flake8, "{dir}"], platforms: [windows], file: .flake8, confidence: 0.7, reason: .flake8 is present}
+    - {argv: [python3, -m, flake8, "{dir}"], platforms: [posix], file: .flake8, confidence: 0.7, reason: .flake8 is present}

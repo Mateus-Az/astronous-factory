@@ -117,6 +117,14 @@ class ProposalTest(LessonCase):
         second = from_check("gate", "b", "exit: t\nFAIL at /tmp/x2/cart.py:15 got 7", ["cart.py"])
         self.assertEqual(first[0]["id"], second[0]["id"])
 
+    def test_temporary_folders_of_windows_are_taken_out_of_the_name_too(self) -> None:
+        told = "exit: t\nFAIL at {place}\\cart.py:12"
+        names = {
+            from_check("gate", "a", told.format(place=place), ["cart.py"])[0]["id"]
+            for place in (r"C:\Temp\x1", r"D:\Temp\y\x2")
+        }
+        self.assertEqual(len(names), 1)
+
 
 class ConfirmedLessonTest(LessonCase):
     def test_only_a_confirmed_lesson_reaches_the_next_agent_of_the_same_files(self) -> None:

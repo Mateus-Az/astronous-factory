@@ -15,6 +15,7 @@ from typing import Any, Protocol
 from astronous.quality.evaluation import process
 from astronous.quality.evaluation.model import AgentAnswer, Decision, Ending, Solution, Task
 from astronous.quality.evaluation.trees import remove
+from astronous.quality.programs import visible_variables
 
 MAX_TEXT = 20_000
 MAX_PARTS = 100
@@ -89,8 +90,8 @@ def apply_solution(solution: Solution, folder: Path, cost: float = 0.0) -> Agent
 
 
 def environment(names: tuple[str, ...]) -> dict[str, str]:
-    """Return only the named variables, so a result never depends on one nobody declared."""
-    return {name: os.environ[name] for name in names if name in os.environ}
+    """Return the named variables and those of the system, so a result never depends on one nobody declared."""
+    return visible_variables(names, os.environ)
 
 
 def fill(command: tuple[str, ...], values: Mapping[str, str]) -> tuple[str, ...]:

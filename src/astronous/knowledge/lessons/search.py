@@ -3,9 +3,10 @@
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from fnmatch import fnmatch
+from fnmatch import fnmatchcase
 from pathlib import PurePosixPath
 
+from astronous.common.paths import with_slashes
 from astronous.knowledge.lessons.model import HIDDEN_STATES, Lesson
 from astronous.knowledge.lessons.settings import Weights
 from astronous.knowledge.lessons.text import clean, fold
@@ -59,7 +60,7 @@ def search(lessons: Sequence[Lesson], query: Query, weights: Weights) -> SearchR
     """
     terms = {fold(topic) for topic in query.topics if len(topic.strip()) >= 2}
     names = {fold(name) for name in query.names if len(name.strip()) >= 2}
-    files = [path.removeprefix("./") for path in query.files if path]
+    files = [with_slashes(path).removeprefix("./") for path in query.files if path]
     ranked = []
     for lesson in lessons:
         if lesson.state in HIDDEN_STATES and not query.include_hidden:
@@ -109,12 +110,13 @@ def _matches_file(patterns: Sequence[str], files: Sequence[str]) -> bool:
 
 
 def _matches(path: str, pattern: str) -> bool:
-    if fnmatch(path, pattern) or path.startswith(pattern):
+    pattern = with_slashes(pattern)
+    if fnmatchcase(path, pattern) or path.startswith(pattern):
         return True
     # Before any file is changed only the areas of a request are known, and those are folders or patterns.
-    if fnmatch(pattern, path) or pattern.startswith(f"{path.rstrip('/*')}/"):
+    if fnmatchcase(pattern, path) or pattern.startswith(f"{path.rstrip('/*')}/"):
         return True
-    return "/" not in pattern and fnmatch(PurePosixPath(path).name, pattern)
+    return "/" not in pattern and fnmatchcase(PurePosixPath(path).name, pattern)
 
 
 def _hit(score: int, lesson: Lesson) -> Hit:

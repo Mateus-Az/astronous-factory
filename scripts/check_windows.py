@@ -1,9 +1,9 @@
-"""Runs the unit tests on Windows, one process per file, and holds the ground that was won.
+"""Runs the tests on Windows, one process per file: all of them, or the suites named as arguments.
 
-The lists in `tests/windows_pending/`, one per part of the code, name the files that do not pass on Windows yet. A file in
-no list must pass. A last commit message with a line `Windows-Tests: name name` runs only those files.
+A last commit message with a line `Windows-Tests: name name` runs only the files that have one of these in their name.
 """
 
+import compileall
 import os
 import re
 import subprocess
@@ -12,65 +12,79 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PENDING = ROOT / "tests/windows_pending"
-LIMIT_S = 300
-TAIL_CHARS = 6000
+SUITES = ("unit", "integration", "e2e")
+LIMIT_S = {"unit": 300, "integration": 300, "e2e": 900}
+AT_ONCE = 4
+SCENES_AT_ONCE = 1
+"""Every end-to-end file runs a whole factory and waits for it only so long, so two at once make each other late."""
+TAIL_CHARS = 12_000
+NO_TESTS = 5
+"""What `unittest` answers when every test of a file was skipped or none was found."""
 
 
-def selected() -> list[str]:
-    files = sorted(path.stem for path in (ROOT / "tests/unit").glob("test_*.py"))
+def selected(suites: list[str]) -> list[str]:
+    """Return the modules to run. Suites without a match are fine as long as another suite has one."""
+    files = [path for suite in SUITES for path in sorted((ROOT / "tests" / suite).glob("test_*.py"))]
     message = subprocess.run(
         ["git", "log", "-1", "--format=%B"], cwd=ROOT, capture_output=True, encoding="utf-8", check=True
     ).stdout
     asked = re.search(r"^Windows-Tests: (.+)$", message, re.MULTILINE)
-    return [name for name in files if any(part in name for part in asked[1].split())] if asked else files
+    if asked:
+        files = [path for path in files if any(part in path.stem for part in asked[1].split())]
+        if not files:
+            sys.exit("no test file matches the names in Windows-Tests")
+    return [f"tests.{path.parent.name}.{path.stem}" for path in files if path.parent.name in suites]
 
 
-def run(name: str) -> tuple[str, str]:
-    """Return the name and why it failed; an empty reason means it passed."""
+def run(name: str) -> str:
+    """Return why the module failed, or an empty text when it passed."""
     environment = {**os.environ, "PYTHONPATH": str(ROOT / "src"), "PYTHONUTF8": "1"}
-    command = [sys.executable, "-m", "unittest", f"tests.unit.{name}"]
+    limit_s = LIMIT_S[name.split(".")[1]]
     try:
         done = subprocess.run(
-            command,
+            [sys.executable, "-m", "unittest", name],
             cwd=ROOT,
             env=environment,
             capture_output=True,
             encoding="utf-8",
             errors="replace",
-            timeout=LIMIT_S,
+            timeout=limit_s,
         )
-    except subprocess.TimeoutExpired:
-        return name, f"still running after {LIMIT_S} s"
-    return name, "" if done.returncode in (0, 5) else done.stderr[
-        -TAIL_CHARS:
-    ] or f"exit code {done.returncode}"
+    except subprocess.TimeoutExpired as late:
+        told = (late.stderr or b"").decode("utf-8", "replace")
+        return f"still running after {limit_s} s\n{told[-TAIL_CHARS:]}"
+    if done.returncode in (0, NO_TESTS):
+        return ""
+    return done.stderr[-TAIL_CHARS:] or f"exit code {done.returncode}"
 
 
-def main() -> int:
-    pending = {name for path in PENDING.glob("*.txt") for name in path.read_text(encoding="utf-8").split()}
-    names = selected()
-    if not names:
-        print("no test file matches the names in Windows-Tests")
-        return 1
-    with ThreadPoolExecutor(4) as pool:
-        results = {}
-        for name, reason in pool.map(run, names):
-            results[name] = reason
+def main(suites: list[str]) -> int:
+    unknown = set(suites) - set(SUITES)
+    if unknown:
+        sys.exit(f"no suite is called {', '.join(sorted(unknown))}; there are {', '.join(SUITES)}")
+    names = selected(suites or list(SUITES))
+    # The scenes start hundreds of programs that may not write compiled files, and each one would compile the factory.
+    compileall.compile_dir(ROOT / "src", quiet=1)
+    with ThreadPoolExecutor(SCENES_AT_ONCE if "e2e" in suites else AT_ONCE) as pool:
+        failed = []
+        for name, reason in zip(names, pool.map(run, names), strict=True):
             if reason:
-                print(f"\n=== {name} ({'pending' if name in pending else 'MUST PASS'})\n{reason}", flush=True)
-    # A busy runner makes a slow test late: what must pass gets a second try, alone.
-    lost = [name for name, reason in results.items() if reason and name not in pending and run(name)[1]]
-    won = [name for name, reason in results.items() if not reason and name in pending]
-    print(
-        f"\nwindows: {sum(not reason for reason in results.values())} of {len(results)} files pass, {len(pending)} pending"
-    )
-    if won:
-        print(f"these pass now and can leave tests/windows_pending: {' '.join(won)}")
+                failed.append(name)
+                print(f"\n=== {name}\n{reason}", flush=True)
+    # A busy runner makes a slow test late, so a file that failed gets a second try, alone.
+    lost = []
+    for name in failed:
+        reason = run(name)
+        if reason:
+            lost.append(name)
+            print(f"\n=== {name}, alone\n{reason}", flush=True)
+        else:
+            print(f"\n=== {name} passes alone", flush=True)
+    print(f"\nwindows: {len(names) - len(lost)} of {len(names)} files pass")
     if lost:
-        print(f"these must pass and do not: {' '.join(lost)}")
+        print(f"these do not: {' '.join(lost)}")
     return 1 if lost else 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

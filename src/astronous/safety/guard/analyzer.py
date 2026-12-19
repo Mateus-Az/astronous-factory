@@ -5,12 +5,11 @@ It collects violations; ranking and the final verdict belong to `engine`.
 
 from __future__ import annotations
 
-import posixpath
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import replace
 
-from astronous.safety.guard import checks, gitcheck
+from astronous.safety.guard import checks, gitcheck, windows, winpaths
 from astronous.safety.guard.context import Context, Walk, change_directory
 from astronous.safety.guard.model import RULE_RESOURCE, Violation
 from astronous.safety.guard.options import OptionSyntax, is_option, read_option
@@ -40,8 +39,18 @@ def analyze(text: str, context: Context, walk: Walk) -> None:
     """Judge every simple command in `text`, appending violations to `walk.violations`."""
     if walk.depth > MAX_DEPTH or not walk.budget.spend(len(text)):
         return
+    if walk.dialect in ("powershell", "cmd"):
+        _analyze_commands(windows.windows_commands(text, walk.environment, walk.dialect), context, walk)
+        return
+    _analyze_commands(simple_commands(text, walk.environment), context, walk)
+    extra = windows.extra_dialect(text, walk.cwd)
+    if extra is not None:
+        analyze(text, context, replace(walk.fork(), dialect=extra))
+
+
+def _analyze_commands(commands: Iterable[SimpleCommand], context: Context, walk: Walk) -> None:
     previous: SimpleCommand | None = None
-    for command in simple_commands(text, walk.environment):
+    for command in commands:
         input_text = _input_text(command, previous, walk)
         for inner in command.substitutions:
             sub_walk = replace(walk.fork(), input_text=input_text) if not command.words else walk.fork()
@@ -49,7 +58,16 @@ def analyze(text: str, context: Context, walk: Walk) -> None:
         _judge_redirects(command, context, walk)
         for word in command.words:
             _add(walk, checks.credential_violation(word, context, walk.cwd))
-        _judge_words(command.words, input_text, context, walk)
+        previous_words = strip_prefixes(previous.words) if previous else []
+        _judge_words(
+            command.words,
+            input_text,
+            context,
+            walk,
+            piped=command.piped,
+            substitutions=command.substitutions,
+            previous_words=previous_words,
+        )
         previous = command
 
 
@@ -81,7 +99,7 @@ def _input_text(command: SimpleCommand, previous: SimpleCommand | None, walk: Wa
 def _printed_text(words: Sequence[str]) -> str | None:
     if not words:
         return None
-    name = posixpath.basename(words[0])
+    name = winpaths.command_name(words[0])
     if name == "echo":
         index = 1
         while index < len(words) and _ECHO_FLAGS.fullmatch(words[index]):
@@ -112,14 +130,27 @@ def _apply_layers(
 ) -> Walk:
     current = walk
     for layer, chdir in zip(layers, chdirs, strict=True):
-        _apply_rules(posixpath.basename(layer[0]), layer[1:], context, current)
+        _apply_rules(winpaths.command_name(layer[0]), layer[1:], context, current)
         if chdir is not None:
             current = current.fork()
             current.change_directory(change_directory(current.cwd, chdir))
     return current
 
 
-def _judge_words(words: Sequence[str], input_text: str | None, context: Context, walk: Walk) -> None:
+def _judge_words(
+    words: Sequence[str],
+    input_text: str | None,
+    context: Context,
+    walk: Walk,
+    *,
+    piped: bool = False,
+    substitutions: Sequence[str] = (),
+    previous_words: Sequence[str] = (),
+) -> None:
+    assigned = windows.ps_assignment(words)
+    if assigned is not None:
+        walk.environment[assigned[0]] = assigned[1]
+        return
     unwrapped = unwrap(words)
     if not unwrapped.layers:
         _remember_assignments(words, walk)
@@ -129,15 +160,63 @@ def _judge_words(words: Sequence[str], input_text: str | None, context: Context,
     if unwrapped.script is not None:
         analyze(unwrapped.script, context, child)
         return
-    name, args = posixpath.basename(unwrapped.layers[-1][0]), unwrapped.layers[-1][1:]
+    name, args = winpaths.command_name(unwrapped.layers[-1][0]), unwrapped.layers[-1][1:]
+    _add(
+        current_walk,
+        windows.process_violation(
+            name,
+            args,
+            piped=piped,
+            substitutions=substitutions,
+            previous_words=previous_words,
+            context=context,
+        ),
+    )
+    if _judge_windows_command(name, args, input_text, context, current_walk, walk):
+        return
+    _judge_posix_command(name, args, input_text, context, current_walk, walk)
+
+
+def _judge_windows_command(
+    name: str,
+    args: Sequence[str],
+    input_text: str | None,
+    context: Context,
+    current_walk: Walk,
+    walk: Walk,
+) -> bool:
+    child = replace(current_walk.fork(), input_text=input_text)
+    if name in windows.POWERSHELL_NAMES:
+        script, working_dir = windows.powershell_script(args, input_text)
+        ps_walk = replace(child, dialect="powershell")
+        if working_dir is not None:
+            ps_walk.change_directory(change_directory(ps_walk.cwd, working_dir))
+        analyze(script or "", context, ps_walk)
+        return True
+    if name in windows.CMD_NAMES:
+        analyze(windows.cmd_script(args) or "", context, replace(child, dialect="cmd"))
+        return True
+    if name in windows.PS_EXECUTORS:
+        body = " ".join(args) or (input_text or "")
+        _run_same_shell(body, context, current_walk, walk, dialect="powershell")
+        return True
+    return False
+
+
+def _judge_posix_command(
+    name: str,
+    args: Sequence[str],
+    input_text: str | None,
+    context: Context,
+    current_walk: Walk,
+    walk: Walk,
+) -> None:
+    child = replace(current_walk.fork(), input_text=input_text)
     if name in _SHELLS:
         analyze(_shell_script(args, input_text) or "", context, child)
     elif name == "eval":
-        body = args[1:] if args[:1] == ("--",) else args
-        same_shell = replace(current_walk, depth=current_walk.depth + 1)
-        analyze(" ".join(body), context, same_shell)
-        if current_walk is walk:
-            walk.cwd = same_shell.cwd
+        eval_args = args[1:] if args[:1] == ("--",) else args
+        _run_same_shell(" ".join(eval_args), context, current_walk, walk)
     elif name == "trap":
         analyze(_trap_action(args), context, child)
     elif name == "ssh":
@@ -146,6 +225,15 @@ def _judge_words(words: Sequence[str], input_text: str | None, context: Context,
         _judge_find(args, context, current_walk)
     elif current_walk is walk:
         _follow_shell_state(name, args, walk)
+
+
+def _run_same_shell(
+    script: str, context: Context, current_walk: Walk, walk: Walk, *, dialect: str | None = None
+) -> None:
+    same_shell = replace(current_walk, depth=current_walk.depth + 1, dialect=dialect or current_walk.dialect)
+    analyze(script, context, same_shell)
+    if current_walk is walk:
+        walk.cwd = same_shell.cwd
 
 
 def _trap_action(args: Sequence[str]) -> str:
@@ -162,11 +250,11 @@ def _trap_action(args: Sequence[str]) -> str:
 
 def _follow_shell_state(name: str, args: Sequence[str], walk: Walk) -> None:
     """Keep the directory and the variables of the walk as the shell itself would after this command."""
-    if name in ("cd", "pushd"):
+    if name in ("cd", "chdir", "pushd", "set-location", "sl", "push-location"):
         walk.change_directory(_next_directory(args, walk))
-    elif name == "popd":
+    elif name in ("popd", "pop-location"):
         walk.change_directory(None)
-    elif name in _DECLARATIONS:
+    elif name in _DECLARATIONS or (name == "set" and walk.dialect == "cmd"):
         _remember_assignments(args, walk)
     elif name in ("for", "select", "read", "unset"):
         walk.environment.update(dict.fromkeys(args[:1] if name in ("for", "select") else args, UNKNOWN))
@@ -225,7 +313,9 @@ def _remote_script(args: Sequence[str], input_text: str | None) -> str | None:
 def _next_directory(args: Sequence[str], walk: Walk) -> str | None:
     if list(args[-1:]) == ["-"]:
         return None
-    targets = [arg for arg in args if not arg.startswith("-")] or [walk.environment.get("HOME", UNKNOWN)]
+    targets = [arg for arg in args if not arg.startswith("-") and arg.casefold() != "/d"] or [
+        walk.environment.get("HOME") or walk.environment.get("USERPROFILE", UNKNOWN)
+    ]
     return change_directory(walk.cwd, targets[0])
 
 
@@ -239,6 +329,7 @@ def _apply_rules(name: str, args: Sequence[str], context: Context, walk: Walk) -
         _add(walk, checks.write_violation(path, context, walk))
     if walk.remote:
         return
+    _add(walk, windows.removal_command_violation(name, args, context))
     for path in removed_paths(name, args):
         _add(walk, checks.removal_violation(path, context, walk))
         _add(walk, checks.protected_file_violation(path, context, walk))
@@ -261,7 +352,7 @@ def _judge_find(args: Sequence[str], context: Context, walk: Walk) -> None:
         program = _until_terminator(rest[index + 1 :])
         _judge_words(program, None, context, walk.fork())
         layers = unwrap(program).layers
-        deletes |= bool(layers) and is_remover(posixpath.basename(layers[-1][0]))
+        deletes |= bool(layers) and is_remover(winpaths.command_name(layers[-1][0]))
     if walk.remote or not deletes:
         return
     check = (

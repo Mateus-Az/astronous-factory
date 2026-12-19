@@ -1,2 +1,0 @@
-test_workspaces
-test_workspaces_parts

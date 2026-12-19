@@ -1,12 +1,12 @@
 """Runs a command in new kernel namespaces with bubblewrap: only the granted paths exist and the network is closed."""
 
-import os
 import sys
 from collections.abc import Iterable
 from pathlib import Path
 
 from astronous.safety.sandbox.model import ISOLATION, SANDBOX_HOME, Launch, Plan, Protection, Stop
 from astronous.safety.sandbox.plain import with_process_limits
+from astronous.safety.sandbox.system import user_ids
 
 RELAY = Path(__file__).with_name("relay.py")
 INSIDE = Path("/run/astronous")
@@ -24,10 +24,9 @@ class Bubblewrap:
         self._memory_is_limited = memory_is_limited
 
     def launch(self, plan: Plan) -> Launch:
+        uid, gid = user_ids()
         identity = plan.folder / PASSWD
-        identity.write_text(
-            f"agent:x:{os.getuid()}:{os.getgid()}::{SANDBOX_HOME}:/bin/sh\n", encoding="utf-8"
-        )
+        identity.write_text(f"agent:x:{uid}:{gid}::{SANDBOX_HOME}:/bin/sh\n", encoding="utf-8")
         argv = [self._program, *BASE]
         for folder in ("/dev/shm", "/tmp", str(SANDBOX_HOME)):
             argv += ["--size", str(plan.limits.temporary), "--tmpfs", folder]

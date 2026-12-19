@@ -1,11 +1,11 @@
 """Opens a rule or a skill in the person's editor, on a copy: the rulebook changes only when the result is valid."""
 
-import shlex
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
+from astronous.common.commands import split_command, startable
 from astronous.knowledge.rulebook import service
 from astronous.knowledge.rulebook.folders import read_rulebook
 from astronous.knowledge.rulebook.history import Author
@@ -28,8 +28,8 @@ def edit_by_hand(rulebook: Rulebook, name: str, editor: str, author: Author) -> 
     drafts.mkdir(parents=True, exist_ok=True)
     copy = Path(tempfile.mkdtemp(dir=drafts)) / Path(path).name
     copy.write_bytes(before[path])
-    command = [*shlex.split(editor), str(copy)]
-    if code := subprocess.run(command, check=False).returncode:
+    command = [*split_command(editor), str(copy)]
+    if code := subprocess.run(startable(command, None, None), check=False).returncode:
         shutil.rmtree(copy.parent)
         raise RulebookError(f"the editor ended with {code}; nothing changed")
     written = copy.read_bytes()

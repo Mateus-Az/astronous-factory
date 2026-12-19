@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 from astronous.safety.sandbox.model import Launch, Limits, Plan, Protection, Stop
+from astronous.safety.sandbox.system import IS_WINDOWS, PLAIN_PROTECTIONS, plain_environment
 
 LAUNCHER = Path(__file__).with_name("launcher.py")
 
@@ -19,14 +20,14 @@ def with_process_limits(argv: tuple[str, ...], limits: Limits, memory: bool) -> 
 
 class Plain:
     name = "plain"
-    protections: frozenset[Protection] = frozenset()
+    protections: frozenset[Protection] = PLAIN_PROTECTIONS
 
     def launch(self, plan: Plan) -> Launch:
-        folders = {"HOME": str(plan.folder / "home"), "TMPDIR": str(plan.folder / "tmp")}
-        for folder in folders.values():
-            Path(folder).mkdir(exist_ok=True)
+        environment = plain_environment(plan.folder, plan.environment)
+        if IS_WINDOWS:
+            return Launch(plan.command, environment, job_limits=plan.limits)
         argv = with_process_limits(plan.command, plan.limits, memory=True)
-        return Launch(argv, {**folders, **plan.environment})
+        return Launch(argv, environment)
 
     def end(self, plan: Plan) -> Stop | None:
         return None

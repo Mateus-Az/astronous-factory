@@ -3,6 +3,8 @@
 import contextlib
 import io
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,6 +12,7 @@ from unittest import mock
 
 from astronous.cli.main import main
 from astronous.cli.scaffold import create_home
+from astronous.common import console
 from astronous.config import load
 
 EXAMPLES = Path(__file__).parents[2] / "examples"
@@ -47,14 +50,39 @@ class CommandTest(unittest.TestCase):
 
 
 class InitTest(CommandTest):
-    def test_new_home_is_valid_and_its_secrets_are_private(self) -> None:
+    def test_new_home_is_valid_and_its_secrets_differ(self) -> None:
         code, text, _ = self.run_command("init")
         self.assertEqual((code, text.count("created ")), (0, 3))
         loaded = load(self.home / "astronous.yaml")
         self.assertTrue(any("none is enabled" in warning for warning in loaded.warnings))
         secrets = [self.home / "secrets" / name for name in ("worker", "operator")]
-        self.assertEqual([path.stat().st_mode & 0o777 for path in secrets], [0o600, 0o600])
         self.assertNotEqual(secrets[0].read_text(), secrets[1].read_text())
+
+    @unittest.skipIf(sys.platform == "win32", "reason: the mode of a file says nothing on Windows")
+    def test_new_secrets_are_private(self) -> None:
+        self.run_command("init")
+        secrets = [self.home / "secrets" / name for name in ("worker", "operator")]
+        self.assertEqual([path.stat().st_mode & 0o777 for path in secrets], [0o600, 0o600])
+
+    @unittest.skipUnless(sys.platform == "win32", "reason: only Windows has access lists")
+    def test_new_secrets_are_private_in_a_folder_that_everyone_reads(self) -> None:
+        everyone = "*S-1-1-0"
+        self.home.mkdir()
+        subprocess.run(
+            ["icacls", str(self.home), "/grant", f"{everyone}:(OI)(CI)R"], check=True, capture_output=True
+        )
+        self.run_command("init")
+        saved = self.home / "access"
+        for name, is_open in (
+            ("astronous.yaml", True),
+            ("secrets/worker", False),
+            ("secrets/operator", False),
+        ):
+            subprocess.run(
+                ["icacls", str(self.home / name), "/save", str(saved)], check=True, capture_output=True
+            )
+            with self.subTest(name):
+                self.assertEqual(";;;WD)" in saved.read_text(encoding="utf-16-le"), is_open)
 
     def test_second_run_replaces_nothing_and_repairs_what_is_missing(self) -> None:
         self.run_command("init")
@@ -93,3 +121,32 @@ class ValidateTest(CommandTest):
         code, _, errors = self.run_command("validate")
         self.assertEqual(code, 1)
         self.assertIn("run `astronous init`", errors)
+
+
+class ConsoleTest(CommandTest):
+    def write_arrow(self, is_windows: bool) -> bytes:
+        raw = io.BytesIO()
+        stream = io.TextIOWrapper(raw, encoding="cp1252", errors="replace")
+        with mock.patch.object(console, "IS_WINDOWS", is_windows), mock.patch.object(sys, "stdout", stream):
+            console.prepare_console()
+            print("queue \u2192 main", end="", flush=True)
+        return raw.getvalue()
+
+    def test_only_on_windows_the_console_becomes_utf8(self) -> None:
+        self.assertEqual(self.write_arrow(is_windows=True), "queue \u2192 main".encode())
+        self.assertEqual(self.write_arrow(is_windows=False), b"queue ? main")
+
+    @unittest.skipUnless(sys.platform == "win32", "reason: only a Windows console has a code page")
+    def test_a_path_outside_the_code_page_is_printed(self) -> None:
+        home = self.home / "queue \u2192 main"
+        environment = {
+            **os.environ,
+            "ASTRONOUS_HOME": str(home),
+            "PYTHONUTF8": "0",
+            "PYTHONIOENCODING": "cp1252",
+        }
+        done = subprocess.run(
+            [sys.executable, "-m", "astronous.cli", "init"], env=environment, capture_output=True, timeout=60
+        )
+        self.assertEqual((done.returncode, done.stderr), (0, b""))
+        self.assertIn(str(home), done.stdout.decode("utf-8"))

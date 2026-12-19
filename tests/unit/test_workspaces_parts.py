@@ -19,6 +19,7 @@ from typing import Any
 from unittest import mock
 
 from astronous.common.errors import ConfigError
+from astronous.common.trees import remove_tree
 from astronous.execution.workspaces import (
     CacheAccess,
     Command,
@@ -34,12 +35,14 @@ from astronous.execution.workspaces import (
     run_command,
 )
 from astronous.execution.workspaces.cli import main
-from astronous.execution.workspaces.cloning import can_share, copy_tree, find_mentions, remove_tree
+from astronous.execution.workspaces.cloning import can_share, copy_tree, find_mentions
 from astronous.execution.workspaces.model import Copy, State
 from astronous.execution.workspaces.room import Unused, Use, choose_removals
-from tests.unit.workspaces_world import INSTALL, UNLIMITED, PoolCase
+from tests.unit.workspaces_world import INSTALL, UNLIMITED, PoolCase, python
 
 GUIDE = Path(__file__).parents[2] / "docs/modules/workspaces.md"
+READ_ONLY_PROGRAM = 0o444 if sys.platform == "win32" else 0o555
+"""The mode of a file after `chmod(0o555)`: Windows tells a program by its name, not by a permission."""
 
 
 def work_in_another_process(root: str, repository: str, commit: str, name: str) -> list[str]:
@@ -137,17 +140,26 @@ class CopyingTrees(unittest.TestCase):
             written = copy_tree(self.source, target, shares=shares)
             self.assertEqual(written, 0 if shares else 8)
             self.assertEqual(
-                ((target / "one").stat().st_mode & 0o777, (target / "link").readlink()), (0o555, Path("one"))
+                ((target / "one").stat().st_mode & 0o777, (target / "link").readlink()),
+                (READ_ONLY_PROGRAM, Path("one")),
             )
             (target / "two").chmod(0o644)
             (target / "two").write_text("changed")
             self.assertEqual((self.source / "one").read_text(), "text")
 
+    @unittest.skipIf(sys.platform == "win32", "reason: only Linux has the request that shares content")
     def test_refused_sharing_falls_back_to_a_real_copy(self) -> None:
         (self.source / "one").write_text("text")
         with mock.patch("fcntl.ioctl", side_effect=OSError):
             self.assertFalse(can_share(self.home))
             self.assertEqual(copy_tree(self.source, self.home / "target", shares=True), 4)
+        self.assertEqual((self.home / "target/one").read_text(), "text")
+
+    @unittest.skipUnless(sys.platform == "win32", "reason: other systems may share the content")
+    def test_windows_makes_a_real_copy_even_when_asked_to_share(self) -> None:
+        (self.source / "one").write_text("text")
+        self.assertFalse(can_share(self.home))
+        self.assertEqual(copy_tree(self.source, self.home / "target", shares=True), 4)
         self.assertEqual((self.home / "target/one").read_text(), "text")
 
     def test_mentions_are_found_across_blocks_and_binaries_are_counted(self) -> None:
@@ -164,25 +176,37 @@ class CopyingTrees(unittest.TestCase):
 
 
 class RunningCommands(unittest.TestCase):
-    def run_shell(self, script: str, timeout_s: float = 10) -> tuple[int, str]:
-        environment = {"PATH": os.environ["PATH"]}
-        ended = run_command(Command(("sh", "-c", script), Path("/"), environment, timeout_s, trusted=True))
+    sleeper = "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])"
+
+    def run_script(self, script: str, timeout_s: float = 10) -> tuple[int, str]:
+        # Python does not start on Windows without the second one.
+        environment = {name: os.environ[name] for name in ("PATH", "SYSTEMROOT") if name in os.environ}
+        arguments = python(f"import subprocess, sys, time; {script}")
+        ended = run_command(Command(arguments, Path("/"), environment, timeout_s, trusted=True))
         return ended.exit_code, ended.output
 
     def test_only_the_end_of_a_long_output_is_kept(self) -> None:
-        code, output = self.run_shell("head -c 5000000 /dev/zero | tr '\\0' x; echo the end; exit 3")
+        code, output = self.run_script("print('x' * 5000000); print('the end'); sys.exit(3)")
         self.assertEqual((code, output[-7:]), (3, "the end"))
         self.assertLessEqual(len(output), 16_000)
 
     def test_slow_command_is_stopped_with_its_children(self) -> None:
         began = time.monotonic()
-        with self.assertRaisesRegex(PrepareError, "took longer than 0.3 s: started"):
-            self.run_shell("echo started; sleep 30 & sleep 30", 0.3)
+        with self.assertRaisesRegex(PrepareError, "took longer than 2 s: started"):
+            self.run_script(f"print('started', flush=True); {self.sleeper}; time.sleep(30)", 2)
         self.assertLess(time.monotonic() - began, 5)
 
     def test_background_child_does_not_hold_the_command(self) -> None:
         began = time.monotonic()
-        self.assertEqual(self.run_shell("sleep 30 & echo done"), (0, "done"))
+        self.assertEqual(self.run_script(f"{self.sleeper}; print('done')"), (0, "done"))
+        self.assertLess(time.monotonic() - began, 5)
+
+    def test_child_that_left_the_group_does_not_hold_the_command(self) -> None:
+        child = (
+            "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(8)'], start_new_session=True)"
+        )
+        began = time.monotonic()
+        self.assertEqual(self.run_script(f"{child}; print('done')"), (0, "done"))
         self.assertLess(time.monotonic() - began, 5)
 
     def test_missing_program_is_named(self) -> None:
@@ -192,7 +216,7 @@ class RunningCommands(unittest.TestCase):
 
 class Configuration(unittest.TestCase):
     project: dict[str, Any] = {
-        "repository": "/srv/web-shop",
+        "repository": str(Path("/srv/web-shop").absolute()),
         "prepare": [["npm", "ci"]],
         "key_files": ["package-lock.json"],
     }
@@ -238,7 +262,7 @@ class CommandLine(PoolCase):
             contextlib.redirect_stdout(output),
             contextlib.redirect_stderr(errors),
             mock.patch.dict(os.environ, {"ASTRONOUS_HOME": str(self.home / "factory")}),
-            mock.patch("os.sync"),
+            mock.patch("os.sync", create=True),
         ):
             code = main(arguments)
         return code, output.getvalue(), errors.getvalue()
@@ -262,6 +286,7 @@ class CommandLine(PoolCase):
 
     def shape(self, text: str) -> list[str]:
         """Replace what differs on every run: identifiers, places and measurements."""
+        text = text.replace("\\", "/")
         text = re.sub(r"\S*/workspaces/copies/\w+/web-shop-\w+", "COPY", text)
         text = re.sub(r"copies share it|each copy takes as much again", "SHARING", text)
         text = re.sub(r"template [0-9a-f]{12}", "template KEY", text)

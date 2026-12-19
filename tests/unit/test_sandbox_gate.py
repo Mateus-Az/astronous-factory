@@ -11,6 +11,7 @@ from astronous.common.errors import ConfigError
 from astronous.safety.sandbox.errors import SandboxError
 from astronous.safety.sandbox.gate import Gate
 from astronous.safety.sandbox.hosts import is_allowed, is_machine_address, parse_host
+from astronous.safety.sandbox.system import SUPPORTS_UNIX_SOCKETS, unix_socket
 from tests.unit.sandbox_world import SandboxTestCase
 
 FETCH = """
@@ -99,7 +100,7 @@ class HostListTest(unittest.TestCase):
 
 class GateTest(SandboxTestCase):
     def ask(self, gate: Gate, request: bytes) -> bytes:
-        with socket.socket(socket.AF_UNIX) as client:
+        with unix_socket() as client:
             client.settimeout(5)
             client.connect(str(gate.path))
             client.sendall(request)
@@ -109,6 +110,7 @@ class GateTest(SandboxTestCase):
                 answer += block
             return answer
 
+    @unittest.skipUnless(SUPPORTS_UNIX_SOCKETS, "reason: Unix sockets are not supported on this platform")
     def test_a_name_that_resolves_to_this_machine_is_refused(self) -> None:
         with (
             fake_server() as port,
@@ -118,6 +120,7 @@ class GateTest(SandboxTestCase):
             self.assertIn(b" 403 ", answer)
             self.assertEqual(gate.refused, (f"trap.example.com:{port}",))
 
+    @unittest.skipUnless(SUPPORTS_UNIX_SOCKETS, "reason: Unix sockets are not supported on this platform")
     def test_broken_requests_get_an_answer_and_open_nothing(self) -> None:
         with Gate(self.root / "gate", ["127.0.0.1:1"]) as gate:
             for request in (
@@ -131,6 +134,7 @@ class GateTest(SandboxTestCase):
                 with self.subTest(request[:30]):
                     self.assertIn(b" 405 ", self.ask(gate, request))
 
+    @unittest.skipUnless(SUPPORTS_UNIX_SOCKETS, "reason: Unix sockets are not supported on this platform")
     def test_a_listed_host_that_is_down_is_told_apart_from_a_refused_one(self) -> None:
         with socket.create_server(("127.0.0.1", 0)) as server:
             port = server.getsockname()[1]
@@ -138,15 +142,22 @@ class GateTest(SandboxTestCase):
             self.assertIn(b" 502 ", self.ask(gate, f"CONNECT 127.0.0.1:{port} HTTP/1.1\r\n\r\n".encode()))
             self.assertEqual(gate.refused, ())
 
+    @unittest.skipUnless(SUPPORTS_UNIX_SOCKETS, "reason: Unix sockets are not supported on this platform")
     def test_the_list_of_refused_hosts_is_bounded(self) -> None:
         with Gate(self.root / "gate", []) as gate:
             for number in range(70):
                 self.ask(gate, f"CONNECT host-{number}:443 HTTP/1.1\r\n\r\n".encode())
             self.assertEqual(len(gate.refused), 50)
 
+    @unittest.skipUnless(SUPPORTS_UNIX_SOCKETS, "reason: Unix sockets are not supported on this platform")
     def test_a_path_too_long_for_a_socket_is_a_clear_error(self) -> None:
         with self.assertRaisesRegex(SandboxError, "network gate"), Gate(self.root / ("x" * 120), []):
             pass
+
+    @unittest.skipIf(SUPPORTS_UNIX_SOCKETS, "reason: only applies where Unix sockets are unavailable")
+    def test_gate_reports_unix_sockets_unavailable(self) -> None:
+        with self.assertRaisesRegex(SandboxError, "Unix sockets"):
+            Gate(self.root / "gate", [])
 
     def test_inside_the_sandbox_only_the_listed_host_answers(self) -> None:
         for finding in self.each_strong_backend():

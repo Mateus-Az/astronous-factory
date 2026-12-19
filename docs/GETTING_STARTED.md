@@ -1,9 +1,12 @@
 # Getting started
 
 From a clone to one request that goes through the whole flow and reaches `main`, with a fake agent and a local Git repository; no
-provider account is needed. Every command below was run as written. **Requirements:** Linux, Python 3.11 or newer, Git 2.41 or newer, GNU `sed`.
+provider account is needed. Every Linux command below was run as written. **Requirements:** Linux or Windows 10/11, Python 3.11 or
+newer, Git 2.41 or newer (Git for Windows on Windows). See [PLATFORMS.md](PLATFORMS.md) for what was proved on each.
 
 ## 1. Install
+
+Linux:
 
 ```sh
 git clone <repository-url> astronous-factory && cd astronous-factory
@@ -12,14 +15,35 @@ python3 -m pip install -e '.[dev]'
 astronous --help
 ```
 
+Windows (PowerShell):
+
+```powershell
+git clone <repository-url> astronous-factory; Set-Location astronous-factory
+python -m venv .venv; .\.venv\Scripts\Activate.ps1
+python -m pip install -e '.[dev]'
+astronous --help
+```
+
 ## 2. Create a home and check the configuration
 
-All configuration and secrets live in `$ASTRONOUS_HOME`, never in a project repository. Use a folder of its own for this tour:
+All configuration and secrets live in `$ASTRONOUS_HOME` (PowerShell: `$env:ASTRONOUS_HOME`), never in a project repository. Use a
+folder of its own for this tour:
+
+Linux:
 
 ```sh
 export DEMO="$PWD/tour" ASTRONOUS_HOME="$PWD/tour/home"
 astronous init
 sed -i 's/enabled: false/enabled: true/' "$ASTRONOUS_HOME/astronous.yaml"
+astronous validate
+```
+
+Windows (PowerShell):
+
+```powershell
+$env:DEMO = "$PWD\tour"; $env:ASTRONOUS_HOME = "$PWD\tour\home"
+astronous init
+(Get-Content "$env:ASTRONOUS_HOME\astronous.yaml") -replace 'enabled: false', 'enabled: true' | Set-Content "$env:ASTRONOUS_HOME\astronous.yaml"
 astronous validate
 ```
 
@@ -117,4 +141,4 @@ above `feat: add hello.txt`. Stop the background jobs with `kill $(jobs -p)`.
 ## Not available yet
 
 - **Proof with 1,000 live agents:** [SCALE.md](SCALE.md) measured simulated ones.
-- **Windows and macOS:** the adapters use `pidfd_open`, and `engine.state` reads `/proc`.
+- **macOS:** it is not tested. On Windows the whole factory runs, and [PLATFORMS.md](PLATFORMS.md) says what was not proved there.

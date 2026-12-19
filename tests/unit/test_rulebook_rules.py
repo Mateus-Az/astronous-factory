@@ -1,8 +1,10 @@
 """Behavior of the pure half of the rulebook: reading a file, choosing for a request, and writing what an agent gets."""
 
+import os
 import random
 import time
 import unittest
+from pathlib import Path
 from typing import Any
 
 from astronous.knowledge.rulebook import Book, Request, Rule, RulebookError, Skill, render, select
@@ -182,6 +184,9 @@ class PathPatternTest(unittest.TestCase):
             ("a?c", "abc", True),
             ("a?c", "a/c", False),
             ("**", "anything/at/all", True),
+            ("src/ui/**", str(Path("src/ui/form.ts")), True),
+            # On POSIX this is one file with an odd name, at the top of the project.
+            ("src/ui/**", r"src\ui\form.ts", os.sep == "\\"),
         ):
             with self.subTest(pattern=pattern, path=path):
                 self.assertEqual(expected, matches(pattern, path))
@@ -189,6 +194,8 @@ class PathPatternTest(unittest.TestCase):
     def test_a_pattern_meets_the_area_of_a_task(self) -> None:
         for pattern, area, meets, whole in (
             ("src/ui/**", "src/ui/form.ts", True, True),
+            ("src/ui/**", str(Path("src/ui/form.ts")), True, True),
+            ("src/ui/**", str(Path("src/ui/**")), True, True),
             ("src/ui/*.css", "src/ui/**", True, False),
             ("src/ui/**", "src/ui/forms", True, True),
             ("src/ui/**", "src/**", True, False),
@@ -210,6 +217,11 @@ class PathPatternTest(unittest.TestCase):
 
 
 class ChoosingTest(unittest.TestCase):
+    def test_a_rule_chosen_by_path_is_delivered_however_the_system_spells_it(self) -> None:
+        book = Book((rule("ui", path=("src/ui/**",)), rule("docs", path=("docs/**",))))
+        self.assertEqual(["ui"], names(book, paths=("src/ui/form.ts",)))
+        self.assertEqual(["ui"], names(book, paths=(str(Path("src/ui/form.ts")),)))
+
     def test_each_field_of_a_scope_filters_and_its_absence_does_not(self) -> None:
         book = Book(
             (

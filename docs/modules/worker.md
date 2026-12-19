@@ -106,6 +106,8 @@ Under `$ASTRONOUS_HOME/worker/<machine>/`: `work/` (one folder per job), `spool/
 
 ## Limits
 
+- On Windows an attachment gets another name when its own cannot be a file there or differs from another only in case, and an agent or a
+  command that is stopped ends at once ([Windows audit](../WINDOWS_AUDIT.md)).
 - A message read as a file sends no receipt, so the coordinator keeps it as unread. An agent that reads skills as files cannot run
   their scripts.
 - If the worker dies and is not started again, its agents outlive the lease. Their results are refused, and they cannot write a branch of

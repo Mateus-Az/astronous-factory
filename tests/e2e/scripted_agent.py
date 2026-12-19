@@ -20,7 +20,7 @@ IDENTITY = ("-c", "user.name=Scripted Agent", "-c", "user.email=agent@example.co
 
 
 def main() -> int:
-    folder, prompt = Path(os.environ["SCRIPT_FOLDER"]), sys.stdin.read()
+    folder, prompt = Path(os.environ["SCRIPT_FOLDER"]), sys.stdin.buffer.read().decode("utf-8")
     role = _find(r"^# Role: ([\w-]+)", prompt)
     request = _find(r"^work_id: request/(\S+)$", prompt)
     account = Path(os.environ["AGENT_HOME"])
@@ -28,14 +28,14 @@ def main() -> int:
     if (account / "quota-used-up").exists():
         print("usage limit reached", file=sys.stderr)
         return 75
-    plays = json.loads((folder / "plays" / f"{request}.json").read_text())[role]
+    plays = json.loads((folder / "plays" / f"{request}.json").read_text(encoding="utf-8"))[role]
     play = plays[min(number, len(plays)) - 1]
     if "wait_for" in play:
         _wait(folder / "signals" / play["wait_for"])
     if "exit" in play:
         return int(play["exit"])
     answer = _build(play, _find(r"^base: (\w+)$", prompt)) if role == "builder" else _review(play)
-    Path(os.environ["ASTRONOUS_OUTPUT"]).write_text(json.dumps(answer))
+    Path(os.environ["ASTRONOUS_OUTPUT"]).write_text(json.dumps(answer), encoding="utf-8")
     return 0
 
 
@@ -51,7 +51,7 @@ def _record_start(folder: Path, request: str, role: str, account: str, prompt: s
     record = {"request": request, "role": role, "account": account, "pid": os.getpid(), "prompt": prompt}
     for number in range(1, 1000):
         try:
-            with (folder / f"{request}.{role}.{number}.json").open("x") as stream:
+            with (folder / f"{request}.{role}.{number}.json").open("x", encoding="utf-8") as stream:
                 json.dump(record, stream)
             return number
         except FileExistsError:
@@ -73,7 +73,8 @@ def _build(play: Play, base: str) -> Play:
     for name, change in play.get("write", {}).items():
         path = Path(name)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(change if isinstance(change, str) else _replaced(path.read_text(), change))
+        text = change if isinstance(change, str) else _replaced(path.read_text(encoding="utf-8"), change)
+        path.write_text(text, encoding="utf-8", newline="\n")
     _git("add", "--all")
     if _git("status", "--porcelain"):
         _git(*IDENTITY, "commit", "--quiet", "--message", "feat: do what was asked")
@@ -101,7 +102,8 @@ def _review(play: Play) -> Play:
 
 
 def _git(*arguments: str) -> str:
-    return subprocess.run(["git", *arguments], check=True, capture_output=True, text=True).stdout.strip()
+    done = subprocess.run(["git", *arguments], check=True, capture_output=True, encoding="utf-8")
+    return done.stdout.strip()
 
 
 if __name__ == "__main__":

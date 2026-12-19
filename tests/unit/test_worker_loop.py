@@ -18,14 +18,17 @@ from unittest import mock
 
 from astronous.adapters.process import attach
 from astronous.common.errors import AstronousError, ConfigError
+from astronous.common.processes import start_time
 from astronous.safety.loop_guard import LoopGuard, StateStore, load_config
 from astronous.worker.client import Address, Connection, UnreachableError
 from astronous.worker.facts import RepositoryWatch
+from astronous.worker.folders import JobFolders
 from astronous.worker.lease import boot_clock
 from astronous.worker.loop import Machine, MachineLostError
 from astronous.worker.observer import Observer
 from astronous.worker.service import WorkerSettings, _loop_guard, build, run
 from astronous.worker.workspace import Repositories
+from tests.unit.test_common_access import let_everyone_read
 
 SECRET = "worker-secret"
 SOURCE = Path(__file__).parents[2] / "src"
@@ -247,7 +250,7 @@ class OwnerFilesTest(unittest.TestCase):
         self.assertEqual(self.parts().tools.digest.max_lines, 7)
         for wrong in ("max_lines: 0\n", "max_line: 7\n"):
             own.write_text(wrong, encoding="utf-8")
-            with self.assertRaisesRegex(ConfigError, "config/output_digest.yaml"):
+            with self.assertRaisesRegex(ConfigError, r"config[/\\]output_digest\.yaml"):
                 self.parts()
 
     def test_the_secret_rules_of_the_owner_reach_the_worker(self) -> None:
@@ -256,7 +259,7 @@ class OwnerFilesTest(unittest.TestCase):
         self.assertEqual(self.parts().tools.gate.settings.max_file_bytes, 7 * 2**20)
         for wrong in ("max_file_mb: 0\n", "disabled_rules: 5\n", "rules: [{name: x}]\n"):
             own.write_text(wrong, encoding="utf-8")
-            with self.assertRaisesRegex(ConfigError, "config/secrets_gate.yaml"):
+            with self.assertRaisesRegex(ConfigError, r"config[/\\]secrets_gate\.yaml"):
                 self.parts()
 
 
@@ -272,6 +275,18 @@ class ServiceTest(LoopCase):
         (item,) = result["evidence"]
         self.assertEqual(self.coordinator.evidence[item["sha256"]], b"proof\n")
         self.until(lambda: not list((self.home / "worker/machine-a/work").iterdir()))
+
+    def test_a_folder_that_somebody_holds_open_does_not_stop_the_worker(self) -> None:
+        with mock.patch.object(JobFolders, "close", side_effect=PermissionError(13, "held")):
+            self.job("r-1", "true")
+            first = self.work()
+            self.until(lambda: self.coordinator.results)
+            first.set()
+            self.worker.join(10)
+            self.job("r-2", "true")
+            self.work()
+            self.until(lambda: len(self.coordinator.results) > 1)
+        self.assertIn("token-r-2", {result["token"] for result in self.coordinator.results})
 
     def test_results_wait_until_their_evidence_is_stored(self) -> None:
         order: list[str] = []
@@ -332,7 +347,7 @@ class ServiceTest(LoopCase):
         self.until(lambda: not self.coordinator.syncs[-1]["accounts"])
 
     def test_a_message_reaches_a_running_agent_and_its_receipt_comes_back(self) -> None:
-        read = f'PYTHONPATH={SOURCE} {sys.executable} -P -m astronous.knowledge.messaging --root "$ASTRONOUS_MESSAGES"'
+        read = f'PYTHONPATH="{SOURCE.as_posix()}" "{Path(sys.executable).as_posix()}" -P -m astronous.knowledge.messaging --root "$ASTRONOUS_MESSAGES"'
         self.agent_job(
             f'touch "$1/begun"; while [ ! -s "$1/got" ]; do {read} read agent --quiet >"$1/got"; done; sleep 30'
         )
@@ -343,14 +358,17 @@ class ServiceTest(LoopCase):
         self.assertIn("Hurry up", (self.signals / "got").read_text())
 
     def test_a_replaced_worker_stops_its_work_and_exits(self) -> None:
-        self.job("r-1", 'echo $$ >"$1/pid"; sleep 30')
+        code = "import os, sys, time; from pathlib import Path; (Path(sys.argv[1]) / 'pid').write_text(str(os.getpid())); time.sleep(30)"
+        self.job(
+            "r-1", "", steps=[{"name": "check", "command": [sys.executable, "-c", code, str(self.signals)]}]
+        )
         self.work()
         self.until(lambda: (self.signals / "pid").exists() and (self.signals / "pid").read_text())
         self.coordinator.errors = [(409, "session_replaced")] * 3
         self.worker.join(15)
         self.assertFalse(self.worker.is_alive())
         self.assertIsInstance(self.failure[0], MachineLostError)
-        self.until(lambda: not Path(f"/proc/{(self.signals / 'pid').read_text().strip()}").exists(), 2)
+        self.until(lambda: not start_time(int((self.signals / "pid").read_text().strip())), 2)
 
     def test_a_new_coordinator_gets_accepted_results_again(self) -> None:
         self.job("r-1", "true")
@@ -380,8 +398,8 @@ class ServiceTest(LoopCase):
             run(self.settings(), threading.Event())
 
     def test_a_secret_other_users_can_read_is_refused(self) -> None:
-        self.secret.chmod(0o644)
-        with self.assertRaisesRegex(ConfigError, "chmod 600"):
+        let_everyone_read(self.secret)
+        with self.assertRaisesRegex(ConfigError, "run: (chmod 600|icacls) "):
             run(self.settings(), threading.Event())
 
     def test_the_secret_never_reaches_a_job(self) -> None:
@@ -435,7 +453,17 @@ class LeaseTest(LoopCase):
         return connection
 
     def test_work_ends_when_the_lease_cannot_be_renewed(self) -> None:
-        self.job("r-1", 'sleep 30 & echo $! >"$1/child"; wait', timeout_s=10_000)
+        code = (
+            "import subprocess, sys, time; from pathlib import Path; "
+            "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)']); "
+            "(Path(sys.argv[1]) / 'child').write_text(str(p.pid)); p.wait()"
+        )
+        self.job(
+            "r-1",
+            "",
+            steps=[{"name": "check", "command": [sys.executable, "-c", code, str(self.signals)]}],
+            timeout_s=10_000,
+        )
         machine, connection = self.machine(), self.connect()
         machine.beat(connection)
         self.assertEqual(machine.claim(connection, {"agent": 2}), 1)
@@ -448,8 +476,8 @@ class LeaseTest(LoopCase):
         with self.assertRaises(UnreachableError):
             machine.beat(unreachable)
         self.until(lambda: not machine.jobs.holding(), 10)
-        child = Path(f"/proc/{(self.signals / 'child').read_text().strip()}")
-        self.until(lambda: not child.exists(), 2)
+        child_pid = int((self.signals / "child").read_text().strip())
+        self.until(lambda: not start_time(child_pid), 2)
 
     def test_nothing_starts_without_a_lease(self) -> None:
         machine, connection = self.machine(), self.connect()
@@ -600,8 +628,8 @@ class LeaseTest(LoopCase):
         machine, connection = self.machine(), self.connect()
         machine.beat(connection)
         machine.claim(connection, {"agent": 2})
-        self.until(lambda: not machine.jobs.holding())
-        self.assertTrue(machine.watch_changed.is_set())
+        # The job leaves the list before its folder is removed, and the signal comes after that.
+        self.until(machine.watch_changed.is_set)
         self.assertEqual(self.run_git("rev-parse", "main"), tip)
 
     def test_a_malformed_job_is_answered_and_never_run(self) -> None:

@@ -1,7 +1,6 @@
 """Behavior of cleanup: what it proves before it removes, and what it leaves alone."""
 
 import contextlib
-import fcntl
 import io
 import json
 import os
@@ -12,10 +11,12 @@ import unittest
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import yaml
 
 from astronous.common.errors import AdapterError, ConfigError
+from astronous.common.locks import lock as lock_file
 from astronous.safety.cleanup import (
     BusyError,
     Context,
@@ -99,7 +100,7 @@ class CleanupCase(unittest.TestCase):
     """A home directory, a fake set of machines, a clock and a facts file, all temporary."""
 
     def setUp(self) -> None:
-        directory = tempfile.TemporaryDirectory()
+        directory = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
         self.home = self.root / "home"
@@ -646,6 +647,31 @@ class CaptureTests(GitCase):
         self.clean()
         self.assertEqual((True, False), (cited.exists(), other.exists()))
 
+    def test_file_cited_as_windows_writes_it_is_kept(self) -> None:
+        cited, other = self.picture("web-cart", "shot.png"), self.picture("web-cart", "other.png")
+        report = self.captures / "web-shop" / "report.json"
+        report.parent.mkdir()
+        report.write_text(json.dumps({"image": "web-cart\\Shot.png"}))
+        self.merged_branch("web-cart")
+        self.configure(captures={"roots": [str(self.captures)], "citation_files": ["report.json"]})
+        self.write_facts({"web-cart": "main", "web-shop": "review"})
+        self.clean()
+        self.assertEqual((True, False), (cited.exists(), other.exists()))
+
+    def test_a_capture_that_somebody_looks_at_does_not_keep_the_others(self) -> None:
+        held, other = self.picture("web-cart", "a.png"), self.picture("web-cart", "b.png")
+        self.merged_branch("web-cart")
+        self.write_facts({"web-cart": "main"})
+
+        def remove(path: Path) -> None:
+            if path.name == held.name:
+                raise PermissionError(13, "held")
+            path.unlink()
+
+        with mock.patch("astronous.safety.cleanup.captures.remove_file", remove):
+            self.clean()
+        self.assertEqual((True, False), (held.exists(), other.exists()))
+
     def test_folder_with_a_keep_marker_keeps_its_whole_tree(self) -> None:
         deep = self.picture("web-cart/run-1/frames", "a.png")
         (self.captures / "web-cart" / "run-1" / "verdict.json").write_text("{}")
@@ -776,7 +802,7 @@ class RunGuardTests(GitCase):
         lock = self.home / "cleanup" / "lock"
         lock.parent.mkdir(parents=True)
         with lock.open("a") as held:
-            fcntl.flock(held, fcntl.LOCK_EX)
+            lock_file(held)
             with self.assertRaises(BusyError):
                 self.clean()
         self.clean()
@@ -845,7 +871,7 @@ class ConfigAndCommandTests(CleanupCase):
         self.assertEqual(3, self.run_cli("clean", "--apply")[0])
         lock = self.home / "cleanup" / "lock"
         with lock.open("a") as held:
-            fcntl.flock(held, fcntl.LOCK_EX)
+            lock_file(held)
             self.write_facts({})
             self.facts_age = 1
             self.write_facts({})

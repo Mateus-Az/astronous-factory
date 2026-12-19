@@ -3,6 +3,7 @@
 Exit codes: 0 done, 1 refused (the reason goes to standard error), 2 wrong usage, 130 interrupted.
 """
 
+import errno
 import json
 import sys
 from collections.abc import Callable, Mapping, Sequence
@@ -12,6 +13,7 @@ from astronous.cli.context import Answer, Context
 from astronous.cli.forwarded import FORWARDED
 from astronous.cli.parser import build_parser
 from astronous.common.clock import system_clock
+from astronous.common.console import IS_WINDOWS, prepare_console
 from astronous.common.errors import AstronousError
 from astronous.common.paths import home
 
@@ -43,13 +45,14 @@ COMMANDS: Mapping[str, Command] = {
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    prepare_console()
     given = list(sys.argv[1:] if argv is None else argv)
     if given and given[0] in FORWARDED:
         return FORWARDED[given[0]].run(given[0], given[1:])
     options = build_parser().parse_args(given)
     try:
         answer = COMMANDS[options.command](Context(home(), options, system_clock))
-        print(json.dumps(answer.data, ensure_ascii=False, indent=2) if options.json else answer.text)
+        _print(json.dumps(answer.data, ensure_ascii=False, indent=2) if options.json else answer.text)
     except AstronousError as error:
         print(error, file=sys.stderr)
         return 1
@@ -59,3 +62,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     except KeyboardInterrupt:
         return 130
     return 0
+
+
+def _print(text: str) -> None:
+    """Print now, so that a reader who left is noticed here. Windows reports that as a wrong argument.
+
+    Raises:
+        BrokenPipeError: Nobody reads the output any more.
+    """
+    try:
+        print(text, flush=True)
+    except OSError as error:
+        if IS_WINDOWS and error.errno == errno.EINVAL:
+            raise BrokenPipeError(error.errno, "nobody reads the output") from error
+        raise

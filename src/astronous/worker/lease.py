@@ -1,17 +1,13 @@
 """The right of this machine to run its jobs, counted with a clock that also runs while the machine sleeps."""
 
-import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from astronous.adapters.identity import boot_id
 from astronous.common.errors import StateError
 from astronous.common.files import read_json
+from astronous.common.processes import boot_clock, boot_id
 
-
-def boot_clock() -> float:
-    """Seconds since this machine started, sleep included; only differences mean anything."""
-    return time.clock_gettime(time.CLOCK_BOOTTIME)
+__all__ = ["Lease", "boot_clock", "load_lease", "save_lease"]
 
 
 @dataclass(frozen=True)

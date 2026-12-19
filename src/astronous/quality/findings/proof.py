@@ -3,10 +3,10 @@
 import hashlib
 import json
 import re
-import shlex
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
+from astronous.common.commands import split_command
 from astronous.quality.findings.errors import ProofError
 from astronous.quality.findings.model import Finding
 
@@ -66,7 +66,7 @@ def digest(*parts: object) -> str:
 
 def _command(anchor: str) -> tuple[str, ...]:
     try:
-        argv = tuple(shlex.split(anchor.strip().strip("`")))
+        argv = tuple(split_command(anchor.strip().strip("`")))
     except ValueError as error:
         raise ProofError(f"the command cannot be read ({error}); check its quotes") from error
     if not argv:

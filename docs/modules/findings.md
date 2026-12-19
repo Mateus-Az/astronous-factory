@@ -114,4 +114,6 @@ something was left unsettled. Give all reviews of a commit in one call: a later 
 - The copies hold only committed files. A command that needs installed dependencies needs a prepared `Tree`.
 - A failing command is taken at its word: code cannot tell whether it fails for the reason the reviewer gives. Output
   that differs on every run (a random order, a process number) makes an old problem look new, which blocks.
+- On Windows a command also receives the variables that system needs (`SYSTEMROOT`, `TEMP`, `PATHEXT` and alike), `HOME` in
+  `environment` brings `USERPROFILE`, and a backslash in a command belongs to a path.
 - A flaky command can be confirmed once and rejected later; it runs one time per round.

@@ -4,6 +4,8 @@ import json
 import multiprocessing
 import os
 import shutil
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -24,6 +26,7 @@ from astronous.knowledge.rulebook import (
     service,
     with_project_rules,
 )
+from astronous.knowledge.rulebook.folders import UnreadableError, read_plain
 from astronous.knowledge.rulebook.library import Rulebook
 from astronous.knowledge.rulebook.model import Book, Problem
 
@@ -96,6 +99,11 @@ def frozen_file_clock() -> Iterator[None]:
 
     with mock.patch("astronous.knowledge.rulebook.folders.os.scandir", frozen):
         yield
+
+
+def create_junction(target: Path, link: Path) -> None:
+    """Link a folder the way any Windows user may, without the privilege a symbolic link needs."""
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], check=True, capture_output=True)
 
 
 class RulebookCase(unittest.TestCase):
@@ -204,6 +212,34 @@ class EditingFilesTest(RulebookCase):
         self.assertEqual((), self.rulebook.current().skills)
         self.assertEqual(2, sum("symbolic link" in problem for problem in self.problems()))
 
+    @unittest.skipUnless(sys.platform == "win32", "reason: only Windows has junctions")
+    def test_a_junction_that_leaves_the_folder_is_never_followed(self) -> None:
+        self.add("first")
+        outside = self.home / "outside"
+        self.write_skill(outside)
+        self.write_skill(self.skills / "tidy")
+        create_junction(outside, self.skills / "tidy" / "more")
+        create_junction(outside, self.skills / "planted")
+        self.assertEqual((), self.rulebook.current().skills)
+        self.assertIn("symbolic link", "\n".join(self.problems()))
+        shutil.move(self.rules, self.home / "elsewhere")
+        create_junction(self.home / "elsewhere", self.rules)
+        (self.home / "elsewhere" / "planted.md").write_text("Planted.", encoding="utf-8")
+        self.assertEqual(["first"], list(self.texts()))
+
+    def test_a_file_replaced_by_a_link_while_it_is_opened_is_refused(self) -> None:
+        inside, outside = self.write("one", "Text."), self.home / "outside.md"
+        outside.write_text("From outside.", encoding="utf-8")
+        open_file = os.open
+
+        def swap_then_open(path: Path, flags: int) -> int:
+            inside.unlink()
+            inside.symlink_to(outside)
+            return open_file(path, flags)
+
+        with mock.patch("os.open", swap_then_open), self.assertRaises(UnreadableError):
+            read_plain(inside, "rules/one.md", 1024)
+
     def test_a_linked_rules_folder_keeps_what_was_in_use(self) -> None:
         self.add("first")
         shutil.move(self.rules, self.home / "elsewhere")
@@ -213,7 +249,8 @@ class EditingFilesTest(RulebookCase):
 
     def test_devices_large_files_and_odd_entries_are_reported(self) -> None:
         self.add("first")
-        os.mkfifo(self.rules / "pipe.md")
+        if sys.platform != "win32":
+            os.mkfifo(self.rules / "pipe.md")
         self.write("large", "x" * 20_000)
         self.write("bad name", "x")
         (self.rules / "folder").mkdir()
@@ -221,7 +258,13 @@ class EditingFilesTest(RulebookCase):
         (self.rules / ".first.md.swp").write_text("x", encoding="utf-8")
         text = "\n".join(self.problems())
         self.assertEqual(["first"], list(self.texts()))
-        for words in ("not a regular file", "larger than 16 KB", "not a valid name", "folders are not read"):
+        expected = ["larger than 16 KB", "not a valid name", "folders are not read"]
+        if sys.platform != "win32":
+            expected.insert(0, "not a regular file")
+        else:
+            with self.assertRaisesRegex(UnreadableError, "not a regular file"):
+                read_plain(self.rules / "folder", "rules/folder", 1024)
+        for words in expected:
             self.assertIn(words, text)
         self.assertNotIn("README", text)
 
@@ -242,10 +285,13 @@ class EditingFilesTest(RulebookCase):
         self.rules.mkdir()
         self.assertEqual({}, self.texts())
 
-    @unittest.skipIf(os.geteuid() == 0, "the administrator may write anywhere")
+    @unittest.skipIf(sys.platform != "win32" and os.geteuid() == 0, "reason: admin may write anywhere")
     def test_edits_that_cannot_be_recorded_still_count_and_say_so(self) -> None:
         self.write("one", "Text.")
-        (self.home / "state").mkdir(mode=0o500)
+        if sys.platform == "win32":
+            (self.home / "state").write_text("not a folder", encoding="utf-8")
+        else:
+            (self.home / "state").mkdir(mode=0o500)
         self.assertEqual({"one": "Text."}, self.texts())
         self.assertIn("could not be recorded", self.problems()[0])
 
@@ -300,6 +346,15 @@ class ChangingTest(RulebookCase):
         for name in ("../x", "a/b", ".x", ""):
             with self.subTest(name=name), self.assertRaises(RulebookError):
                 service.add_rule(self.rulebook, "" if not name else "x", {}, name, ANA)
+
+    def test_a_name_in_other_letters_is_taken_where_both_are_one_file(self) -> None:
+        service.add_rule(self.rulebook, "Use short names.", {}, "short-names", ANA)
+        if sys.platform == "win32":
+            with self.assertRaisesRegex(RulebookError, "exists already"):
+                service.add_rule(self.rulebook, "Name nothing twice.", {}, "Short-names", ANA)
+        else:
+            service.add_rule(self.rulebook, "Name nothing twice.", {}, "Short-names", ANA)
+        self.assertIn("short-names", {rule.name for rule in self.rulebook.current().rules})
 
     def test_turning_off_and_on_keeps_the_text_and_comments(self) -> None:
         self.write("one", "---\n# why\nproject: a\n---\nText.\n")
@@ -542,6 +597,41 @@ class TwoWritersTest(RulebookCase):
         service.set_state(self.rulebook, "one", "off", ANA)
         with self.assertRaisesRegex(RulebookError, "changed while you were editing"):
             service.replace_text(self.rulebook, "rules/one", before, {"rules/one.md": b"Mine."}, ANA)
+
+    def hold(self, path: Path) -> None:
+        """Keep a file open for a moment, as a reader in another process does."""
+        stream = path.open("rb")
+        timer = threading.Timer(0.3, stream.close)
+        self.addCleanup(timer.join)
+        timer.start()
+
+    def test_a_rule_that_somebody_is_reading_can_be_replaced_set_aside_and_deleted(self) -> None:
+        self.add("one")
+        path = self.rules / "one.md"
+        self.hold(path)
+        service.edit_fields(self.rulebook, "one", {}, "Replaced.", ANA)
+        self.assertEqual({"one": "Replaced."}, self.texts())
+        path.write_text("---\nroll: x\n---\nBroken.", encoding="utf-8")
+        self.hold(path)
+        _, kept = service.undo(self.rulebook, "one", ANA)
+        self.assertEqual(1, len(kept))
+        self.assertEqual({"one": "Replaced."}, self.texts())
+        self.add("two")
+        self.hold(self.rules / "two.md")
+        service.undo(self.rulebook, "two", ANA)
+        self.assertEqual({"one": "Replaced."}, self.texts())
+
+    def test_a_rule_saved_while_it_is_opened_is_read_and_not_reported(self) -> None:
+        path, open_file = self.write("one", "Old."), os.open
+        newer = [self.write("newer", "New.")]
+
+        def save_then_open(target: Path, flags: int) -> int:
+            while newer:
+                newer.pop().replace(path)
+            return open_file(target, flags)
+
+        with mock.patch("os.open", save_then_open):
+            self.assertEqual(b"New.", read_plain(path, "rules/one.md", 1024))
 
     def test_readers_never_see_a_missing_or_half_written_rule(self) -> None:
         self.add("one")

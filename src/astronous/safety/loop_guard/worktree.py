@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from astronous.common.errors import AdapterError
+from astronous.common.programs import run_text
 
 GIT_TIMEOUT_SECONDS = 60
 
@@ -22,15 +23,7 @@ def _git(path: Path, *arguments: str) -> str | None:
         if not name.startswith("GIT_") or name.startswith("GIT_CONFIG")
     }
     try:
-        done = subprocess.run(
-            command,
-            capture_output=True,
-            encoding="utf-8",
-            errors="surrogateescape",
-            env=environment,
-            timeout=GIT_TIMEOUT_SECONDS,
-            check=False,
-        )
+        done = run_text(command, GIT_TIMEOUT_SECONDS, errors="surrogateescape", env=environment)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise AdapterError(f"could not run git in {path} ({error}); check that git is installed") from error
     return done.stdout if done.returncode == 0 else None

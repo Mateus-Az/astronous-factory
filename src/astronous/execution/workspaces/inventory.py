@@ -4,7 +4,7 @@ import shutil
 
 from astronous.execution.workspaces.model import Copy, Limits, NoRoomError, Project, State, Template
 from astronous.execution.workspaces.room import Use, choose_removals, find_unused
-from astronous.execution.workspaces.store import Store
+from astronous.execution.workspaces.store import Claim, Store
 
 _HELD = (State.BUILDING, State.LEASED, State.RETURNING)
 
@@ -38,9 +38,10 @@ class Inventory:
                 newest[item.project] = item
         return {item.key for item in newest.values()}
 
-    def drop(self, copy: Copy) -> None:
-        """Take a copy that could not be filled out of the pool. Takes the lock itself."""
+    def drop(self, copy: Copy, claim: Claim) -> None:
+        """Take a copy that could not be filled out of the pool, and end its claim. Takes the lock itself."""
         with self._store.lock():
+            claim.end()
             self._store.discard(self._store.folder(copy.id))
 
     def make_room(self, needed: Use, protected: set[str]) -> None:

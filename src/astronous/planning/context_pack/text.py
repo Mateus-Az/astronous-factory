@@ -89,9 +89,18 @@ def mask_prefixes(text: str, prefixes: Mapping[str, str]) -> str:
     """
     for prefix in sorted(prefixes, key=len, reverse=True):
         if prefix.strip("/.\\"):
-            pattern = rf"(?<![\w.-]){re.escape(prefix)}(?![\w-])"
+            pattern = rf"(?<![\w.-]){_any_spelling(prefix)}(?![\w-])"
             text = re.sub(pattern, prefixes[prefix].replace("\\", "\\\\"), text)
     return text
+
+
+def _any_spelling(prefix: str) -> str:
+    """Match a Windows folder as each program prints it: `C:\\a`, `c:/a`, the `C:\\\\a` of JSON and the `/c/a` of Git Bash."""
+    if not re.match(r"[A-Za-z]:[\\/]+[^\\/]", prefix):
+        return re.escape(prefix)
+    names = [re.escape(name) for name in re.split(r"[\\/]+", prefix[2:]) if name]
+    below = "".join(r"[\\/]+" + name for name in names)
+    return f"(?i:(?:{prefix[0]}:|/{prefix[0]}){below})"
 
 
 def fold(text: str) -> str:

@@ -3,11 +3,14 @@
 from collections.abc import Mapping
 
 from astronous.adapters.model import Assignment, render
+from astronous.common.commands import PERSON_VARIABLES, SYSTEM_VARIABLES
 
 _PASSED_ON = (
     ("PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TERM", "TMPDIR")
     # `systemd-run --user`, the usual `wrap`, cannot reach its manager without these two.
     + ("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")
+    + SYSTEM_VARIABLES
+    + PERSON_VARIABLES
 )
 
 

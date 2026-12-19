@@ -1,15 +1,18 @@
 """Finds queued tasks whose file areas overlap a slice's, without comparing every pair."""
 
 import bisect
+import os
 import posixpath
 from collections.abc import Iterable
+
+from astronous.common.paths import with_slashes
 
 REPOSITORY_ROOT = "."
 
 
 def normalize_area(area: str) -> str:
-    """Spell a path prefix one way: no `./`, no doubled or trailing slash, no `x/..`."""
-    return posixpath.normpath(area) if area else area
+    """Spell a path prefix one way: `/` between names, no `./`, no doubled or trailing slash, no `x/..`."""
+    return posixpath.normpath(with_slashes(area)) if area else area
 
 
 def stays_inside_repository(area: str) -> bool:
@@ -20,6 +23,7 @@ def stays_inside_repository(area: str) -> bool:
         and normalized != REPOSITORY_ROOT
         and not normalized.startswith(("/", "../"))
         and normalized != ".."
+        and not os.path.splitdrive(normalized)[0]
     )
 
 

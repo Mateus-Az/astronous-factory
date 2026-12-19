@@ -1,13 +1,14 @@
 """The commands: each one reads its options, calls a use case and describes the result for a person and for a script."""
 
 import argparse
-import shlex
+import os
 import tempfile
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from astronous.common.commands import shown
 from astronous.knowledge.rulebook import service
 from astronous.knowledge.rulebook.advice import advise, advise_item
 from astronous.knowledge.rulebook.change import list_files, whole_tree
@@ -42,6 +43,7 @@ from astronous.knowledge.rulebook.model import (
 from astronous.knowledge.rulebook.paths import ProjectFiles
 from astronous.knowledge.rulebook.process import run_limited
 from astronous.knowledge.rulebook.select import Request
+from astronous.knowledge.rulebook.system import script_command
 from astronous.knowledge.rulebook.wiring import (
     OwnerRules,
     change_since,
@@ -132,7 +134,7 @@ def undo(ctx: Context) -> Answer:
 def allow(ctx: Context) -> Answer:
     item = ctx.owner.book(ctx.options.project, ctx.options.folder).find(ctx.options.name)
     service.allow(ctx.owner.rulebook, item, ctx.author)
-    what = f"the command `{shlex.join(item.check.value)}`" if isinstance(item, Rule) and item.check else ""
+    what = f"the command `{shown(item.check.value)}`" if isinstance(item, Rule) and item.check else ""
     what = what or f"the scripts {', '.join(getattr(item, 'scripts', ()))}"
     return Answer(
         {"key": item.key, "allowed": item.permission},
@@ -282,9 +284,9 @@ def run(ctx: Context) -> Answer:
         script = Path(copy) / skill.key / ctx.options.script
         script.chmod(0o700)
         done = run_limited(
-            [str(script), *ctx.options.arguments], Path.cwd(), ctx.owner.settings.command_seconds
+            script_command(script, ctx.options.arguments), Path.cwd(), ctx.owner.settings.command_seconds
         )
-    output = done.output.decode("utf-8", errors="replace").rstrip("\n")
+    output = done.output.decode("utf-8", errors="replace").replace(os.linesep, "\n").rstrip("\n")
     return Answer(
         None, f"{output}\n{done.problem}".strip("\n"), NO_ANSWER if done.code is None else done.code
     )

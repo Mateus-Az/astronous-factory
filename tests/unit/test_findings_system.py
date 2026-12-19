@@ -6,7 +6,6 @@ import json
 import os
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -23,6 +22,9 @@ from astronous.quality.findings.cli import main
 from astronous.quality.findings.errors import FindingError
 from astronous.quality.findings.model import Finding, Item, Member
 from astronous.quality.findings.process import Limits, run_program
+from astronous.quality.programs import visible_variables
+from tests.support.guide import run_shell
+from tests.unit.programs_world import ends_soon, possible, python
 from tests.unit.test_findings import finding
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -48,7 +50,9 @@ class SystemTest(unittest.TestCase):
         self.write({"check.py": "from cart import total\nassert total(2, 3) == 5, total(2, 3)\n"})
         self.commit({})
         git(self.shop, "switch", "-q", "-c", "work")
-        self.environ = {"ASTRONOUS_HOME": str(self.folder / "home"), "PATH": os.environ["PATH"]}
+        self.environ = visible_variables(("PATH",), os.environ) | {
+            "ASTRONOUS_HOME": str(self.folder / "home")
+        }
 
     def write(self, files: dict[str, str]) -> None:
         for name, text in files.items():
@@ -158,7 +162,7 @@ class CommandLineTest(SystemTest):
     def test_the_same_facts_return_the_stored_round_and_a_doubt_is_tried_again(self) -> None:
         self.commit({"page.py": "page = 1\n"})
         counter = self.folder / "count"
-        script = f"python3 -c \"open('{counter}', 'a').write('x'); raise SystemExit(1)\""
+        script = f"python3 -c \"open('{counter.as_posix()}', 'a').write('x'); raise SystemExit(1)\""
         proof = finding(file="page.py", line=1, anchor=script, axis="criterion")
         self.assertEqual(self.settle(proof), self.settle(proof))
         self.assertEqual(counter.read_text(), "x")
@@ -208,13 +212,11 @@ class CommandLineTest(SystemTest):
         self.assertEqual((score["confirmed"], score["turned_down"], score["confirmed_share"]), (1, 2, 0.333))
 
     def test_the_five_minute_guide_works_as_written(self) -> None:
-        guide = (ROOT / "docs" / "modules" / "findings.md").read_text()
+        guide = (ROOT / "docs" / "modules" / "findings.md").read_text(encoding="utf-8")
         script = "\n".join(re.findall(r"```sh\n(.*?)```", guide, re.DOTALL))
         environ = self.environ | {"PYTHONPATH": str(ROOT / "src"), "HOME": str(self.folder)}
-        environ["PATH"] = f"{Path(sys.executable).parent}:{environ['PATH']}"
-        done = subprocess.run(
-            ["bash", "-c", script], cwd=self.folder, env=environ, capture_output=True, text=True, timeout=60
-        )
+        environ["PATH"] = f"{Path(sys.executable).parent}{os.pathsep}{environ['PATH']}"
+        done = run_shell(script, self.folder, environ)
         self.assertIn('"status": "confirmed"', done.stdout, done.stderr)
         self.assertIn('"verdict": "CHANGES"', done.stdout)
         self.assertIn('"confirmed_share"', done.stdout)
@@ -227,14 +229,13 @@ class RepositoryTest(SystemTest):
         git(self.shop, "branch", "-f", "main")
         (self.shop / "kind.txt").unlink()
         (self.shop / "kind.txt").symlink_to("old.txt")
-        self.commit(
-            {"old.txt": "1\n2\n4\n", 'a "b"\tc.py': "x\n", "café.py": "diff --git a/x b/x\n@@ -1 +1 @@\n"}
-        )
+        (odd,) = possible('a "b"\tc.py') or ["a 'b' ü.py"]
+        self.commit({"old.txt": "1\n2\n4\n", odd: "x\n", "café.py": "diff --git a/x b/x\n@@ -1 +1 @@\n"})
         for option in ("noprefix", "mnemonicPrefix"):
             git(self.shop, "config", f"diff.{option}", "true")
         change = read_change(self.shop, "main", "HEAD")
         self.assertEqual(change.files["old.txt"], ((2, 3),))
-        self.assertEqual(change.files['a "b"\tc.py'], ((1, 1),))
+        self.assertEqual(change.files[odd], ((1, 1),))
         self.assertEqual(change.files["café.py"], ((1, 2),))
         self.assertIn("kind.txt", change.files)
 
@@ -249,28 +250,63 @@ class RepositoryTest(SystemTest):
 
 class ProgramTest(SystemTest):
     def tree(self, policy: str = "") -> FolderTree:
-        return FolderTree(self.shop, {"PATH": os.environ["PATH"]}, LIMITS, 100, lambda argv, folder: policy)
+        return FolderTree(
+            self.shop, visible_variables(("PATH",), os.environ), LIMITS, 100, lambda argv, folder: policy
+        )
 
     def test_a_program_that_hangs_is_killed_with_its_children(self) -> None:
         marker = self.folder / "alive"
-        script = f"(sleep 1.5; touch {marker}) & sleep 30"
+        late = f"import time; time.sleep(1.5); open({str(marker)!r}, 'w').close()"
+        family = "import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', sys.argv[1]])\n"
         started = time.monotonic()
-        done = run_program(["sh", "-c", script], self.folder, self.environ, Limits(0.3, 100))
+        done = run_program(
+            [*python(family + "time.sleep(30)"), late], self.folder, self.environ, Limits(0.8, 100)
+        )
         self.assertIsNone(done.code)
         self.assertLess(time.monotonic() - started, 5)
-        time.sleep(1.6)
+        time.sleep(2.2)
         self.assertFalse(marker.exists())
 
     def test_errors_belong_to_a_failure_but_not_to_an_answer(self) -> None:
-        noisy = ["sh", "-c", "echo wrong >&2; exit 1"]
+        noisy = python("import sys; sys.exit('wrong')")
         self.assertIn("wrong", self.tree().run(noisy).trace)
         self.assertEqual(run_program(noisy, self.folder, self.environ, LIMITS, "question").output, "")
 
     def test_a_child_left_behind_does_not_hold_the_answer(self) -> None:
+        leave = (
+            "import subprocess, sys; subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])\n"
+            "print('done')"
+        )
         started = time.monotonic()
-        done = run_program(["sh", "-c", "sleep 30 & echo done"], self.folder, self.environ, LIMITS)
+        done = run_program(python(leave), self.folder, self.environ, LIMITS)
+        self.assertEqual((done.code, done.output.split()), (0, ["done"]))
+        self.assertLess(time.monotonic() - started, 5)
+
+    @unittest.skipIf(sys.platform == "win32", "reason: no child leaves the job object on Windows")
+    def test_a_child_that_left_the_group_does_not_hold_or_hide_the_answer(self) -> None:
+        leave = (
+            "import subprocess, sys\n"
+            "child = [sys.executable, '-c', 'import time; time.sleep(8)']\n"
+            "subprocess.Popen(child, start_new_session=True); print('done')"
+        )
+        started = time.monotonic()
+        done = run_program(python(leave), self.folder, self.environ, LIMITS)
         self.assertEqual((done.code, done.output), (0, "done\n"))
         self.assertLess(time.monotonic() - started, 5)
+
+    def test_a_program_that_never_stops_printing_is_ended_with_its_children(self) -> None:
+        note = self.folder / "child"
+        code = (
+            "import os, subprocess, sys\n"
+            "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+            f"open({str(note)!r}, 'w').write(str(child.pid))\n"
+            "while True: os.write(1, b'y' * 65536)"
+        )
+        started = time.monotonic()
+        done = run_program(python(code), self.folder, self.environ, Limits(2, 100))
+        self.assertEqual((done.code, done.output), (None, "stopped after 2 s"))
+        self.assertLess(time.monotonic() - started, 20)
+        self.assertTrue(ends_soon(int(note.read_text())))
 
     def test_only_the_end_of_a_long_output_is_kept(self) -> None:
         script = "import sys; sys.stdout.write('x' * 5_000_000 + 'end')"
@@ -280,20 +316,24 @@ class ProgramTest(SystemTest):
     def test_a_large_question_reaches_a_program_that_answers_early(self) -> None:
         text = "q" * 3_000_000
         echo = [sys.executable, "-c", "import sys; print(len(sys.stdin.read()))"]
-        self.assertEqual(run_program(echo, self.folder, self.environ, LIMITS, text).output, "3000000\n")
-        self.assertEqual(run_program(["echo", "no"], self.folder, self.environ, LIMITS, text).output, "no\n")
+        self.assertEqual(run_program(echo, self.folder, self.environ, LIMITS, text).output.strip(), "3000000")
+        self.assertEqual(
+            run_program(python("print('no')"), self.folder, self.environ, LIMITS, text).output.strip(), "no"
+        )
 
     def test_exit_codes_tell_a_failure_from_a_machine_problem(self) -> None:
-        expected = {"exit 0": "passed", "exit 3": "failed", "exit 127": "unknown", "kill -11 $$": "failed"}
-        for script, result in expected.items():
-            with self.subTest(script):
-                self.assertEqual(self.tree().run(["sh", "-c", script]).result, result)
+        crash = "import ctypes, faulthandler; faulthandler.disable(); ctypes.string_at(0)"
+        codes = {"exit(0)": "passed", "exit(3)": "failed", "exit(127)": "unknown"}
+        expected = {f"import sys; sys.{code}": result for code, result in codes.items()} | {crash: "failed"}
+        for code, result in expected.items():
+            with self.subTest(code):
+                self.assertEqual(self.tree().run(python(code)).result, result)
         self.assertEqual(self.tree().run(["no-such-program"]).result, "unknown")
-        self.assertEqual(self.tree("no").run(["true"]).result, "forbidden")
+        self.assertEqual(self.tree("no").run(python("pass")).result, "forbidden")
 
     def test_two_equal_failures_have_one_trace_and_different_numbers_do_not(self) -> None:
         def trace(text: str) -> str:
-            return self.tree().run(["sh", "-c", f"echo '{text}'; exit 1"]).trace
+            return self.tree().run(python(f"print({text!r}); raise SystemExit(1)")).trace
 
         self.assertEqual(
             trace(f"{self.shop}/a.py line 4 at 0x7f in 0.12s"), trace("/a.py line 9 at 0x8a in 3.40s")
@@ -301,7 +341,10 @@ class ProgramTest(SystemTest):
         self.assertNotEqual(trace("3 failed"), trace("100 failed"))
 
     def test_a_command_sees_only_the_listed_variables(self) -> None:
-        self.assertNotIn("ASTRONOUS_HOME", self.tree().run(["sh", "-c", "env; exit 1"]).trace)
+        self.assertNotIn(
+            "ASTRONOUS_HOME",
+            self.tree().run(python("import os; print(*os.environ); raise SystemExit(1)")).trace,
+        )
 
     def test_reading_stays_inside_the_project_and_its_limit(self) -> None:
         (self.folder / "secret").write_text("secret")
@@ -378,7 +421,7 @@ class LedgerTest(unittest.TestCase):
         writers, victim = [start("R1", 15), start("R2", 15)], start("R3", 100_000)
         assert victim.stdout
         victim.stdout.readline()
-        victim.send_signal(signal.SIGKILL)
+        victim.kill()
         saved = len(victim.stdout.read().splitlines()) + 1
         victim.wait()
         victim.stdout.close()

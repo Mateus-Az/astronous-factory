@@ -14,14 +14,15 @@ from pathlib import Path
 
 def main() -> None:
     session = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-    if "READY|BLOCKED" not in sys.stdin.read():
+    if "READY|BLOCKED" not in sys.stdin.buffer.read().decode("utf-8"):
         sys.exit("the prompt does not ask for a builder verdict")
     for name, text in session["files"].items():
         path = Path(name)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline="\n")
     if session["end"] == "crash":
-        os.kill(os.getpid(), signal.SIGKILL)
+        # Windows has no SIGKILL: there SIGTERM ends a process at once.
+        os.kill(os.getpid(), getattr(signal, "SIGKILL", signal.SIGTERM))
     subprocess.run(["git", "add", "--all"], check=True)
     subprocess.run(["git", "commit", "-q", "-m", "session"], check=True)
     proof = {"criterion": "the change works", "evidence": "tests pass"}

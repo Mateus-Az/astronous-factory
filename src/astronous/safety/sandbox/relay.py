@@ -26,7 +26,10 @@ def copy(source: socket.socket, target: socket.socket) -> None:
 
 
 def carry(client: socket.socket, gate_path: str) -> None:
-    with CONNECTIONS, client, socket.socket(socket.AF_UNIX) as gate:
+    family: int | None = getattr(socket, "AF_UNIX", None)
+    if family is None:
+        return
+    with CONNECTIONS, client, socket.socket(family) as gate:
         try:
             gate.connect(gate_path)
         except OSError:
@@ -44,6 +47,8 @@ def serve(listener: socket.socket, gate_path: str) -> None:
 
 
 def main(arguments: list[str]) -> int:
+    if sys.platform == "win32":
+        raise RuntimeError("relay.py runs inside a Linux sandbox")
     gate_path, *command = arguments
     listener = socket.create_server(("127.0.0.1", 0))
     child = os.fork()

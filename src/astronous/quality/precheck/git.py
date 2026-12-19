@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import IO, cast
 
 from astronous.common.errors import AstronousError
+from astronous.common.groups import Group
+from astronous.common.programs import run_captured
 
 # Inherited from a hook, these would point every command at the wrong repository or change what a hunk looks like.
 _PLACE_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_DIFF_OPTS")
@@ -92,13 +94,7 @@ class Git:
 
     def _execute(self, *args: str) -> subprocess.CompletedProcess[bytes]:
         try:
-            return subprocess.run(
-                self._command(args),
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                env=_environment(),
-                timeout=self._timeout_s,
-            )
+            return run_captured(self._command(args), self._timeout_s, env=_environment())
         except FileNotFoundError as error:
             raise _missing_git() from error
         except subprocess.TimeoutExpired as error:
@@ -107,9 +103,9 @@ class Git:
             ) from error
 
     @contextmanager
-    def _time_limited_process(self, *args: str) -> Iterator[subprocess.Popen[bytes]]:
+    def _time_limited_process(self, *args: str) -> Iterator[Group]:
         try:
-            process = subprocess.Popen(
+            process = Group(
                 self._command(args),
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
@@ -118,7 +114,7 @@ class Git:
             )
         except FileNotFoundError as error:
             raise _missing_git() from error
-        limit = threading.Timer(self._timeout_s, process.kill)
+        limit = threading.Timer(self._timeout_s, process.end_now)
         limit.start()
         try:
             with process:

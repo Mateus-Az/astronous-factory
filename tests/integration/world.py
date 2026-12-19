@@ -26,7 +26,7 @@ from astronous.quality.merge_train.settings import parse_settings as parse_train
 NOW = 1_700_000_000.0
 """In the past, so that a module comparing it with a file time never finds a new file old."""
 IDENTITY = {
-    "GIT_CONFIG_GLOBAL": "/dev/null",
+    "GIT_CONFIG_GLOBAL": os.devnull,
     "GIT_AUTHOR_NAME": "tester",
     "GIT_AUTHOR_EMAIL": "tester@example.com",
     "GIT_COMMITTER_NAME": "tester",
@@ -75,9 +75,8 @@ class Clock:
 
 
 def git(folder: Path, *arguments: str) -> str:
-    done = subprocess.run(
-        ["git", "-C", str(folder), *arguments], check=True, capture_output=True, text=True, timeout=30
-    )
+    command = ["git", "-C", str(folder), *arguments]
+    done = subprocess.run(command, check=True, capture_output=True, encoding="utf-8", timeout=30)
     return done.stdout.strip()
 
 
@@ -89,7 +88,7 @@ def write_files(folder: Path, files: Mapping[str, str]) -> None:
     for name, text in files.items():
         path = folder / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline="\n")
 
 
 def all_pass(request: RunRequest) -> RunResult:

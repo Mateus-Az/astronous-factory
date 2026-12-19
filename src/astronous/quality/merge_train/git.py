@@ -6,6 +6,8 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from astronous.common.commands import startable
+from astronous.common.trees import is_link
 from astronous.quality.merge_train.environment import child_environment
 from astronous.quality.merge_train.errors import InfrastructureError
 
@@ -145,7 +147,7 @@ class Repository:
                 belong to somebody.
         """
         # A link could lead to a worktree of the same clone where somebody works, and cleaning it would lose that work.
-        if worktree.is_symlink() or (worktree / ".git").is_symlink():
+        if is_link(worktree) or is_link(worktree / ".git"):
             raise InfrastructureError(f"{worktree} is a symbolic link; remove it, and the lane is made again")
         if not worktree.exists():
             worktree.parent.mkdir(parents=True, exist_ok=True)
@@ -195,8 +197,9 @@ class Repository:
         # Only a push keeps its hooks: some projects upload large files there.
         settings = _NO_WATCHER if arguments[0] == "push" else (*_NO_WATCHER, *_NO_HOOKS)
         try:
+            # In the terminal of the caller, where Git may ask a person for a password.
             return subprocess.run(
-                ["git", *settings, "-C", str(self._path), *arguments],
+                startable(["git", *settings, "-C", str(self._path), *arguments]),
                 input=stdin,
                 capture_output=True,
                 timeout=TIMEOUT_S,

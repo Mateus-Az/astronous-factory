@@ -7,7 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from astronous.common.errors import StateError
-from astronous.common.files import exclusive_lock, read_json, write_json
+from astronous.common.files import exclusive_lock, once_free, read_json, write_json
+from astronous.common.names import file_name, name_of
 from astronous.engine.state.model import Request, from_record, to_record
 
 _SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -59,11 +60,11 @@ class RequestStore:
             del self._cache[gone]
         for path in paths:
             try:
-                requests[path.stem] = self._read(path)
+                requests[name_of(path.stem)] = self._read(path)
             except FileNotFoundError:
                 continue
             except StateError as error:
-                problems.append(Problem(path.stem, str(error)))
+                problems.append(Problem(name_of(path.stem), str(error)))
         return requests, problems
 
     def create(self, request: Request) -> None:
@@ -90,7 +91,7 @@ class RequestStore:
             if closed:
                 target = self._path("closed", request.id)
                 target.parent.mkdir(parents=True, exist_ok=True)
-                path.replace(target)
+                once_free(lambda: path.replace(target), "move", path)
                 self._cache.pop(path, None)
         return True
 
@@ -120,14 +121,14 @@ class RequestStore:
         record = read_json(path, absent)
         if record is absent:
             raise FileNotFoundError(path)
-        if not isinstance(record, Mapping) or record.get("id") != path.stem:
-            raise StateError(f"{path} does not hold request {path.stem}; restore it from a backup")
+        if not isinstance(record, Mapping) or record.get("id") != name_of(path.stem):
+            raise StateError(f"{path} does not hold request {name_of(path.stem)}; restore it from a backup")
         return from_record(record)
 
     def _path(self, directory: str, request_id: str) -> Path:
         if not _SAFE_ID.fullmatch(request_id):
             raise StateError(f"invalid id {request_id!r}: use letters, digits, dot, underscore and hyphen")
-        return self._root / directory / f"{request_id}.json"
+        return self._root / directory / f"{file_name(request_id)}.json"
 
     def _lock(self) -> AbstractContextManager[None]:
         return exclusive_lock(self._root / "requests.lock")

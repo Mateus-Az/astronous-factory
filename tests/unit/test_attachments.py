@@ -2,6 +2,7 @@
 
 import hashlib
 import io
+import json
 import unittest
 from dataclasses import replace
 from typing import Any
@@ -107,9 +108,8 @@ class WorkerTest(JobCase):
         self.assertEqual([path.read_bytes() for path in copies], [CONTENT, CONTENT])
         self.assertEqual([path.stat().st_mode & 0o777 for path in copies], [0o444, 0o444])
         prompts = [path.read_text() for path in sorted(self.root.glob("work/*/outbox/prompt"))]
-        self.assertEqual(
-            [str(path) in text for path, text in zip(copies, prompts, strict=True)], [True, True]
-        )
+        for path, text in zip(copies, prompts, strict=True):
+            self.assertIn(json.dumps([str(path.resolve())]), text)
         self.assertEqual(fetched, [SHA256, SHA256])
 
     def test_a_damaged_download_starts_no_agent(self) -> None:

@@ -243,7 +243,9 @@ class JourneyTest(unittest.TestCase):
             world.answer(first, "approve")
             world.reaches("r-1", "main")
             world.until(
-                lambda: world.open_questions("approve_batch")[-1]["basis"] != second["basis"],
+                lambda: [
+                    item for item in world.open_questions("approve_batch") if item["basis"] != second["basis"]
+                ],
                 "the second batch to be asked about again, on the new main",
             )
             asked = [item["basis"] for item in world.open_questions("approve_batch")]

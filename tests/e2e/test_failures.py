@@ -2,9 +2,9 @@
 
 import time
 import unittest
-from pathlib import Path
 
 from tests.e2e.projects import GAME, LIBRARY, WEB_SITE, Json
+from tests.e2e.system import is_alive, no_new_files
 from tests.e2e.world import World
 
 NEWS: Json = {"write": {"pages/news.html": "<h1>News</h1>\n<p>The tulips are here.</p>\n"}}
@@ -64,7 +64,7 @@ class FailureTest(unittest.TestCase):
             world.submit("r-news", "Add a news page", {"builder": [{"wait_for": "never"}, NEWS]})
             first = world.until(lambda: world.starts("r-news"), "the builder to start")[0]
             world.kill("coordinator")
-            world.until(lambda: not Path("/proc", str(first["pid"])).exists(), "the worker to stop its agent")
+            world.until(lambda: not is_alive(first["pid"]), "the worker to stop its agent")
             world.start_coordinator()
             world.land("r-news")
             self.assertEqual(len(world.starts("r-news")), 2)
@@ -158,14 +158,10 @@ class FailureTest(unittest.TestCase):
             world.submit("r-news", "Add a news page", {"builder": [{**NEWS, "wait_for": "disk-full"}]})
             world.until(lambda: world.starts("r-news"), "the builder to start")
             spool = world.home / "worker" / "machine-a" / "spool"
-            mode = spool.stat().st_mode
             # A folder that takes no file fails like a full disk, without filling the disk of this computer.
-            spool.chmod(0o500)
-            try:
+            with no_new_files(spool):
                 world.script.signal("disk-full")
                 time.sleep(4)
-            finally:
-                spool.chmod(mode)
             world.land("r-news")
             self.assertEqual(len(world.starts("r-news")), 1)
 

@@ -3,6 +3,7 @@
 import os
 import re
 import subprocess
+import sys
 import time
 import unittest
 from pathlib import Path
@@ -24,7 +25,7 @@ class PackCase(jobs.JobCase):
 
     def read_prompt(self, script: str = "", **spec: Any) -> str:
         """Start a builder that keeps its prompt and gives no answer; return what it read."""
-        self.build('cat >"${ASTRONOUS_OUTPUT%/*}/seen"; ' + script + "exit 3", **spec)
+        self.build('cat >"$(dirname "$ASTRONOUS_OUTPUT")/seen"; ' + script + "exit 3", **spec)
         newest = max(self.root.glob("work/*/outbox/seen"), key=lambda path: path.stat().st_mtime_ns)
         return newest.read_text()
 
@@ -69,10 +70,15 @@ class MessageCommandTest(PackCase):
         (command,) = [line for line in prompt.splitlines() if "knowledge.messaging" in line]
         (folder,) = self.root.glob("work/*/outbox/messages")
         Mailbox(time.time).deliver({"id": 1, "text": "the base moved", "priority": "normal"}, folder)
-        # The shell is the one of the agent, and it has nothing but a search path.
+        # The shell is the one of the agent, and it has nothing but a search path and OS basics.
+        minimal = {
+            name: os.environ[name]
+            for name in ("PATH", "SYSTEMROOT", "USERPROFILE", "TEMP", "TMP")
+            if name in os.environ
+        }
         seen = subprocess.run(
             ["sh", "-c", command],
-            env={"PATH": os.environ["PATH"]},
+            env=minimal,
             cwd=self.root,
             capture_output=True,
             text=True,
@@ -81,7 +87,7 @@ class MessageCommandTest(PackCase):
         self.assertIn("the base moved", seen.stdout)
 
     def test_a_command_that_cannot_run_is_not_in_the_prompt(self) -> None:
-        for broken in (("false",), ("program-nobody-has",)):
+        for broken in ((sys.executable, "-c", "raise SystemExit(1)"), ("program-nobody-has",)):
             with (
                 self.subTest(broken),
                 mock.patch("astronous.worker.agent_jobs.message_command", return_value=broken),
@@ -109,13 +115,15 @@ class NextPromptTest(PackCase):
 
     def test_it_learns_the_new_places_of_its_answer_and_of_its_messages(self) -> None:
         first, second = self.go_on()
-        places = [set(re.findall(r"\S+/outbox/(?:output\.json|messages)", text)) for text in (first, second)]
+        places = [
+            set(re.findall(r"\S+[/\\]outbox[/\\](?:output\.json|messages)", text)) for text in (first, second)
+        ]
         self.assertEqual([len(found) for found in places], [2, 2])
         self.assertFalse(places[0] & places[1])
 
     def test_the_whole_prompt_stays_at_hand(self) -> None:
         _, second = self.go_on()
-        found = re.search(r"`(\S+/prompt\.md)`", second)
+        found = re.search(r"`(\S+[/\\]prompt\.md)`", second)
         assert found
         self.assertIn("## How to work", Path(found[1]).read_text())
 
@@ -133,7 +141,7 @@ class SecondReviewTest(jobs.JobCase):
     def review(self, tip: str, **given: Any) -> str:
         self.perform(
             "agent",
-            'cat >"${ASTRONOUS_OUTPUT%/*}/seen"; exit 3',
+            'cat >"$(dirname "$ASTRONOUS_OUTPUT")/seen"; exit 3',
             adapter="agent",
             role="code",
             access="read",

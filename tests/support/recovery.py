@@ -1,22 +1,36 @@
-"""Interrupt one local writer at a time at Python I/O boundaries, without touching the test runner."""
+"""Interrupt one local writer at a time at Python I/O boundaries, without touching the test runner.
+
+The writer runs in a fork of the test. Windows has none, so there a new Python receives the writer as bytes.
+"""
 
 import errno
+import importlib
 import io
+import marshal
 import os
+import pickle
 import signal
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import traceback
+import unittest
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
-from types import FrameType
+from types import CellType, FrameType, FunctionType, ModuleType
 from typing import Any
 
 from astronous.common.errors import AstronousError
 
 _Action = Callable[[Path], object]
+_Ended = Callable[[], int]
+"""Waits for a started writer and returns its exit status, negative or `_KILLED` when it was killed."""
+_KILL = getattr(signal, "SIGKILL", signal.SIGTERM)
+"""Windows ends a process at once on either number, without running anything more in it."""
+_KILLED = -_KILL if hasattr(os, "fork") else int(_KILL)
+_CHILD_LIMIT_S = 60
 _DISK = {"write", "fsync", "fdatasync", "rename", "replace", "link", "unlink", "sendfile", "copy_file_range"}
 
 
@@ -37,7 +51,7 @@ def _interrupt(write: _Action, root: Path, remaining: int) -> None:
         if event == "c_return" and _boundary(call):
             remaining -= 1
             if remaining == 0:
-                os.kill(os.getpid(), signal.SIGKILL)
+                os.kill(os.getpid(), _KILL)
 
     sys.setprofile(profile)
     write(root)
@@ -82,22 +96,77 @@ def _disk_errors(write: _Action, restart: _Action, prepare: _Action) -> None:
                     raise
 
 
-def _child(work: Callable[[], object]) -> int:
+def _run(work: Callable[[], object]) -> None:
+    """Run the work and leave the process, so that nothing of the test runner runs after it."""
+    try:
+        work()
+    except BaseException:
+        sys.setprofile(None)
+        traceback.print_exc()
+        os._exit(1)
+    os._exit(0)
+
+
+def _forked(work: Callable[[], object]) -> _Ended:
     child = os.fork()
     if child == 0:
+        signal.alarm(10)
+        _run(work)
+    return lambda: os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
+
+
+class _Sent(pickle.Pickler):
+    """Also pickles what a test writes inline: lambdas, local functions and the test itself."""
+
+    def reducer_override(self, value: Any) -> Any:
+        if isinstance(value, ModuleType):
+            return importlib.import_module, (value.__name__,)
+        if isinstance(value, unittest.TestCase):
+            return type(value), (value._testMethodName,)
+        if isinstance(value, FunctionType) and "<" in value.__qualname__:
+            cells = tuple(cell.cell_contents for cell in value.__closure__ or ())
+            code = marshal.dumps(value.__code__)
+            return _function, (code, value.__module__, value.__defaults__, cells)
+        return NotImplemented
+
+
+def _function(code: bytes, module: str, defaults: Any, cells: tuple[Any, ...]) -> FunctionType:
+    names = importlib.import_module(module).__dict__
+    closure = tuple(CellType(value) for value in cells)
+    return FunctionType(marshal.loads(code), names, None, defaults, closure)
+
+
+def _spawned(work: Callable[[], object]) -> _Ended:
+    """Start a new Python on the work, and return once it is loaded and about to run it."""
+    payload = io.BytesIO()
+    _Sent(payload).dump(work)
+    program = "from tests.support import recovery; recovery.receive()"
+    child = subprocess.Popen([sys.executable, "-c", program], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    assert child.stdin and child.stdout
+    child.stdin.write(len(payload.getvalue()).to_bytes(8) + payload.getvalue())
+    child.stdin.flush()
+    ready = child.stdout.readline()
+    child.stdin.close()
+
+    def ended() -> int:
         try:
-            signal.alarm(10)
-            work()
-        except BaseException:
-            sys.setprofile(None)
-            traceback.print_exc()
-            os._exit(1)
-        os._exit(0)
-    return child
+            child.communicate(timeout=_CHILD_LIMIT_S) if ready else child.wait(_CHILD_LIMIT_S)
+        finally:
+            child.kill()
+        return child.returncode
+
+    return ended
 
 
-def _wait(child: int) -> int:
-    return os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
+def receive() -> None:
+    """Load the work from the parent, say so, and run it."""
+    size = int.from_bytes(sys.stdin.buffer.read(8))
+    work = pickle.loads(sys.stdin.buffer.read(size))
+    print("ready", flush=True)
+    _run(work)
+
+
+_child = _forked if hasattr(os, "fork") else _spawned
 
 
 def crash_each(write: _Action, restart: _Action, prepare: _Action = lambda root: None) -> int:
@@ -106,9 +175,8 @@ def crash_each(write: _Action, restart: _Action, prepare: _Action = lambda root:
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             prepare(root)
-            child = _child(partial(_interrupt, write, root, point))
-            status = _wait(child)
-            if status not in (0, -signal.SIGKILL) or (point == 1 and status == 0):
+            status = _child(partial(_interrupt, write, root, point))()
+            if status not in (0, _KILLED) or (point == 1 and status == 0):
                 raise AssertionError(f"expected a writer at boundary {point}, exit status {status}")
             try:
                 restart(root)
@@ -123,10 +191,10 @@ def crash_each(write: _Action, restart: _Action, prepare: _Action = lambda root:
 
 def together(first: Callable[[], object], second: Callable[[], object]) -> None:
     """Run one competing writer in a child while the caller runs the other."""
-    child = _child(first)
+    ended = _child(first)
     try:
         second()
     finally:
-        status = _wait(child)
+        status = ended()
     if status:
         raise AssertionError(f"competing writer exited with status {status}")

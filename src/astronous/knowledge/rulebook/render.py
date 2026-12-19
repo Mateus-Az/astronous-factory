@@ -1,9 +1,9 @@
 """Writes the text an agent receives, whole items only, within a size limit. Pure."""
 
-import shlex
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from astronous.common.commands import shown
 from astronous.knowledge.rulebook.model import Book, Item, Rule, Skill
 from astronous.knowledge.rulebook.select import Chosen, Selection
 
@@ -84,9 +84,9 @@ def _write(item: Item, book: Book, command: Sequence[str], skill_folder: str) ->
 def _write_skill(skill: Skill, book: Book, command: Sequence[str]) -> str:
     if skill.origin:
         return f"- {skill.name} [from the project {skill.origin}]: {skill.description} Read .astronous/skills/{skill.name}/SKILL.md\n"
-    lines = f"- {skill.name}: {skill.description} Read it: {shlex.join([*command, 'read', skill.name])}\n"
+    lines = f"- {skill.name}: {skill.description} Read it: {shown([*command, 'read', skill.name])}\n"
     if skill.scripts and book.may_run(skill):
-        run = shlex.join([*command, "run", skill.name])
+        run = shown([*command, "run", skill.name])
         lines += f"  Scripts: {', '.join(skill.scripts)}. Run one: {run} SCRIPT [ARGUMENTS]\n"
     elif skill.scripts:
         lines += "  Its scripts are not allowed to run; do those steps by hand.\n"

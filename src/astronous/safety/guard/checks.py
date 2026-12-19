@@ -8,6 +8,7 @@ import re
 from collections.abc import Sequence
 from functools import lru_cache
 
+from astronous.safety.guard import winpaths
 from astronous.safety.guard.context import Context, Walk, candidates, is_inside, lies_outside, matches
 from astronous.safety.guard.model import (
     RULE_CREDENTIAL,
@@ -20,7 +21,7 @@ from astronous.safety.guard.model import (
 from astronous.safety.guard.policy import Policy
 from astronous.safety.guard.shell import UNKNOWN
 
-_NOT_A_PATH = re.compile(r"[|^\\]")
+_NOT_A_PATH = re.compile(r"[|^]")
 _BLANK = re.compile(r"\s")
 _PIECE_SEPARATORS = re.compile(r"[:,@;]")
 _GLOB_START = re.compile(r"[*?\[]")
@@ -35,10 +36,10 @@ def credential_violation(word: str, context: Context, cwd: str | None = None) ->
     A file may be named inside a word: `key=file`, `host:file`, `name=@file`. Symbolic links are followed.
     """
     for value in dict.fromkeys(_possible_files(word)):
-        if not value or value[0] == "!" or _NOT_A_PATH.search(value):
+        if not value or value[0] == "!" or value.startswith("\\.") or _NOT_A_PATH.search(value):
             continue
         for form in dict.fromkeys((value, *candidates(value, cwd, context.resolve_real)[1:])):
-            name = posixpath.basename(form.rstrip("/"))
+            name = winpaths.basename(form)
             if _names_a_credential(name, form, cwd, context.policy):
                 shown = name.replace(UNKNOWN, "?")
                 return context.violation(
@@ -60,8 +61,9 @@ def _possible_files(word: str) -> list[str]:
 def _names_a_credential(name: str, value: str, cwd: str | None, policy: Policy) -> bool:
     if matches(name.casefold(), _case_blind(policy.allowed_templates)):
         return False
-    rooted = posixpath.normpath("/" + value.lstrip("/"))
-    located = posixpath.normpath(posixpath.join(cwd or "/", value))
+    slashed = winpaths.to_slashes(value)
+    rooted = posixpath.normpath("/" + slashed.lstrip("/"))
+    located = winpaths.normalize(winpaths.join(cwd or "/", slashed))
     blocked = _case_blind(policy.blocked_credentials)
     if any(matches(form.casefold(), blocked) for form in (name, rooted, located)):
         return True
@@ -106,7 +108,7 @@ def is_forbidden_lock(path: str, context: Context, walk: Walk) -> bool:
     if not patterns:
         return False
     forms = [path, *candidates(path, walk.cwd, context.resolve_real)]
-    return any(matches(form, patterns) for form in forms)
+    return any(_matches_path(form, patterns) for form in forms)
 
 
 def removal_violation(
@@ -149,13 +151,21 @@ def write_violation(path: str, context: Context, walk: Walk) -> Violation | None
 
 def protected_file_violation(path: str, context: Context, walk: Walk) -> Violation | None:
     """Flag a file that no task may change or remove; its name is enough when its folder is not known."""
-    forms = candidates(path, walk.cwd, context.resolve_real) or [posixpath.join("/", path)]
-    if not any(matches(form, context.policy.protected_paths) for form in forms):
+    forms = candidates(path, walk.cwd, context.resolve_real) or [
+        posixpath.join("/", winpaths.to_slashes(path).lstrip("/"))
+    ]
+    if not any(_matches_protected(form, context.policy.protected_paths) for form in forms):
         return None
     shown = forms[0].replace(UNKNOWN, "?")
     return context.violation(
         RULE_WRITE, shown, f"{shown} is a protected file (governance, factory or generated state)"
     )
+
+
+def _matches_protected(form: str, patterns: tuple[str, ...]) -> bool:
+    if matches(form, patterns):
+        return True
+    return winpaths.is_case_insensitive(form) and matches(form.casefold(), _case_blind(patterns))
 
 
 def _removal(
@@ -171,7 +181,9 @@ def _removal(
     forms = candidates(path, cwd, context.resolve_real)
     for form in forms if follow_target else forms[:2]:
         base = (form[:-2] or "/") if form.endswith("/*") else form
-        if base == "/" or base in context.homes or in_protected_worktree(form, context):
+        if len(base) == 2 and base[1] == ":":
+            base = f"{base}/"
+        if winpaths.is_root(base) or _is_home(base, context.homes) or in_protected_worktree(form, context):
             return _out_of_scope(form, context)
         if context.roots and not is_inside(form, context.roots, root_itself_counts=root_itself_counts):
             return _out_of_scope(form, context)
@@ -180,8 +192,26 @@ def _removal(
     return None
 
 
+def _is_home(path: str, homes: frozenset[str]) -> bool:
+    if path in homes:
+        return True
+    if not winpaths.is_case_insensitive(path):
+        return False
+    folded = path.casefold()
+    return any(home.casefold() == folded for home in homes)
+
+
 def in_protected_worktree(path: str, context: Context) -> bool:
-    return any(matches(part, context.policy.protected_worktrees) for part in path.split("/"))
+    patterns = context.policy.protected_worktrees
+    if winpaths.is_case_insensitive(path):
+        path, patterns = path.casefold(), _case_blind(patterns)
+    return any(matches(part, patterns) for part in winpaths.to_slashes(path).split("/"))
+
+
+def _matches_path(path: str, patterns: tuple[str, ...]) -> bool:
+    if winpaths.is_case_insensitive(path):
+        return matches(path.casefold(), _case_blind(patterns))
+    return matches(path, patterns)
 
 
 def _out_of_scope(path: str, context: Context) -> Violation:
@@ -196,7 +226,7 @@ def _blocked_command_violation(
     name: str, args: Sequence[str], context: Context, rule: str
 ) -> Violation | None:
     for blocked in context.policy.blocked_commands:
-        if blocked.rule != rule or blocked.command != name:
+        if blocked.rule != rule or blocked.command.casefold() != name:
             continue
         if not blocked.arguments or any(arg in blocked.arguments for arg in args):
             return context.violation(rule, name, blocked.reason)

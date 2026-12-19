@@ -2,6 +2,8 @@
 
 import sys
 
+from astronous.common.console import prepare_console
 from astronous.observability.notices.cli import main
 
+prepare_console()
 sys.exit(main())

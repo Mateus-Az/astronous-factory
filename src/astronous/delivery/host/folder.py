@@ -8,6 +8,7 @@ from typing import Any
 
 from astronous.common.errors import StateError
 from astronous.common.files import read_json, write_json
+from astronous.common.names import file_name
 from astronous.delivery.host.inbound import digest
 from astronous.delivery.host.model import Delivery, Event, delivery_from
 
@@ -34,7 +35,7 @@ class FolderFactory:
     def deliver(self, delivery: Delivery) -> None:
         """Replace what the host should show about one request."""
         content = json.loads(json.dumps(asdict(delivery)))
-        write_json(self._deliveries / f"{delivery.request}.json", content)
+        write_json(self._deliveries / f"{file_name(delivery.request)}.json", content)
 
     def events(self) -> list[dict[str, Any]]:
         """Return every event, oldest first."""

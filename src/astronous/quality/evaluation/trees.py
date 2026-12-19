@@ -8,15 +8,21 @@ import hashlib
 import os
 import re
 import shutil
-from collections.abc import Iterable, Iterator, Mapping
+import time
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from astronous.common.errors import ConfigError
+from astronous.common.paths import may_leave
+from astronous.common.trees import is_link, remove_file
 
 MAX_DIFF_FILE_BYTES = 200_000
 MAX_DIFF_CHARACTERS = 40_000
 _BLOCK = 1 << 20
+_DISCARD_TRIES = 5
+_DISCARD_PAUSE_S = 0.1
 
 
 @dataclass(frozen=True)
@@ -32,7 +38,7 @@ class Tree:
             for path in walk(self.folder):
                 shutil.copy(self.folder / path, _prepare(root, path), follow_symlinks=False)
         for path, text in self.files.items():
-            _prepare(root, path).write_text(text, encoding="utf-8")
+            _prepare(root, path).write_text(text, encoding="utf-8", newline="\n")
 
     def fingerprint(self) -> str:
         """Return a hash of every path, mode and content, the same in any order of reading."""
@@ -63,7 +69,7 @@ def check_relative(path: str) -> str:
         ConfigError: It is absolute, empty, or climbs out.
     """
     parts = PurePosixPath(path).parts
-    if not parts or path.startswith("/") or ".." in parts or "\0" in path:
+    if not parts or may_leave(path) or "\0" in path:
         raise ConfigError(f"{path!r} must be a path inside the project, such as src/file.py")
     return str(PurePosixPath(path))
 
@@ -117,7 +123,7 @@ def _prepare(root: Path, relative: str) -> Path:
     for index, part in enumerate(parts):
         target = target / part
         is_last = index == len(parts) - 1
-        if target.is_symlink() or (target.exists() and target.is_dir() == is_last):
+        if is_link(target) or (target.exists() and target.is_dir() == is_last):
             remove(target)
         if not is_last:
             target.mkdir(exist_ok=True)
@@ -126,10 +132,28 @@ def _prepare(root: Path, relative: str) -> Path:
 
 def remove(path: Path) -> None:
     """Delete a file, a link or a folder; a missing one is fine."""
-    if path.is_dir() and not path.is_symlink():
-        shutil.rmtree(path)
+    if path.is_dir() and not is_link(path):
+        shutil.rmtree(path, onerror=_make_writable_and_retry)
     else:
-        path.unlink(missing_ok=True)
+        remove_file(path)
+
+
+def discard(folder: Path) -> None:
+    """Delete a folder nobody needs any more, as far as the system allows it."""
+    for _ in range(_DISCARD_TRIES):
+        shutil.rmtree(folder, onerror=_make_writable_and_retry)
+        if not folder.exists():
+            return
+        # Windows keeps the folder of a killed program until the program is gone.
+        time.sleep(_DISCARD_PAUSE_S)
+
+
+def _make_writable_and_retry(function: Callable[[str], object], path: str, _error: object) -> None:
+    """Git marks its objects read-only, and Windows deletes no such file."""
+    with suppress(OSError):
+        if not Path(path).is_symlink():
+            Path(path).chmod(0o700)
+        function(path)
 
 
 def _fingerprint(path: Path) -> str:

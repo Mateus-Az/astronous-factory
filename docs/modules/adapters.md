@@ -108,8 +108,11 @@ tests on every one of them; a new class joins by adding one test case there.
 
 ## Limits
 
-- Linux only: it uses `/proc` and `pidfd`.
+- On Linux it uses `/proc` and `pidfd`. On Windows a small wrapper starts the agent in a job object, and the start time of the wrapper and
+  the boot of the computer tell it from another process with the same number. macOS is not supported.
+- On Windows a stopped agent ends at once: there is no polite signal for a program without a window.
 - A child that moves itself to another session leaves the group. A scope or a container in `wrap` contains it; otherwise `cleanup` finds it.
 - With a container client as `wrap`, SIGKILL ends the client and not the container.
-- `input: argument` is limited by the system to about 128 KB. An event line above 1 MB is skipped.
+- `input: argument` is limited by the system: about 128 KB on Linux, 32,766 characters of the whole command on Windows, and 8,190 for an agent
+  that is a `.cmd` file, which also takes none of `& | < > ^ %` and no line break. Use `input: stdin` there. An event line above 1 MB is skipped.
 - Agents run as the user of the worker, so they can read that user's files. Run the worker as a separate user to prevent it.

@@ -4,6 +4,7 @@ import os
 import subprocess
 from pathlib import Path
 
+from astronous.common.programs import run_text
 from astronous.execution.workspaces.model import GitError
 
 _TIMEOUT_S = 600
@@ -28,16 +29,8 @@ def git_tree(tree: Path, *arguments: str) -> str:
 def _run(arguments: list[str], sent: str) -> str:
     kept = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
     try:
-        result = subprocess.run(
-            ["git", *arguments],
-            input=sent,
-            capture_output=True,
-            encoding="utf-8",
-            errors="surrogateescape",
-            timeout=_TIMEOUT_S,
-            env={**kept, "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"},
-            check=False,
-        )
+        environment = {**kept, "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"}
+        result = run_text(["git", *arguments], _TIMEOUT_S, sent, "surrogateescape", env=environment)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise GitError(f"git did not run: {error}") from error
     if result.returncode:

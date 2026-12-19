@@ -1,12 +1,12 @@
 """Turns the request the coordinator sent into the prompt of a role. Every text of the request stays quoted as data."""
 
 import secrets
-import shlex
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from astronous.common.commands import shown
 from astronous.common.files import write_text
 from astronous.common.paths import own_command
 from astronous.quality.roles import PromptRequest, RolesConfig, assemble, assemble_next, load_texts
@@ -106,7 +106,7 @@ def _message_notice(material: Material) -> str:
         return ""
     return (
         "## Messages\nBefore each commit and before you finish, run this and follow what it says; "
-        f"no output means nothing is new:\n{shlex.join(message_command(material.folder / MESSAGES))}\n"
+        f"no output means nothing is new:\n{shown(message_command(material.folder / MESSAGES))}\n"
     )
 
 

@@ -9,6 +9,7 @@ from pathlib import Path
 
 from astronous.common.clock import Clock, system_clock
 from astronous.common.errors import ConfigError, StateError
+from astronous.common.files import decode_written
 from astronous.common.locks import try_lock
 from astronous.config.model import Configuration, Loaded
 from astronous.coordinator.announcer import Announcer
@@ -174,7 +175,7 @@ def _hold_lock(path: Path) -> Iterator[None]:
 
 def _read_secret(path: Path) -> str:
     try:
-        secret = path.read_text(encoding="utf-8").strip()
+        secret = decode_written(path.read_bytes()).strip()
     except (OSError, UnicodeDecodeError) as error:
         raise ConfigError(f"cannot read the secret {path}: {error}") from error
     if len(secret) < 16 or not secret.isascii() or not secret.isprintable():

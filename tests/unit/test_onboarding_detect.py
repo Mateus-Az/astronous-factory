@@ -15,11 +15,11 @@ from tests.unit import onboarding_world as world
 CATALOG = load_catalog()
 
 
-def findings_of(*layers: Mapping[str, str]) -> Findings:
+def findings_of(*layers: Mapping[str, str], target: str = "posix") -> Findings:
     with tempfile.TemporaryDirectory() as temporary:
         root = world.make_project(Path(temporary, "sample"), *layers)
         facts = scan(root, CATALOG.signals.ignore_dirs, CATALOG.readable_patterns())
-    return detect(facts, CATALOG)
+    return detect(facts, CATALOG, target=target)
 
 
 def argv_of(found: Findings, stack: str, kind: str, directory: str = ".") -> tuple[str, ...]:
@@ -110,6 +110,21 @@ class StackTest(unittest.TestCase):
     def test_fallback_does_not_hide_a_real_stack_in_the_same_folder(self) -> None:
         found = findings_of(world.PYTHON, world.MAKE_ONLY)
         self.assertEqual([c.stack for c in found.components], ["python"])
+
+    def test_windows_proposes_python_and_windows_wrappers_and_powershell_scripts(self) -> None:
+        py = findings_of(world.PYTHON, target="windows")
+        self.assertEqual(argv_of(py, "python", "test"), ("python", "-m", "pytest", "."))
+        gradle = findings_of(world.JAVA_GRADLE, {"gradlew.bat": "@echo off\r\n"}, target="windows")
+        self.assertEqual(argv_of(gradle, "java", "test"), ("./gradlew.bat", "-p", ".", "test"))
+        gradle_posix_only = findings_of(world.JAVA_GRADLE, target="windows")
+        self.assertEqual(argv_of(gradle_posix_only, "java", "test"), ("gradle", "-p", ".", "test"))
+        maven = findings_of(world.JAVA_MAVEN, {"mvnw.cmd": "@echo off\r\n"}, target="windows")
+        self.assertEqual(argv_of(maven, "java", "test"), ("./mvnw.cmd", "-B", "-f", "./pom.xml", "test"))
+        ps = findings_of({"scripts/check.ps1": "Write-Output ok\n"}, target="windows")
+        self.assertEqual(
+            argv_of(ps, "unknown", "test"),
+            ("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "./scripts/check.ps1"),
+        )
 
 
 class MonorepoTest(unittest.TestCase):

@@ -5,6 +5,7 @@ import os
 from functools import partial
 from pathlib import Path
 
+from astronous.common.trees import remove_file
 from astronous.safety.cleanup import git
 from astronous.safety.cleanup.context import BYTES_PER_GB, Context
 from astronous.safety.cleanup.model import Candidate, CaptureFile, Entry, Findings, Kind, Verdict, printable
@@ -65,16 +66,21 @@ def delete(ctx: Context, candidate: Candidate) -> tuple[str, int]:
     A file inside the retention goes only while the disk is still below its goal; a link is never followed.
     """
     goal = ctx.config.captures.free_disk_goal_gb * BYTES_PER_GB
-    deleted = freed = 0
+    deleted = freed = left = 0
     for item in candidate.files:
         path = Path(item.path)
         if not item.expired and ctx.services.free_bytes(path.parent) >= goal:
             continue
         if path.exists() and not path.is_symlink():
-            freed += path.stat().st_size
-            path.unlink()
+            size = path.stat().st_size
+            try:
+                remove_file(path)
+            except PermissionError:
+                left += 1  # Somebody looks at it; the others still go, and the next run tries it again.
+                continue
+            freed += size
             deleted += 1
-    return f"{deleted} files", freed
+    return f"{deleted} files" + (f", {left} in use" if left else ""), freed
 
 
 def _check_facts(ctx: Context, name: str, found: Findings) -> None:
@@ -142,7 +148,9 @@ def _expired_files(ctx: Context, folder: Path, root: Path, citations: str) -> tu
 def _kept(ctx: Context, path: Path, folder: Path, root: Path, citations: str) -> bool:
     if path.is_symlink() or root.resolve() not in path.resolve().parents:
         return True
-    if str(path) in citations or str(path.relative_to(root)) in citations:
+    relative = path.relative_to(root)
+    names = (str(path), str(relative), relative.as_posix())
+    if any(name in citations for name in (*names, _spelled(relative.as_posix()))):
         return True
     directory = path.parent
     while True:
@@ -151,6 +159,11 @@ def _kept(ctx: Context, path: Path, folder: Path, root: Path, citations: str) ->
         if directory == folder:
             return False
         directory = directory.parent
+
+
+def _spelled(text: str) -> str:
+    """Spell names alike: Windows writes `shots\\home.png`, twice the backslash in JSON, and ignores case."""
+    return text.replace("\\\\", "/").replace("\\", "/").casefold()
 
 
 def _citations(ctx: Context) -> str:
@@ -166,4 +179,5 @@ def _citations(ctx: Context) -> str:
                 for name in settings.citation_files
                 if (folder / name).is_file()
             ]
-    return "\n".join(texts)
+    text = "\n".join(texts)
+    return f"{text}\n{_spelled(text)}"

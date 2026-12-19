@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from astronous.common.errors import AdapterError, StateError
+from astronous.observability.bounded_process import MAX_INPUT_BYTES, Outcome, run_bounded
 from astronous.observability.signals import budget, facts, service, store
 from astronous.observability.signals import cases as decide
 from astronous.observability.signals.cli import main
@@ -268,6 +269,59 @@ class SourcesTest(unittest.TestCase):
             path.write_text("x" * 200)
             with self.assertRaises(StateError):
                 FileSource("f", path, 0.0, 100).read()
+
+
+class BoundedProcessTest(unittest.TestCase):
+    """A program that started a child of its own, which writes to a file for as long as it lives."""
+
+    CHILD = (
+        "import sys, time\n"
+        "while True:\n"
+        "    with open(sys.argv[1], 'a') as stream:\n"
+        "        stream.write('.')\n"
+        "    time.sleep(0.02)\n"
+    )
+    PARENT = (
+        "import pathlib, subprocess, sys, time\n"
+        "subprocess.Popen([sys.executable, '-c', sys.argv[1], sys.argv[2]])\n"
+        "while not pathlib.Path(sys.argv[2]).exists():\n"
+        "    time.sleep(0.01)\n"
+    )
+
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(folder.cleanup)
+        self.pulse = Path(folder.name, "pulse")
+
+    def run_family(self, ending: str, **limits: Any) -> Outcome:
+        argv = [sys.executable, "-c", self.PARENT + ending, self.CHILD, str(self.pulse)]
+        return run_bounded(argv, **limits)
+
+    def assert_child_ended(self) -> None:
+        size = self.pulse.stat().st_size
+        self.assertGreater(size, 0)
+        time.sleep(0.5)
+        self.assertEqual(self.pulse.stat().st_size, size)
+
+    def test_program_that_runs_too_long_is_ended_with_its_children(self) -> None:
+        done = self.run_family("print('early', flush=True)\ntime.sleep(60)\n", timeout_s=3.0)
+        self.assertEqual((done.timed_out, done.too_long, done.exit_code), (True, False, 137))
+        self.assertEqual(done.output.strip(), b"early")
+        self.assert_child_ended()
+
+    def test_program_that_prints_too_much_is_ended_with_its_children(self) -> None:
+        done = self.run_family(
+            "print('x' * 100000, flush=True)\ntime.sleep(60)\n", timeout_s=30.0, max_output_bytes=1000
+        )
+        self.assertEqual((done.timed_out, done.too_long, done.exit_code), (False, True, 137))
+        self.assertEqual(done.output, b"x" * 1000)
+        self.assert_child_ended()
+
+    def test_largest_input_reaches_a_program_that_prints_before_it_reads(self) -> None:
+        code = "import sys; print('y' * 200000, flush=True); print(len(sys.stdin.buffer.read()))"
+        done = run_bounded([sys.executable, "-c", code], stdin=b"z" * MAX_INPUT_BYTES)
+        self.assertTrue(done.clean)
+        self.assertEqual(done.output.split()[-1], str(MAX_INPUT_BYTES).encode())
 
 
 class ServiceTest(unittest.TestCase):

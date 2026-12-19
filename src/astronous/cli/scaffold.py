@@ -5,6 +5,7 @@ import secrets
 from collections.abc import Callable
 from pathlib import Path
 
+from astronous.common.access import make_private
 from astronous.common.errors import ConfigError
 from astronous.config import FILE_NAME
 
@@ -38,5 +39,7 @@ def _create(path: Path, text: str) -> bool:
     except FileExistsError:
         return False
     with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+        if path.name in SECRET_NAMES:
+            make_private(path)  # Windows ignores the mode, so the list is set while the file is still empty.
         stream.write(text)
     return True

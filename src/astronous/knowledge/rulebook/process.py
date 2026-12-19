@@ -1,15 +1,21 @@
 """Starts one program from a list of arguments, with a time limit and a short environment. No shell is involved."""
 
 import os
-import signal
 import subprocess
 import tempfile
 from collections.abc import Mapping, Sequence
-from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
-_PASSED_ON = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TERM", "TMPDIR")
+from astronous.common.commands import PERSON_VARIABLES, SYSTEM_VARIABLES
+from astronous.common.groups import Group
+from astronous.knowledge.rulebook.system import SCRIPT_VARIABLES
+
+_PASSED_ON = (
+    *("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TERM", "TMPDIR"),
+    *SYSTEM_VARIABLES,
+    *PERSON_VARIABLES,
+)
 
 
 @dataclass(frozen=True)
@@ -23,7 +29,7 @@ class Finished:
 
 def short_environment(environ: Mapping[str, str]) -> dict[str, str]:
     """Keep only a known list, so a secret in the environment never reaches a check or a script."""
-    return {name: environ[name] for name in _PASSED_ON if name in environ}
+    return {name: environ[name] for name in _PASSED_ON if name in environ} | SCRIPT_VARIABLES
 
 
 def run_limited(arguments: Sequence[str], folder: Path, seconds: float, given: bytes = b"") -> Finished:
@@ -37,14 +43,13 @@ def run_limited(arguments: Sequence[str], folder: Path, seconds: float, given: b
         source.write(given)
         source.seek(0)
         try:
-            process = subprocess.Popen(
+            process = Group(
                 list(arguments),
                 cwd=folder,
                 env=short_environment(os.environ),
                 stdin=source,
                 stdout=output,
                 stderr=subprocess.STDOUT,
-                start_new_session=True,
             )
         except (OSError, ValueError) as error:
             return Finished(None, b"", f"could not start: {error}")
@@ -56,8 +61,7 @@ def run_limited(arguments: Sequence[str], folder: Path, seconds: float, given: b
         finally:
             if process.returncode is None:
                 # LIMIT: a program that started its own session survives; lift with a control group per check.
-                with suppress(ProcessLookupError):
-                    os.killpg(process.pid, signal.SIGKILL)
+                process.end_now()
                 process.wait()
         output.seek(0)
         return Finished(None if problem else process.returncode, output.read(), problem)

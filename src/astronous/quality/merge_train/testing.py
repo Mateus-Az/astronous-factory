@@ -227,4 +227,5 @@ def lane_worktree(worktrees_dir: Path, lane: int) -> Path:
 
 def _mentions(error_files: Sequence[str], name: str) -> bool:
     """Compilers print absolute paths, Git relative ones."""
-    return any(file == name or file.endswith(f"/{name}") for file in error_files)
+    written = [file.replace("\\", "/") for file in error_files]
+    return any(file == name or file.endswith(f"/{name}") for file in written)

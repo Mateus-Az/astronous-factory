@@ -297,7 +297,9 @@ def _account(spec: SourceSpec, relative: str) -> str:
 
 def _task(spec: SourceSpec, values: Mapping[str, Any]) -> str:
     text = values.get(spec.task_field) if spec.task_field else None
-    found = spec.task_pattern.search(text) if spec.task_pattern and isinstance(text, str) else None
+    if not spec.task_pattern or not isinstance(text, str):
+        return UNTRACKED
+    found = spec.task_pattern.search(text.replace("\\", "/"))
     if not found:
         return UNTRACKED
     return found.group(1) if found.re.groups else found.group(0)

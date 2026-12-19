@@ -49,8 +49,8 @@ cat > factory/config/host.yaml <<END
 projects:
   web-shop:
     host: git
-    remote: $PWD/shop.git
-    clone: $PWD/shop
+    remote: ../shop.git       # a path here starts at the clone
+    clone: ../../shop         # and one here at the folder of this file
     send: false
 END
 commit=$(git -C shop rev-parse HEAD)
@@ -70,7 +70,8 @@ python3 -m astronous.delivery.host events web-shop
 ```
 
 **With GitHub**, change the entry. Create a fine-grained token for that one repository with write access to contents, issues, pull
-requests and commit statuses, and put it in a file only you can read (`chmod 600`):
+requests and commit statuses, and put it in a file only you can read (`chmod 600`; on Windows the access list
+counts, and the message that refuses a file has the `icacls` command to run):
 
 ```yaml
 projects:

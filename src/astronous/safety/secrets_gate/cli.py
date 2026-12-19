@@ -15,7 +15,7 @@ from typing import Any, BinaryIO
 
 from astronous.common.clock import Clock, system_clock
 from astronous.common.errors import AstronousError, ConfigError
-from astronous.common.files import write_text
+from astronous.common.files import decode_written, write_text
 from astronous.common.paths import config_path, home
 from astronous.safety.secrets_gate import runner
 from astronous.safety.secrets_gate.gate import Gate
@@ -66,7 +66,7 @@ def _scan_history(args: argparse.Namespace, gate: Gate, settings: Settings, stre
 
 def _scan_patch(args: argparse.Namespace, gate: Gate, _: Settings, streams: Streams) -> int:
     raw = streams.stdin.read() if args.patch == "-" else args.patch.read_bytes()
-    return _emit(gate.check_patch(raw.decode("utf-8", "replace")), args, streams)
+    return _emit(gate.check_patch(decode_written(raw, "replace")), args, streams)
 
 
 def _scan_repo(args: argparse.Namespace, gate: Gate, _: Settings, streams: Streams) -> int:
@@ -88,7 +88,7 @@ def _scan_log(args: argparse.Namespace, gate: Gate, _: Settings, streams: Stream
 
 
 def _mask(args: argparse.Namespace, gate: Gate, _: Settings, streams: Streams) -> int:
-    extra = args.values_file.read_text(encoding="utf-8").splitlines() if args.values_file else []
+    extra = decode_written(args.values_file.read_bytes()).splitlines() if args.values_file else []
     text = streams.stdin.read().decode("utf-8", "surrogateescape")
     streams.stdout.write(gate.mask_text(text, extra).text.encode("utf-8", "surrogateescape"))
     return 0

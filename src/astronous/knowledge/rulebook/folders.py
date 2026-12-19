@@ -10,6 +10,7 @@ from pathlib import Path
 
 from astronous.knowledge.rulebook.model import Problem
 from astronous.knowledge.rulebook.parse import check_name
+from astronous.knowledge.rulebook.system import is_link, open_plain
 
 SKILL_FILE = "SKILL.md"
 MAX_RULE_BYTES = 16 * 1024
@@ -47,14 +48,13 @@ def read_plain(path: Path, place: str, limit: int) -> bytes:
     Raises:
         UnreadableError: It is a link, a device, too large, or cannot be opened.
     """
+    if is_link(path):
+        raise UnreadableError(place, "is a symbolic link; put a copy here")
     try:
-        # Without O_NONBLOCK a named pipe would stop the reader forever.
-        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        descriptor = open_plain(path)
     except OSError as error:
         reason = (
-            "is a symbolic link; put a copy here"
-            if path.is_symlink()
-            else f"cannot be read ({error.strerror})"
+            "is a symbolic link; put a copy here" if is_link(path) else f"cannot be read ({error.strerror})"
         )
         raise UnreadableError(place, reason) from error
     with os.fdopen(descriptor, "rb") as stream:
@@ -73,7 +73,7 @@ def read_rulebook(root: Path) -> Found:
     for entry in _entries(root / "rules", "rules", found):
         _read_rule_entry(entry, found)
     for entry in _entries(root / "skills", "skills", found):
-        if entry.is_dir(follow_symlinks=False):
+        if _is_folder(entry):
             _add(found, f"skills/{entry.name}", read_skill, Path(entry.path), entry.name)
         else:
             found.ignored.append(Problem(f"skills/{entry.name}", "a skill is a folder with a SKILL.md"))
@@ -105,7 +105,7 @@ def signature(root: Path, now: float) -> tuple[object, ...]:
                     and entry.is_file()
                 ):
                     seen.append(hashlib.sha256(Path(entry.path).read_bytes()).hexdigest())
-                if entry.is_dir(follow_symlinks=False) and entry.name[0] != ".":
+                if _is_folder(entry) and entry.name[0] != ".":
                     waiting.append(Path(entry.path))
     return tuple(seen)
 
@@ -152,8 +152,12 @@ def read_skill(folder: Path, name: str) -> Files:
     return files
 
 
+def _is_folder(entry: os.DirEntry[str]) -> bool:
+    return entry.is_dir(follow_symlinks=False) and not is_link(Path(entry.path))
+
+
 def _entries(folder: Path, place: str, found: Found) -> list[os.DirEntry[str]]:
-    if folder.is_symlink() and place:
+    if place and is_link(folder):
         found.ignored.append(
             Problem(place, "is a symbolic link; put the folder itself here, or set `folder`")
         )
@@ -170,7 +174,7 @@ def _read_rule_entry(entry: os.DirEntry[str], found: Found) -> None:
         return
     if entry.name.endswith(".md"):
         _add_rule(found, Path(entry.path), entry.name)
-    elif entry.is_dir(follow_symlinks=False):
+    elif _is_folder(entry):
         found.ignored.append(
             Problem(f"rules/{entry.name}", "folders are not read here; a rule is one .md file")
         )
@@ -204,7 +208,7 @@ def _walk(folder: Path, place: str) -> Iterator[Path]:
     for entry in visible:
         if not entry.name.isprintable():
             raise UnreadableError(place, "has a file name with control characters")
-        if entry.is_dir(follow_symlinks=False):
+        if _is_folder(entry):
             yield from _walk(Path(entry.path), f"{place}/{entry.name}")
         else:
             yield Path(entry.path)

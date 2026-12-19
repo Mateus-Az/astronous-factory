@@ -10,6 +10,8 @@ import threading
 from collections.abc import Callable, Collection, Sequence
 from pathlib import Path
 
+from astronous.common.trees import remove_tree
+from astronous.execution.system import GIT_CORE_SETTINGS, GIT_REF_OPTIONS
 from astronous.worker.git import GitError, attempt, git
 
 
@@ -45,13 +47,15 @@ class Repository:
     def check_out(self, commit: str, tree: Path) -> None:
         """Create `tree` with the files of `commit`, on no branch. Whatever was there is replaced."""
         self.require([commit])
-        shutil.rmtree(tree, ignore_errors=True)
+        remove_tree(tree)
         tree.mkdir(parents=True)
         git(tree, "init", "--quiet")
         alternates = tree / ".git" / "objects" / "info" / "alternates"
-        alternates.write_text(f"{self.path / 'objects'}\n", encoding="utf-8")
+        alternates.write_text(f"{(self.path / 'objects').as_posix()}\n", encoding="utf-8", newline="\n")
         git(tree, "remote", "add", "origin", str(self.path))
         git(tree, "remote", "set-url", "--push", "origin", "/dev/null/only-the-worker-pushes")
+        for name, value in GIT_CORE_SETTINGS.items():
+            git(tree, "config", f"core.{name}", value)
         self._share_merge_rules(tree)
         git(tree, "checkout", "--quiet", "--detach", commit)
 
@@ -151,7 +155,9 @@ class Repository:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             if not self._link_from_this_disk():
                 self.path.mkdir(exist_ok=True)
-                git(self.path, "init", "--quiet", "--bare")
+                # An older Git does not know the options of this system and keeps its own format.
+                if attempt(self.path, "init", "--quiet", "--bare", *GIT_REF_OPTIONS).returncode:
+                    git(self.path, "init", "--quiet", "--bare")
             # Trees borrow these objects, so nothing may collect them while a job runs.
             git(self.path, "config", "gc.auto", "0")
 
@@ -168,10 +174,10 @@ class Repository:
         if borrowed.returncode or (source / borrowed.stdout.strip()).exists():
             return False
         partial = self.path.with_name(f"{self.path.name}.partial")
-        shutil.rmtree(partial, ignore_errors=True)
-        options = ("--quiet", "--bare", "--local", "--no-tags", "--template=")
+        remove_tree(partial)
+        options = ("--quiet", "--bare", "--local", "--no-tags", "--template=", *GIT_REF_OPTIONS)
         if attempt(self.path.parent, "clone", *options, "--", str(source), str(partial)).returncode:
-            shutil.rmtree(partial, ignore_errors=True)
+            remove_tree(partial)
             return False
         git(partial, "config", "--remove-section", "remote.origin")
         git(partial, "config", "gc.auto", "0")

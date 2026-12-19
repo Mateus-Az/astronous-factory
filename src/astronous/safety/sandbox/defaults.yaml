@@ -42,6 +42,10 @@ hidden:
   - ~/.netrc
   - ~/.npmrc
   - ~/.pypirc
+  - ~/AppData/Local/Microsoft/Credentials
+  - ~/AppData/Roaming/GitHub CLI
+  - ~/AppData/Roaming/gcloud
+  - ~/AppData/Roaming/Microsoft/Credentials
   - /dev
   - /etc/shadow
   - /proc

@@ -1,16 +1,21 @@
 """Doctor: one fix per problem, no credential read, and the same answer for the same machine."""
 
 import json
+import os
 import re
 import tempfile
 import unittest
 from pathlib import Path
 
-from astronous.interface.onboarding.doctor import GIB, Check, run_doctor
+from astronous.interface.onboarding.doctor import GIB, Check, Here, run_doctor
 from astronous.interface.onboarding.host import RealHost
+from astronous.interface.onboarding.platform import WINDOWS, which
 from tests.unit import onboarding_world as world
 
 KNOWN = ("claude", "codex")
+WSL2 = "5.15.153-microsoft-standard-WSL2"
+WSL1 = "4.4.0-19041-Microsoft"
+LINUX = "6.8.0-45-generic"
 
 
 class DoctorTest(unittest.TestCase):
@@ -21,10 +26,12 @@ class DoctorTest(unittest.TestCase):
         self.home.mkdir()
         self.config = self.home / "astronous.yaml"
 
-    def checks(self, host: world.FakeHost, config_text: str | None = None) -> dict[str, Check]:
+    def checks(
+        self, host: world.FakeHost, config_text: str | None = None, here: Here | None = None
+    ) -> dict[str, Check]:
         if config_text is not None:
             self.config.write_text(config_text)
-        return {check.name: check for check in run_doctor(host, self.home, self.config, KNOWN)}
+        return {check.name: check for check in run_doctor(host, self.home, self.config, KNOWN, here)}
 
     def test_a_healthy_machine_has_no_problem(self) -> None:
         checks = self.checks(world.FakeHost())
@@ -46,6 +53,38 @@ class DoctorTest(unittest.TestCase):
     def test_old_git_fails_and_a_recent_one_passes(self) -> None:
         self.assertEqual(self.checks(world.FakeHost(git_version="git version 2.20.1"))["git"].status, "fail")
         self.assertEqual(self.checks(world.FakeHost(git_version="git version 2.25.0"))["git"].status, "ok")
+
+    def test_inside_wsl_2_the_doctor_says_so(self) -> None:
+        checks = self.checks(world.FakeHost(), here=Here(self.home / "shop", WSL2))
+        self.assertEqual(checks["wsl"].status, "ok")
+        self.assertIn("WSL 2", checks["wsl"].detail)
+        self.assertNotIn("wsl-path", checks)
+
+    def test_wsl_1_warns_because_it_has_no_pidfd_open(self) -> None:
+        check = self.checks(world.FakeHost(), here=Here(self.home / "shop", WSL1))["wsl"]
+        self.assertEqual(check.status, "warn")
+        self.assertIn("pidfd_open", check.detail)
+        self.assertIn("wsl --set-version", check.fix)
+
+    def test_a_home_under_mnt_warns_about_the_windows_disk(self) -> None:
+        home = Path("/mnt/c/Users/me/.astronous")
+        host = world.FakeHost()
+        result = run_doctor(host, home, home / "astronous.yaml", KNOWN, Here(home, WSL2))
+        checks = {check.name: check for check in result}
+        self.assertEqual(checks["wsl-path"].status, "warn")
+        self.assertIn(str(home), checks["wsl-path"].detail)
+
+    def test_a_project_folder_under_mnt_warns_about_the_windows_disk(self) -> None:
+        folder = Path("/mnt/c/Users/me/shop")
+        checks = self.checks(world.FakeHost(), here=Here(folder, WSL2))
+        self.assertEqual(checks["wsl-path"].status, "warn")
+        self.assertIn(str(folder), checks["wsl-path"].detail)
+        self.assertIn("Linux home", checks["wsl-path"].fix)
+
+    def test_a_linux_kernel_gets_no_wsl_check(self) -> None:
+        checks = self.checks(world.FakeHost(), here=Here(Path("/mnt/c/Users/me/shop"), LINUX))
+        self.assertNotIn("wsl", checks)
+        self.assertNotIn("wsl-path", checks)
 
     def test_agent_programs_named_in_the_adapters_must_exist(self) -> None:
         text = "adapters:\n  a: {start: [claude, run]}\n  b: {start: [vanished, run]}\n"
@@ -130,3 +169,53 @@ class DoctorTest(unittest.TestCase):
         self.assertEqual(checks["python"].status, "ok")
         self.assertIn(checks["clock"].status, ("ok", "fail"))
         self.assertIn(checks["port"].status, ("ok", "warn"))
+        memory = RealHost().memory_bytes()
+        self.assertIsNotNone(memory)
+        assert memory is not None
+        self.assertGreater(memory, 0)
+
+    def test_windows_doctor_gives_windows_fixes_and_accepts_windows_secrets(self) -> None:
+        secrets = self.home / "secrets"
+        host = world.FakeHost(
+            programs={},
+            free=None,
+            skew=30.0,
+            free_ports=False,
+            writable=False,
+            modes={secrets / "worker": 0o666},
+            os_platform=WINDOWS,
+        )
+        checks = self.checks(host)
+        self.assertIn("winget install Git.Git", checks["git"].fix)
+        self.assertIn("Get-PSDrive", checks["disk"].fix)
+        self.assertIn("w32tm /resync", checks["clock"].fix)
+        self.assertIn("netstat -ano", checks["port"].fix)
+        self.assertIn("icacls", checks["home"].fix)
+        self.assertEqual(checks["secret:worker"].status, "ok")
+
+    def test_windows_doctor_fails_for_a_secret_others_can_read(self) -> None:
+        secret = self.home / "secrets" / "worker"
+        host = world.FakeHost(modes={secret: 0o666}, exposed=(secret,), os_platform=WINDOWS)
+        check = self.checks(host)["secret:worker"]
+        self.assertEqual(check.status, "fail")
+        self.assertIn("icacls", check.fix)
+
+    def test_windows_which_detects_npm_cmd_shims(self) -> None:
+        npm_bin = Path(self.temporary.name, "npm-bin")
+        npm_bin.mkdir()
+        shim = npm_bin / "claude.cmd"
+        shim.write_text("@echo off\r\n", encoding="utf-8")
+        found = which("claude", path=str(npm_bin), on_windows=True)
+        self.assertIsNotNone(found)
+        assert found is not None
+        self.assertEqual(os.path.normcase(found), os.path.normcase(str(shim)))
+
+    def test_windows_backslash_path_in_adapter_start_is_recognised(self) -> None:
+        agent_path = r"C:\tools\agent.cmd"
+        host = world.FakeHost(
+            programs={"git": r"C:\Program Files\Git\cmd\git.exe"},
+            modes={Path(agent_path): 0o666},
+            os_platform=WINDOWS,
+        )
+        checks = self.checks(host, f"adapters:\n  a: {{start: ['{agent_path}', run]}}\n")
+        self.assertEqual(checks[f"agent:{agent_path}"].status, "ok")

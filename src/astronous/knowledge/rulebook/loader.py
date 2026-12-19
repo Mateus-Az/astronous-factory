@@ -13,6 +13,7 @@ from astronous.knowledge.rulebook.history import History, InUse, digest_of
 from astronous.knowledge.rulebook.model import Book, Item, Problem, Rule, RulebookError, Skill
 from astronous.knowledge.rulebook.parse import parse_rule, parse_skill
 from astronous.knowledge.rulebook.precedence import Conflict, find_conflicts
+from astronous.knowledge.rulebook.system import is_link
 
 
 class Screen(Protocol):
@@ -99,7 +100,7 @@ class Loader:
                 for key in loaded.in_use.versions.keys() - found.items.keys() - found.broken.keys()
                 if key.startswith(f"{kind}/")
             ]
-            if missing and ((self._folder / kind).is_symlink() or not (self._folder / kind).is_dir()):
+            if missing and (is_link(self._folder / kind) or not (self._folder / kind).is_dir()):
                 advice = (
                     "this folder is gone and its last versions stay in use; create it, empty, to drop them"
                 )

@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 
 from astronous.common.files import write_text
+from astronous.execution.system import GIT_CORE_SETTINGS
 from astronous.execution.workspaces.git import git, git_tree
 from astronous.execution.workspaces.model import GitError
 
@@ -42,7 +43,7 @@ def create(repository: Path, commit: str, tree: Path) -> None:
     folder = tree.parent
     git(folder, "init", "--quiet", "--template=", f"--object-format={object_format}", "--", str(tree))
     borrowed = (repository / objects).resolve()
-    write_text(tree / ".git" / "objects" / "info" / "alternates", f"{borrowed}\n")
+    write_text(tree / ".git" / "objects" / "info" / "alternates", f"{borrowed.as_posix()}\n")
     settings = tree / ".git" / "config"
     write_text(settings, settings.read_text(encoding="utf-8") + _settings(repository))
     write_text(folder / "git-config", settings.read_text(encoding="utf-8"))
@@ -100,8 +101,9 @@ def _literal(name: str) -> str:
 
 def _settings(repository: Path) -> str:
     address = str(repository).replace("\\", "\\\\").replace('"', '\\"')
+    system = "".join(f"\t{name} = {value}\n" for name, value in GIT_CORE_SETTINGS.items())
     # A copy has new inodes and change times; without these two, Git would read every file again.
     return (
-        "[core]\n\tcheckStat = minimal\n\ttrustctime = false\n[gc]\n\tauto = 0\n"
+        f"[core]\n\tcheckStat = minimal\n\ttrustctime = false\n{system}[gc]\n\tauto = 0\n"
         f'[remote "origin"]\n\turl = "{address}"\n\tpushurl = {_NO_PUSH}\n'
     )

@@ -3,7 +3,9 @@
 import json
 import os
 import shlex
+import sys
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 from unittest import mock
 
@@ -14,6 +16,7 @@ from astronous.worker.model import Outcome
 from tests.unit import test_worker_jobs as jobs
 
 FILE = "def is_weekend(day):\n    return day > 5\n"
+_PYTHON = Path(sys.executable).as_posix() if sys.platform == "win32" else "python3"
 
 
 def finding(**changes: Any) -> dict[str, Any]:
@@ -26,7 +29,7 @@ def finding(**changes: Any) -> dict[str, Any]:
         "problem": "Saturday is not a weekend day",
         "fix": "compare with 4",
         "anchor_kind": "reproduction",
-        "anchor": "python3 -c 'import week; assert week.is_weekend(5)'",
+        "anchor": f"{_PYTHON} -c 'import week; assert week.is_weekend(5)'",
         **changes,
     }
 
@@ -68,7 +71,7 @@ class SettleReviewTest(jobs.JobCase):
         self.assertEqual(kept["problem"], "Saturday is not a weekend day")
 
     def test_changes_asked_without_any_proof_do_not_send_work_back(self) -> None:
-        wrong = finding(anchor="python3 -c 'import week; assert week.is_weekend(6)'")
+        wrong = finding(anchor=f"{_PYTHON} -c 'import week; assert week.is_weekend(6)'")
         outcome = self.review(wrong)
         self.assertEqual((outcome.output["verdict"], outcome.output["findings"]), ("approve", []))
         self.use({})

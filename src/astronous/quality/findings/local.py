@@ -20,6 +20,7 @@ from astronous.quality.findings.service import settle_round
 from astronous.quality.findings.settings import Settings
 from astronous.quality.findings.settle import Case, Tools
 from astronous.quality.findings.tree import CommandPolicy, FolderTree
+from astronous.quality.programs import visible_variables
 from astronous.quality.roles import RolesConfig
 from astronous.safety.guard import Guard
 
@@ -55,7 +56,7 @@ class Settler:
         """
         change = read_change(reviewed.repository, reviewed.base, reviewed.commit)
         case = Case(reviewed.request, reviewed.risk, reviewed.requirement, change, reviewed.reviews)
-        with tempfile.TemporaryDirectory(prefix="astronous-findings-") as scratch:
+        with tempfile.TemporaryDirectory(prefix="astronous-findings-", ignore_cleanup_errors=True) as scratch:
             trees = {name: Path(scratch) / name for name in ("change", "base")}
             check_out(reviewed.repository, change.commit, trees["change"])
             check_out(reviewed.repository, change.base, trees["base"])
@@ -79,7 +80,7 @@ class Settler:
 
     def _tree(self, folder: Path, wrap: tuple[str, ...]) -> FolderTree:
         settings = self.settings
-        visible = {name: self.environ[name] for name in settings.environment if name in self.environ}
+        visible = visible_variables(settings.environment, self.environ)
         limits = Limits(settings.run_timeout_s, settings.output_tail_bytes)
         return FolderTree(folder, visible, limits, settings.max_file_bytes, guard_policy(self.environ), wrap)
 

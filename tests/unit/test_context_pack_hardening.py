@@ -4,6 +4,7 @@ import io
 import json
 import os
 import subprocess
+import sys
 import threading
 import time
 import tracemalloc
@@ -54,6 +55,7 @@ def commit_all(path: Path, message: bytes = b"first") -> None:
 
 
 class RealGitTest(base.PackCase):
+    @unittest.skipIf(sys.platform == "win32", "reason: Windows file names are always Unicode")
     def test_a_file_name_that_is_not_utf8_does_not_stop_the_pack(self) -> None:
         workspace = self.root / "repo"
         init_repository(workspace)
@@ -150,7 +152,8 @@ class BrokenSourcesTest(base.PackCase):
         (self.home / "lessons/lessons.yaml").write_bytes(b"lessons: \xff\xfe\n")
         manifest = self.build()
         self.assertTrue(
-            any("lessons/lessons.yaml" in warning for warning in manifest["warnings"]), manifest["warnings"]
+            any("lessons/lessons.yaml" in warning.replace("\\", "/") for warning in manifest["warnings"]),
+            manifest["warnings"],
         )
 
     def test_a_message_that_cannot_be_opened_is_a_warning_not_a_crash(self) -> None:

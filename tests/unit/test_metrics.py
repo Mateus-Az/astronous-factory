@@ -3,8 +3,9 @@ import io
 import json
 import os
 import random
+import subprocess
+import sys
 import tempfile
-import time
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -17,7 +18,6 @@ from astronous.observability.metrics import (
     ForecastQuery,
     Selection,
     build_summary,
-    cli,
     load_records,
     load_settings,
 )
@@ -602,12 +602,14 @@ class CommandLineTest(Workspace):
                 self.assertEqual(self.run_command("compare", "--root", str(self.root), "--cut", cut)[0], 1)
 
     def test_cut_without_a_zone_does_not_depend_on_the_machine(self) -> None:
+        code = (
+            "from astronous.observability.metrics import cli; print(cli._parse_time('2027-01-01T00:00:00'))"
+        )
         results = set()
         for zone in ("UTC-9", "UTC+5"):
-            with mock.patch.dict(os.environ, {"TZ": zone}):
-                time.tzset()
-                results.add(cli._parse_time("2027-01-01T00:00:00"))
-        time.tzset()
+            environ = {**os.environ, "TZ": zone, "PYTHONPATH": os.pathsep.join(sys.path)}
+            done = subprocess.run([sys.executable, "-c", code], env=environ, capture_output=True, check=True)
+            results.add(float(done.stdout))
         self.assertEqual(results, {1798761600.0})
 
     def test_replay_moment_must_be_a_real_number(self) -> None:
@@ -633,9 +635,10 @@ class ReviewDefectsTest(Workspace):
         records = self.records()
         self.assertEqual([item.id for item in records.items], [])
         self.assertTrue(records.warnings)
-        self.write("metrics.yaml", "summary_file: ../escape.json\n")
-        with self.assertRaises(ConfigError):
-            load_settings(self.root / "metrics.yaml")
+        for place in ("../escape.json", r"..\escape.json", r"C:\escape.json"):
+            self.write("metrics.yaml", f"summary_file: '{place}'\n")
+            with self.subTest(place), self.assertRaises(ConfigError):
+                load_settings(self.root / "metrics.yaml")
 
     def test_rework_stage_counts_as_rework_in_time_split(self) -> None:
         history = [

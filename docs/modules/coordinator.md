@@ -88,7 +88,8 @@ configuration does not count as cancelled.
 
 ## API
 
-`service.serve(loaded, home, stop)` runs until the event `stop` is set. State lives in `$ASTRONOUS_HOME`: `state.db`, `evidence/`, `attachments/`,
+`service.serve(loaded, home, stop)` runs until the event `stop` is set. `astronous start` sets it at Ctrl+C, at SIGTERM and, on Windows,
+where SIGTERM never arrives, at Ctrl+Break; the state is then closed and the exit code is 0. State lives in `$ASTRONOUS_HOME`: `state.db`, `evidence/`, `attachments/`,
 `coordinator.lock`. Routes are under `/v1`, in JSON, with `Authorization: Bearer <secret>`:
 
 | Secret | Routes |

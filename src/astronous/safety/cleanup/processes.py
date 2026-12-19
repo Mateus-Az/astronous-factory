@@ -5,9 +5,10 @@ are proved; it never matches by name."""
 import re
 from collections.abc import Callable, Sequence
 from functools import partial
-from pathlib import Path
+from pathlib import PurePath, PurePosixPath, PureWindowsPath
 
 from astronous.common.errors import AdapterError
+from astronous.common.paths import comparable
 from astronous.safety.cleanup.context import Context
 from astronous.safety.cleanup.model import Candidate, Entry, Findings, Kind, ProcessTarget
 from astronous.safety.cleanup.owners import RemoteWork
@@ -137,10 +138,9 @@ def terminate(ctx: Context, target: ProcessTarget) -> str:
 
 def _remove_folder(ctx: Context, target: ProcessTarget) -> str:
     """Remove the folder of a process that ended, unless another process still works in it."""
+    folder = comparable(target.folder)
     inside = (
-        p
-        for p in ctx.table.require(target.machine)
-        if f"{p.cwd}/".startswith(f"{target.folder.rstrip('/')}/")
+        p for p in ctx.table.require(target.machine) if f"{comparable(p.cwd)}/".startswith(f"{folder}/")
     )
     other = next(inside, None)
     if other:
@@ -170,7 +170,9 @@ def _running(ctx: Context, target: ProcessTarget) -> bool:
 
 
 def _removable_folder(folder: str) -> bool:
-    path = Path(folder)
+    if not folder:
+        return False
+    path: PurePath = PurePosixPath(folder) if folder.startswith("/") else PureWindowsPath(folder)
     return path.is_absolute() and ".." not in path.parts and len(path.parts) >= MIN_FOLDER_DEPTH
 
 
@@ -248,10 +250,17 @@ def _unfinished_owner(ctx: Context, process: Process) -> str | None:
 def _worktree_owners(ctx: Context, process: Process) -> list[str]:
     """Return the requests whose worktrees are the directory of the process or are named in its command."""
     root = ctx.config.worktrees.root
-    if root is None or str(root) not in f"{process.cwd} {process.command}":
+    if root is None:
+        return []
+    root_text = str(root).replace("\\", "/").rstrip("/")
+    haystack = f"{process.cwd} {process.command}".replace("\\", "/")
+    ignores_case = comparable(str(root)) != root_text
+    if not ignores_case and root_text not in haystack:
         return []
     # A longer path that only ends like the root, such as a copy of it on another disk, is not the root.
-    reference = re.compile(rf"(?<![\w./-]){re.escape(str(root))}/([^/\s]+)")
-    names = reference.findall(f"{process.cwd} {process.command}")
+    reference = re.compile(
+        rf"(?<![\w./:-]){re.escape(root_text)}/([^/\s\"']+)", re.IGNORECASE if ignores_case else 0
+    )
+    names = reference.findall(haystack)
     matches = (ctx.config.worktrees.owner_pattern.match(name) for name in names)
     return [match.group("owner") for match in matches if match]

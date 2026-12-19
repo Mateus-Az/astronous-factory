@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from astronous.common.errors import StateError
+from astronous.common.programs import run_text
 from astronous.engine.state.model import Branch
 
 TIMEOUT_S = 60
@@ -145,15 +146,9 @@ class Repository:
         self, *arguments: str, environment: Mapping[str, str] | None = None
     ) -> subprocess.CompletedProcess[str]:
         try:
-            return subprocess.run(
-                ["git", "-C", str(self._path), *arguments],
-                capture_output=True,
-                encoding="utf-8",
-                errors="surrogateescape",
-                timeout=TIMEOUT_S,
-                env={**_environment(), **(environment or {})},
-                check=False,
-            )
+            command = ["git", "-C", str(self._path), *arguments]
+            variables = {**_environment(), **(environment or {})}
+            return run_text(command, TIMEOUT_S, errors="surrogateescape", env=variables)
         except (OSError, subprocess.TimeoutExpired) as error:
             raise StateError(f"git {arguments[0]} did not run in {self._path}: {error}") from error
 

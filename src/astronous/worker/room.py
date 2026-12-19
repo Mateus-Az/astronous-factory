@@ -9,6 +9,8 @@ import shutil
 from astronous.execution.workspaces import NoRoomError
 
 _WAIT_S = 300.0
+_FULL_DISK = (f"[Errno {errno.ENOSPC}]", "[WinError 112]", "[WinError 39]")
+"""How Python writes a disk without room on each system."""
 
 
 def wait_for_room(error: BaseException) -> float | None:
@@ -23,5 +25,5 @@ def _lacks_room(error: BaseException | None) -> bool:
         return True
     # A copy of a tree collects the failures of its files as text and keeps no number.
     if isinstance(error, shutil.Error):
-        return f"[Errno {errno.ENOSPC}]" in str(error)
+        return any(text in str(error) for text in _FULL_DISK)
     return _lacks_room(error.__cause__)

@@ -5,6 +5,7 @@ have left behind cannot be listed.
 """
 
 from collections.abc import Collection
+from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from astronous.execution.workspaces.inventory import Inventory, space_for
 from astronous.execution.workspaces.key import compute_key
 from astronous.execution.workspaces.model import (
     Copy,
+    HeldError,
     LeaseError,
     Ports,
     Project,
@@ -84,7 +86,7 @@ class Pool:
             copy = self._fill(copy, request, template)
             self._deliver(copy, claim, self._ports.timer() - began, template)
         except BaseException:
-            self._inventory.drop(copy)
+            self._inventory.drop(copy, claim)
             raise
         finally:
             claim.end()
@@ -139,21 +141,28 @@ class Pool:
         return True
 
     def recover(self) -> Recovered:
-        """Finish what dead processes left, and take back copies whose lease ended. Reads only the disk."""
-        removed, returning = [], []
+        """Finish what dead processes left, and take back copies whose lease ended. Reads only the disk.
+
+        What a program still holds stays as it is until the next run, and stops nothing else.
+        """
+        removed, returning, settled = [], [], []
         with self.store.lock():
             now = self._ports.clock()
             for folder in (*self.store.abandoned_buildings(), *self.store.damaged_templates()):
-                self.store.discard(folder)
-                removed.append(folder.name)
+                with suppress(HeldError):
+                    self.store.discard(folder)
+                    removed.append(folder.name)
             for copy in self.store.copies():
                 if copy.state is State.BUILDING and not self.store.is_busy(copy.id):
-                    self.store.discard(self.store.folder(copy.id))
-                    removed.append(copy.id)
+                    with suppress(HeldError):
+                        self.store.discard(self.store.folder(copy.id))
+                        removed.append(copy.id)
                 ended = copy.state is State.LEASED and copy.expires_at <= now
                 if (ended or copy.state is State.RETURNING) and not self.store.is_busy(copy.id):
                     returning.append(self._mark_returning(copy))
-        settled = [self._settle(copy, claim) for copy, claim in returning]
+        for copy, claim in returning:
+            with suppress(HeldError):
+                settled.append(self._settle(copy, claim))
         self.store.empty_trash()
         removed += [item.id for item in settled if not item.kept]
         return Recovered(tuple(sorted(removed)), tuple(item.id for item in settled if item.kept))
@@ -244,6 +253,7 @@ class Pool:
                 if reason:
                     self.store.save(replace(copy, state=State.KEPT, reason=reason))
                 else:
+                    claim.end()
                     self.store.discard(folder)
         finally:
             claim.end()

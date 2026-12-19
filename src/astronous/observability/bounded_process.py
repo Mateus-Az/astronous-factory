@@ -1,18 +1,19 @@
 """Runs a program with a deadline and a cap on what it may print. It interprets nothing."""
 
 import os
-import selectors
-import signal
 import subprocess
-import time
-from collections.abc import Mapping, Sequence
+import threading
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
+from typing import IO
 
 from astronous.common.errors import AdapterError
+from astronous.common.groups import Group
 
 MAX_INPUT_BYTES = 32 * 1024
 _CHUNK = 65536
+_LAST_READ_S = 1.0
 
 
 @dataclass(frozen=True)
@@ -42,30 +43,38 @@ def run_bounded(
     if len(stdin) > MAX_INPUT_BYTES:
         raise AdapterError(f"input of {len(stdin)} bytes is above the limit of {MAX_INPUT_BYTES}")
     process = _start(argv, environ)
-    _feed(process, stdin)
+    assert process.stdin is not None and process.stdout is not None
+    _in_background(_feed, process.stdin, stdin)
+    output = bytearray()
+    reader = _in_background(_read, process.stdout, output, max_output_bytes)
     try:
-        output, timed_out, too_long = _collect(process, timeout_s, max_output_bytes)
+        reader.join(timeout_s)
+        timed_out = reader.is_alive()
+        too_long = not timed_out and len(output) > max_output_bytes
+        printed = bytes(output[:max_output_bytes])
         if timed_out or too_long:
-            _stop(process)
+            process.end_now()
         code = process.wait()
     except BaseException:
-        _stop(process)
+        process.end_now()
         process.wait()
         raise
     finally:
-        assert process.stdout is not None
-        process.stdout.close()
-    return Outcome(code if code >= 0 else 128 - code, bytes(output), timed_out, too_long)
+        reader.join(_LAST_READ_S)
+        # A child that left the group can keep the pipe open. Closed under the reader, its number could be given to
+        # another file, and the reader would take the bytes of that one.
+        if not reader.is_alive():
+            process.stdout.close()
+    return Outcome(code if code >= 0 else 128 - code, printed, timed_out, too_long)
 
 
-def _start(argv: Sequence[str], environ: Mapping[str, str] | None) -> subprocess.Popen[bytes]:
+def _start(argv: Sequence[str], environ: Mapping[str, str] | None) -> Group:
     try:
-        return subprocess.Popen(
-            list(argv),
+        return Group(
+            argv,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
-            start_new_session=True,
             env=None if environ is None else dict(environ),
         )
     except OSError as error:
@@ -74,33 +83,20 @@ def _start(argv: Sequence[str], environ: Mapping[str, str] | None) -> subprocess
         ) from error
 
 
-def _feed(process: subprocess.Popen[bytes], data: bytes) -> None:
-    assert process.stdin is not None
-    with suppress(BrokenPipeError, OSError):
-        process.stdin.write(data)
-        process.stdin.close()
+def _in_background(work: Callable[..., None], *arguments: object) -> threading.Thread:
+    thread = threading.Thread(target=work, args=arguments, daemon=True)
+    thread.start()
+    return thread
 
 
-def _collect(process: subprocess.Popen[bytes], timeout_s: float, limit: int) -> tuple[bytearray, bool, bool]:
-    assert process.stdout is not None
-    deadline = time.monotonic() + timeout_s
-    output = bytearray()
-    with selectors.DefaultSelector() as selector:
-        selector.register(process.stdout, selectors.EVENT_READ)
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                return output, True, False
-            if not selector.select(remaining):
-                continue
-            chunk = os.read(process.stdout.fileno(), _CHUNK)
-            if not chunk:
-                return output, False, False
-            output.extend(chunk)
-            if len(output) > limit:
-                return output[:limit], False, True
+def _feed(pipe: IO[bytes], data: bytes) -> None:
+    # A program that ends without reading its input breaks the pipe, and the close then fails the same way.
+    with suppress(OSError):
+        pipe.write(data)
+    with suppress(OSError):
+        pipe.close()
 
 
-def _stop(process: subprocess.Popen[bytes]) -> None:
-    with suppress(ProcessLookupError):
-        os.killpg(process.pid, signal.SIGKILL)
+def _read(pipe: IO[bytes], output: bytearray, limit: int) -> None:
+    while len(output) <= limit and (chunk := os.read(pipe.fileno(), _CHUNK)):
+        output.extend(chunk)

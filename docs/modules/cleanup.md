@@ -66,6 +66,7 @@ Reports: `audit.json`, `execution.json`, `history.jsonl` in `$ASTRONOUS_HOME/cle
 - A process group is signaled whole only when the process leads it and no member is an agent, a connection or work of a request
   that is not finished. The folder of a process stays while another process works in it.
 - Records of worktrees whose folder is gone are pruned only by a run over all worktrees, and only while their root exists.
-- Reads `/proc`, so Linux for processes; the probe and signals need `bash`, `kill`, `ps` on each machine.
+- On Linux it reads `/proc`, and the probe and signals need `bash`, `kill` and `ps` on each machine. Windows is asked directly, only for
+  this machine. There is no process group there: a process is ended alone, and its children appear in the next audit.
 - A remote process is found only through the register, a reservation or a worktree path: nothing is matched by name.
 - Citations are plain text searches for a path; the audit is read once per run and each item is looked at again before it is removed.

@@ -179,8 +179,9 @@ class CliTest(unittest.TestCase):
         runner = world.ScriptedRunner()
         npm = self.root / "bin"
         npm.mkdir()
-        (npm / "npm").write_text("#!/bin/sh\n")
-        (npm / "npm").chmod(0o755)
+        fake = npm / ("npm.cmd" if sys.platform == "win32" else "npm")
+        fake.write_text("@echo ok\r\n" if sys.platform == "win32" else "#!/bin/sh\n")
+        fake.chmod(0o755)
         terminal, out, _ = world.terminal()
         code = cli.main(
             ["check", str(self.project), "--allow-run"],
@@ -201,8 +202,9 @@ class CliTest(unittest.TestCase):
         runner = world.ScriptedRunner({"npm": RunResult("failed", 1, 0.1, "tests failed\n")})
         npm = self.root / "bin"
         npm.mkdir()
-        (npm / "npm").write_text("#!/bin/sh\n")
-        (npm / "npm").chmod(0o755)
+        fake = npm / ("npm.cmd" if sys.platform == "win32" else "npm")
+        fake.write_text("@echo ok\r\n" if sys.platform == "win32" else "#!/bin/sh\n")
+        fake.chmod(0o755)
         terminal, out, _ = world.terminal()
         code = cli.main(
             ["check", str(self.project), "--allow-run"],
@@ -244,6 +246,7 @@ class CliTest(unittest.TestCase):
                 "ssh://x/y.git",
             ],
             capture_output=True,
+            stdin=subprocess.DEVNULL,
             text=True,
             env={**os.environ, "ASTRONOUS_HOME": str(self.root / "h2"), "PYTHONPATH": "src"},
             timeout=60,

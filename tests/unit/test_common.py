@@ -1,11 +1,14 @@
 """Behavior of the shared kernel."""
 
+import ast
 import contextlib
+import errno
 import random
 import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from astronous.common import files, paths
 from astronous.common.errors import ConfigError, StateError
@@ -22,6 +25,34 @@ class FilesTest(unittest.TestCase):
         files.write_json(target, {"b": 1, "a": "é"})
         self.assertEqual(files.read_json(target), {"a": "é", "b": 1})
         self.assertEqual([item.name for item in target.parent.iterdir()], ["state.json"])
+
+    def test_a_file_held_for_a_moment_is_replaced_once_it_is_free(self) -> None:
+        target, replace = self.root / "state.json", Path.replace
+        refusals = iter([PermissionError(errno.EACCES, "held"), PermissionError(errno.EACCES, "held")])
+
+        def held(source: Path, path: Path) -> Path:
+            if refusal := next(refusals, None):
+                raise refusal
+            return replace(source, path)
+
+        with (
+            mock.patch.object(files, "held_by_another", return_value=True),
+            mock.patch.object(Path, "replace", held),
+        ):
+            files.write_text(target, "new")
+        self.assertEqual(target.read_text(encoding="utf-8"), "new")
+
+    def test_a_file_that_stays_held_is_named(self) -> None:
+        target = self.root / "state.json"
+        refusal = PermissionError(errno.EACCES, "held")
+        with (
+            mock.patch.object(files, "held_by_another", return_value=True),
+            mock.patch.object(files, "_HELD_S", 0.01),
+            mock.patch.object(Path, "replace", side_effect=refusal),
+            self.assertRaisesRegex(PermissionError, "cannot replace .*state.json"),
+        ):
+            files.write_text(target, "new")
+        self.assertEqual(list(self.root.iterdir()), [])
 
     def test_missing_file_returns_default(self) -> None:
         self.assertEqual(files.read_json(self.root / "none.json", {}), {})
@@ -130,6 +161,21 @@ class PathsTest(unittest.TestCase):
         self.assertEqual(
             paths.config_path("engine", {"ASTRONOUS_HOME": "/data"}), Path("/data/config/engine.yaml")
         )
+
+
+def _decodes_without_a_name(call: ast.Call) -> bool:
+    given = {item.arg: ast.unparse(item.value) for item in call.keywords}
+    return "True" in (given.get("text"), given.get("universal_newlines")) and "encoding" not in given
+
+
+class ProgramOutputTest(unittest.TestCase):
+    def test_no_output_of_a_program_is_read_in_the_encoding_of_the_machine(self) -> None:
+        found = []
+        for path in sorted((Path(__file__).parents[2] / "src").rglob("*.py")):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Call) and _decodes_without_a_name(node):
+                    found.append(f"{path.name}:{node.lineno}: name encoding='utf-8'")
+        self.assertEqual(found, [])
 
 
 if __name__ == "__main__":

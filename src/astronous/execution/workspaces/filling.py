@@ -64,8 +64,9 @@ class Filler:
             self._ports.flush()
             with self._store.lock():
                 self._store.discard(self._store.template_folder(key))
+                claim.end()
                 # The new place makes every path to the old one fail, so no copy can reach the template by mistake.
-                folder.rename(self._store.template_folder(key))
+                self._store.move(folder, self._store.template_folder(key))
         finally:
             claim.end()
             with self._store.lock():
@@ -80,7 +81,7 @@ class Filler:
         written = copy_tree(self._store.template_tree(template.key), tree, shares=template.shares)
         write_text(tree.parent / "git-config", (source / "git-config").read_text(encoding="utf-8"))
         place = mentions["place"]
-        for old, new in ((f"{place}/{TEMPLATE_TREE}", tree), (place, tree.parent)):
+        for old, new in ((str(Path(place, TEMPLATE_TREE)), tree), (place, tree.parent)):
             correct_mentions(tree, mentions["names"], old, str(new))
         return written
 

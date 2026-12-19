@@ -22,6 +22,7 @@ from astronous.quality.collision.pieces import Line, Piece, PieceIndex
 from astronous.quality.collision.repository import _parse_hunks
 from astronous.quality.collision.source import read_source
 from astronous.quality.collision.symbols import LineChanges, LineReader, find_opposition
+from tests.unit.programs_world import NOT_UTF8, possible
 
 SETTINGS = collision.build_settings()
 STEPS = "\n".join(f"    step({number});" for number in range(40))
@@ -82,7 +83,7 @@ class RepositoryTest(unittest.TestCase):
 
     def write(self, worktree: Path, path: str, text: str) -> None:
         (worktree / path).parent.mkdir(parents=True, exist_ok=True)
-        (worktree / path).write_text(text)
+        (worktree / path).write_text(text, newline="\n")
 
     def commit(self, worktree: Path) -> None:
         git(worktree, "add", "-A")
@@ -240,16 +241,15 @@ class BranchPairTest(RepositoryTest):
         self.assertEqual(self.kinds(self.scan()), ["git_conflict"])
 
     def test_uncommitted_file_starting_with_quote_is_hashed_literally(self) -> None:
-        self.write(self.a, '"bad.txt', "one\n")
-        self.write(self.b, '"bad.txt', "two\n")
+        bad, other = possible('"bad.txt', '"other"', "'bad.txt", "'other'")[:2]
+        self.write(self.a, bad, "one\n")
+        self.write(self.b, bad, "two\n")
         self.write(self.a, "other", "unrelated\n")
-        self.write(self.a, '"other"', "alpha\n")
-        self.write(self.b, '"other"', "alpha\n")
+        self.write(self.a, other, "alpha\n")
+        self.write(self.b, other, "alpha\n")
         report = self.scan()
         self.assertEqual(report.unchecked, ())
-        self.assertEqual(
-            {(item.path, item.kind) for item in report.collisions}, {('"bad.txt', "git_conflict")}
-        )
+        self.assertEqual({(item.path, item.kind) for item in report.collisions}, {(bad, "git_conflict")})
 
     def test_typechange_diff_headers_are_not_parsed_as_code_lines(self) -> None:
         diff_lines = [
@@ -420,7 +420,7 @@ class IncrementalScanTest(RepositoryTest):
         self.assertEqual(self.scan_changed()[0], expected)
 
     def test_incremental_scan_sees_base_change_to_non_utf8_path(self) -> None:
-        odd = os.fsdecode(b"docs/caf\xe9.txt")
+        odd = "docs/" + possible(f"{NOT_UTF8}.txt", "ü.txt")[0]
         self.write(self.main, odd, "row 1\nrow 2\n")
         self.commit(self.main)
         branch = self.add_branch("odd")
@@ -730,7 +730,7 @@ class HostileInputTest(unittest.TestCase):
 
     def test_git_resolve_uses_end_of_options(self) -> None:
         fake = subprocess.CompletedProcess(["git"], 1, stdout=b"", stderr=b"")
-        with mock.patch("astronous.quality.collision.git.subprocess.run", return_value=fake) as mocked:
+        with mock.patch("astronous.quality.collision.git.run_captured", return_value=fake) as mocked:
             self.assertIsNone(Git(self.root, 5).resolve("--all"))
         self.assertIn("--end-of-options", mocked.call_args.args[0])
 

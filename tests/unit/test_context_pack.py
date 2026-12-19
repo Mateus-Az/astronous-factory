@@ -10,10 +10,13 @@ from collections.abc import Sequence
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import yaml
 
 from astronous.common.errors import ConfigError, StateError
+from astronous.knowledge.messaging import Draft, MessageStore, Messenger
+from astronous.knowledge.messaging import load_settings as load_messaging
 from astronous.planning.context_pack import (
     PackRequest,
     Runtime,
@@ -242,6 +245,19 @@ class SelectionTest(PackCase):
         self.assertNotIn("text of expired", text)
         self.assertLess(text.index("urgent-late"), text.index("normal-old"))
 
+    def test_the_inbox_is_read_under_the_file_names_of_windows(self) -> None:
+        """There a capital letter is written another way, and every message id has one."""
+        self.add_tasks({"id": "Task-A", "title": "Total"})
+        with mock.patch("astronous.common.names._ON_WINDOWS", True):
+            messenger = Messenger(MessageStore(self.home / "messaging"), load_messaging(), lambda: NOW)
+            dropped = messenger.send(Draft("Task-A", "coordinator", "Rebase on the new base."))
+            messenger.send(Draft("Task-A", "coordinator", "Keep the old name."))
+            messenger.cancel(dropped.message.id, "not needed")
+            self.build("Task-A")
+            text = self.pack_text("Task-A")
+        self.assertIn("Keep the old name.", text)
+        self.assertNotIn("Rebase on the new base.", text)
+
     def test_only_active_lessons_that_match_files_or_topics_and_environment_enter(self) -> None:
         self.add_tasks({"id": "task-a", "title": "Fix the Cache", "areas": ["src/cache"]})
         lessons = [
@@ -328,6 +344,7 @@ class SelectionTest(PackCase):
         self.add_tasks({"id": "task-a", "areas": ["src/panel"]})
         neighbors = [
             {"id": "task-b", "areas": ["src/panel/deep"]},
+            {"id": "task-d", "areas": [str(Path("src/panel/wide"))]},
             {"id": "task-c", "areas": ["src/panelling"]},
         ]
         self.write("input.yaml", yaml.safe_dump({"neighbors": neighbors}))
@@ -335,6 +352,7 @@ class SelectionTest(PackCase):
         text = self.pack_text()
         self.assertIn("neighbor task-b", text)
         self.assertIn("shared areas: src/panel, src/panel/deep", text)
+        self.assertIn("neighbor task-d", text)
         self.assertNotIn("task-c", text)
 
     def test_untrusted_text_is_quoted_as_data_and_trusted_text_is_not(self) -> None:
@@ -545,7 +563,9 @@ class SourcesTest(PackCase):
         self.write("lessons/lessons.yaml", "lessons: [oops")
         self.write("messaging/inbox/task-a/bad.json", "{not json")
         manifest = self.build()
-        self.assertTrue(any("lessons/lessons.yaml" in warning for warning in manifest["warnings"]))
+        self.assertTrue(
+            any("lessons/lessons.yaml" in warning.replace("\\", "/") for warning in manifest["warnings"])
+        )
         self.assertTrue(any("bad.json" in warning for warning in manifest["warnings"]))
 
     def test_unknown_task_says_how_to_fix_it(self) -> None:

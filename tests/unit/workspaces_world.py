@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from astronous.common.trees import long_form
 from astronous.execution.workspaces import (
     Command,
     Ended,
@@ -29,9 +30,19 @@ UNLIMITED = Limits(copies=10_000, disk=1 << 50, keep_free=0, cache=1 << 40)
 
 
 def git(folder: Path, *arguments: str) -> str:
-    identity = ("-c", "user.name=tester", "-c", "user.email=tester@example.com")
+    identity = ("-c", "user.name=tester", "-c", "user.email=tester@example.com", "-c", "core.longpaths=true")
     command = ["git", "-C", str(folder), *identity, *arguments]
     return subprocess.run(command, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def python(script: str, *arguments: str) -> tuple[str, ...]:
+    """Return a command that runs a small program, where a shell would not be found on every system."""
+    return (sys.executable, "-c", script, *arguments)
+
+
+def link_target(link: Path) -> Path:
+    """Return where a link leads, without the prefix Windows adds to an absolute target."""
+    return Path(str(link.readlink()).removeprefix("\\\\?\\"))
 
 
 class Moment:
@@ -67,8 +78,9 @@ class PoolCase(unittest.TestCase):
 
     def commit(self, files: dict[str, str]) -> str:
         for name, text in files.items():
-            (self.repository / name).parent.mkdir(parents=True, exist_ok=True)
-            (self.repository / name).write_text(text)
+            path = long_form(self.repository / name)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
         git(self.repository, "add", "--all")
         git(self.repository, "commit", "--quiet", "--message=change")
         return git(self.repository, "rev-parse", "HEAD")

@@ -18,4 +18,4 @@ languages:
     syntax: c_like
     extensions: [.c, .cc, .cpp, .h, .hpp]
     compiled: true
-    compile_error_pattern: ': error:|undefined reference|ld returned \d+ exit'
+    compile_error_pattern: ': error:|undefined reference|ld returned \d+ exit|\berror (C|LNK)\d{4}:'

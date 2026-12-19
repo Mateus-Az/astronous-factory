@@ -137,4 +137,6 @@ evidence = sandbox.run(task, Streams(sys.stdout.buffer, sys.stderr.buffer), Leve
 - The path of the toolchain in `PATH` passes as it is, so the name of the user can be visible in it.
 - When the sandbox itself is killed, its small private folder stays in the temporary directory. It can hold variables of a
   container run, and only its owner can read it.
-- macOS and Windows have only the `plain` backend or a container; neither was tested there.
+- macOS and Windows have only the `plain` backend or a container. `plain` is tested on Windows; a container there is not, nor is anything on
+  macOS. On Windows only the folders given to a container are translated, so a path such as `C:\work` in an argument does not exist in it, and a
+  cancelled run leaves its container going.

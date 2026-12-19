@@ -9,10 +9,12 @@ import threading
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path, PurePosixPath
 
 from astronous.common.clock import Clock
 from astronous.common.files import exclusive_lock
+from astronous.common.paths import same_place
 from astronous.knowledge.rulebook.folders import (
     MAX_SKILL_BYTES,
     Files,
@@ -33,6 +35,7 @@ from astronous.knowledge.rulebook.history import (
 from astronous.knowledge.rulebook.loader import Loaded, Loader, Screen, snapshot_of
 from astronous.knowledge.rulebook.model import Book, Item, Problem, Rule, RulebookError
 from astronous.knowledge.rulebook.precedence import find_conflicts
+from astronous.knowledge.rulebook.system import is_link, when_free
 
 OUTSIDE = Author("somebody with an editor", "the file changed outside the command")
 _OUTSIDE_ACTION = "edited file"
@@ -153,7 +156,7 @@ class Rulebook:
         for path in before.keys() - files.keys():
             target = self._inside(path)
             kept += self._set_aside(path, (before[path],))
-            target.unlink(missing_ok=True)
+            when_free(partial(target.unlink, missing_ok=True))
             for folder in list(target.parents)[: len(PurePosixPath(path).parts) - 2]:
                 with suppress(OSError):  # Not empty: something there is not ours to remove.
                     folder.rmdir()
@@ -168,7 +171,7 @@ class Rulebook:
                 return []
         kept = self.state / "replaced" / f"{path}.{int(self._clock())}"
         kept.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(target, kept)
+        when_free(lambda: shutil.move(target, kept))
         return [kept]
 
     def _inside(self, path: str) -> Path:
@@ -176,7 +179,7 @@ class Rulebook:
         target = self.folder
         for part in PurePosixPath(path).parts[:-1]:
             target = target / part
-            if target.is_symlink():
+            if is_link(target):
                 raise RulebookError(Problem(str(target), "is a symbolic link; nothing is written through it"))
         return self.folder / path
 
@@ -236,13 +239,20 @@ class Transaction:
 
     def has(self, key: str) -> bool:
         """Tell whether the name is taken, even by a file with a problem."""
-        return key in self.loaded.items or key in self.loaded.broken
+        return same_place(key) in {same_place(taken) for taken in (*self.loaded.items, *self.loaded.broken)}
 
     def holds(self, key: str, files: Files) -> bool:
         """Tell whether exactly this content is in use."""
         return key not in self.loaded.broken and self.loaded.in_use.versions.get(key) == snapshot_of(files)
 
     def write(self, key: str, files: Files) -> None:
+        """Keep a new version of an item.
+
+        Raises:
+            RulebookError: Another item has this name in other letters, and this system keeps one file for both.
+        """
+        if self.has(key) and key not in self.loaded.items and key not in self.loaded.broken:
+            raise RulebookError(f"{key} differs only in case from an item that exists; choose another name")
         self.edits[key] = files
 
     def allow(self, key: str) -> None:

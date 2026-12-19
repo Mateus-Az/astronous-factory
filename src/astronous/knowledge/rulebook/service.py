@@ -25,6 +25,7 @@ from astronous.knowledge.rulebook.model import (
     Skill,
 )
 from astronous.knowledge.rulebook.parse import check_name
+from astronous.knowledge.rulebook.system import is_link
 
 Fields = Mapping[str, str | list[str] | None]
 _NAME_WORDS = 5
@@ -193,7 +194,7 @@ def with_project_rules(rulebook: Rulebook, book: Book, project: str, folder: Pat
     They hold for that project only, never replace a rule of the person, and their commands need a permission too.
     """
     root = folder / PROJECT_FOLDER
-    if root.is_symlink() or not root.is_dir():
+    if is_link(root) or not root.is_dir():
         return replace(book, project_has_rules=is_trusted)
     found = read_rulebook(root)
     if not is_trusted:

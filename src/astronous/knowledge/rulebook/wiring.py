@@ -5,7 +5,6 @@ The only file here that knows `guard`, `secrets_gate` and `precheck`. Everything
 
 import os
 import shlex
-import shutil
 import sys
 from collections.abc import Mapping
 from dataclasses import replace
@@ -18,10 +17,11 @@ from astronous.common.clock import Clock, system_clock
 from astronous.common.errors import ConfigError
 from astronous.common.files import read_yaml, write_text
 from astronous.common.paths import config_path
+from astronous.common.trees import remove_tree
 from astronous.knowledge.rulebook.change import MAX_FILE_BYTES, Change, read_content
 from astronous.knowledge.rulebook.enforce import Report, Runner, check_change
 from astronous.knowledge.rulebook.library import Rulebook
-from astronous.knowledge.rulebook.model import Book, Problem, Skill
+from astronous.knowledge.rulebook.model import Book, Problem, RulebookError, Skill
 from astronous.knowledge.rulebook.render import Rendering, render
 from astronous.knowledge.rulebook.select import Request, Selection, select
 from astronous.knowledge.rulebook.service import with_project_rules
@@ -150,10 +150,9 @@ class OwnerRules:
         rendering = render(
             select(book, request), book, self.settings.max_bytes, self._command, skill_folder=str(into)
         )
-        # An earlier agent could write here, and a link would send these files somewhere else.
-        if into.is_symlink():
-            into.unlink()
-        shutil.rmtree(into, ignore_errors=True)
+        # An earlier agent could write here: a link would send these files somewhere else, a file would be read as ours.
+        if not remove_tree(into):
+            raise RulebookError(f"{into} cannot be removed; end the program that uses it")
         for placed in rendering.items:
             skill = placed.chosen.item
             if not placed.fits or not isinstance(skill, Skill) or skill.origin:

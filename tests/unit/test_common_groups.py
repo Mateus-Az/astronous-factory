@@ -1,3 +1,4 @@
+import os
 import subprocess
 import sys
 import tempfile
@@ -6,6 +7,7 @@ import unittest
 from pathlib import Path
 
 from astronous.common.groups import Group
+from astronous.common.processes import start_time
 
 _PARENT = """
 import subprocess, sys, time
@@ -75,6 +77,46 @@ class GroupTest(unittest.TestCase):
     def test_a_program_that_does_not_exist_is_an_os_error(self) -> None:
         with self.assertRaises(OSError):
             Group(["no-such-program-here"])
+
+    @unittest.skipUnless(sys.platform == "win32", "reason: a Linux group outlives its starter")
+    def test_the_group_ends_when_the_program_that_started_it_is_killed(self) -> None:
+        start = (
+            "import sys, time; from astronous.common.groups import Group\n"
+            "print(Group([sys.executable, '-c', 'import time; time.sleep(60)']).pid, flush=True); time.sleep(60)"
+        )
+        factory = subprocess.Popen([sys.executable, "-c", start], stdout=subprocess.PIPE)
+        self.addCleanup(factory.wait)
+        self.addCleanup(factory.kill)
+        assert factory.stdout is not None
+        self.addCleanup(factory.stdout.close)
+        child = int(factory.stdout.readline())
+        self.assertTrue(start_time(child))
+        factory.kill()
+        deadline = time.monotonic() + _WAIT_S
+        while start_time(child) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(start_time(child), "")
+
+
+@unittest.skipUnless(sys.platform == "win32", "reason: only Windows adds an extension to a name")
+class WindowsProgramTest(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(folder.cleanup)
+        Path(folder.name, "agent-tool.cmd").write_text("@echo got %1\n", encoding="ascii")
+        self.environment = {**os.environ, "PATH": folder.name}
+
+    def test_a_script_is_found_in_the_path_with_and_without_its_extension(self) -> None:
+        for name in ("agent-tool", "agent-tool.cmd"):
+            with self.subTest(name):
+                group = Group([name, "work"], env=self.environment, stdout=subprocess.PIPE)
+                output, _ = group.communicate(timeout=_WAIT_S)
+                self.assertEqual((group.returncode, output.strip()), (0, b"got work"))
+
+    def test_an_argument_that_a_script_would_run_as_a_command_is_refused(self) -> None:
+        for argument in ("a&echo b", "%PATH%", "a\nb"):
+            with self.subTest(argument), self.assertRaisesRegex(OSError, "pass it in a file"):
+                Group(["agent-tool", argument], env=self.environment)
 
 
 if __name__ == "__main__":

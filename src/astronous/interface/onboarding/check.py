@@ -13,12 +13,12 @@ from pathlib import Path
 
 from astronous.interface.onboarding.errors import OnboardingError
 from astronous.interface.onboarding.model import Command, Findings
+from astronous.interface.onboarding.platform import program_exists, safe_environment
 from astronous.interface.onboarding.runner import Runner, RunResult
 
 DEFAULT_TIMEOUT_SECONDS = 300.0
 MAX_COPY_BYTES = 200 * 1024 * 1024
 MAX_COPY_FILES = 20_000
-SAFE_ENVIRONMENT = ("PATH", "LANG", "LC_ALL", "TZ")
 
 
 @dataclass(frozen=True)
@@ -86,7 +86,7 @@ def run_checks(
 ) -> tuple[Checked, ...]:
     """Run each command in a temporary copy. The copy is removed even when a command hangs or the run is interrupted."""
     results: list[Checked] = []
-    with tempfile.TemporaryDirectory(prefix="astronous-check-") as scratch:
+    with tempfile.TemporaryDirectory(prefix="astronous-check-", ignore_cleanup_errors=True) as scratch:
         copy = Path(scratch, "project")
         copy.mkdir()
         copy_project(source, copy, ignore_dirs)
@@ -99,21 +99,11 @@ def run_checks(
 
 
 def _environment(environ: Mapping[str, str], home: Path) -> dict[str, str]:
-    home.mkdir(exist_ok=True)
-    env = {name: environ[name] for name in SAFE_ENVIRONMENT if name in environ}
-    env.update(HOME=str(home), CI="1")
-    return env
+    return safe_environment(environ, home)
 
 
 def _run_one(item: Planned, copy: Path, runner: Runner, env: Mapping[str, str], timeout: float) -> RunResult:
     argv = item.command.argv
-    if not _program_exists(argv[0], copy, env):
+    if not program_exists(argv[0], copy, env):
         return RunResult("missing", None, 0.0, f"{argv[0]} is not installed or not on PATH")
     return runner.run(argv, copy, timeout, env)
-
-
-def _program_exists(program: str, copy: Path, env: Mapping[str, str]) -> bool:
-    if "/" in program:
-        path = copy / program
-        return path.is_file() and os.access(path, os.X_OK)
-    return shutil.which(program, path=env.get("PATH")) is not None

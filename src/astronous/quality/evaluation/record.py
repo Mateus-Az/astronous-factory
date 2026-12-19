@@ -15,6 +15,7 @@ import yaml
 
 from astronous.common import files
 from astronous.common.errors import ConfigError
+from astronous.common.programs import run_text
 from astronous.quality.evaluation.agents import environment
 from astronous.quality.evaluation.cases import NAME
 from astronous.quality.evaluation.checks import TOOL_VARIABLES
@@ -119,17 +120,10 @@ def _export(repository: Path, commit: str, target: Path) -> None:
 def _git(repository: Path, *arguments: str, variables: dict[str, str] | None = None) -> str:
     command = ["git", "-C", str(repository), *arguments]
     try:
-        done = subprocess.run(
-            command,
-            env=environment(TOOL_VARIABLES) | (variables or {}),
-            capture_output=True,
-            text=True,
-            timeout=_GIT_TIMEOUT_S,
-            check=True,
-        )
-    except subprocess.CalledProcessError as error:
-        reason = error.stderr.strip()[-300:] or "unknown commit or not a repository"
-        raise ConfigError(f"git {arguments[0]} {arguments[-1]!r} failed in {repository}: {reason}") from error
+        done = run_text(command, _GIT_TIMEOUT_S, env=environment(TOOL_VARIABLES) | (variables or {}))
     except (OSError, subprocess.TimeoutExpired) as error:
         raise ConfigError(f"git {arguments[0]} failed in {repository}: {error}") from error
+    if done.returncode:
+        reason = done.stderr.strip()[-300:] or "unknown commit or not a repository"
+        raise ConfigError(f"git {arguments[0]} {arguments[-1]!r} failed in {repository}: {reason}")
     return done.stdout

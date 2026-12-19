@@ -17,6 +17,8 @@ class Refusals:
     never_whole: tuple[Path, ...]
 
     def check(self, path: Path) -> None:
+        if path == path.parent:
+            raise SandboxError(f"{path} is a filesystem root; grant only the folder the task needs")
         for hidden in _spellings(self.hidden):
             if path.is_relative_to(hidden) or hidden.is_relative_to(path):
                 raise SandboxError(

@@ -97,7 +97,7 @@ only waiting is made again. The prepare commands of the base still run in a fold
 
 **Caches.** `caches` maps the variable a tool reads to what agents get. `private`: an empty folder that goes with the copy.
 `read_only`: the shared one. Only the prepare commands of the base write to the shared cache; a request's commit never does. Temporary
-files (`TMPDIR`) are always private.
+files (`TMPDIR`, on Windows also `TEMP` and `TMP`) are always private.
 
 **Limits.** `copies`, `disk` and `keep_free` hold for the machine. The oldest unused copy or template goes first. Copies in use or
 with unpublished work never go; when only those are left, the request is refused with the numbers. `warm` never takes ready copies of
@@ -105,6 +105,17 @@ the current template of another project.
 
 **Crash.** The disk is the only memory. A folder being filled holds a kernel lock; without its process it is a leftover that no agent
 has seen. An interrupted return is checked again. A copy with a damaged record is kept and shown, never deleted.
+
+**Windows.** The same pool, with these differences, all in `astronous.execution.system`:
+
+- A copy is a real one, and sizes are those of the files: there is no request to share content and no count of blocks.
+- Every copy has `core.longpaths`, and the pool itself copies, measures and removes paths longer than 260 characters.
+- Every copy and clone has `core.autocrlf=false`, so its files are the bytes of the commit.
+- The old place is corrected in a copy in the three ways programs write it: `C:\place`, `C:/place` and the `C:\\place` of JSON.
+- A closed shared cache refuses new files through its access list, because the write permission of a folder stops nothing there.
+- A link to a folder is a junction, which needs no special right. Junctions inside a template stay junctions and lead into the copy.
+- Read-only files, such as the objects of Git, are removed. A file or folder that a program still holds is tried again for about 4 s.
+  After that `release` fails and says so, the copy stays `returning`, and every `recover` tries again.
 
 ## Configuration
 
@@ -161,6 +172,6 @@ A test leases 24 copies from 8 threads while 1,000 others are in use. `status` s
 - Disk use counts what the pool wrote, not what agents add later; `keep_free` covers that.
 - A commit that changes a key file finds no template, so its copy is a whole one, prepared alone.
 - Ignored files are not work: what an agent leaves only there is deleted with the copy.
-- Sharing content on disk uses a Linux request; other systems make real copies.
+- Sharing content on disk uses a Linux request; other systems make real copies, also ReFS on Windows.
 - The repository must keep its objects while copies exist: no shallow clones, and no pruning of commits in use.
 - Shared caches have no write permission between uses, so `rm -rf` on the pool's root needs `chmod -R u+w` first.

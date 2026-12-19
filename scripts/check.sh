@@ -5,6 +5,7 @@ cd "$(dirname "$0")/.."
 ruff check src tests
 ruff format --check src tests
 mypy
+mypy --platform win32
 git ls-files -co --exclude-standard '*.sh' | xargs -r -n1 bash -n
 bash scripts/check_language.sh .
 [[ -z ${ASTRONOUS_PRIVATE_TERMS:-} ]] || bash scripts/check_public.sh .

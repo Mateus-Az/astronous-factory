@@ -11,6 +11,7 @@ from typing import Any
 
 import astronous
 from astronous.adapters import Cause, Observation
+from astronous.common.commands import ANSWERS_127
 from astronous.common.files import read_json
 from astronous.common.paths import config_path, own_command
 from astronous.safety.sandbox import Level, parse_level
@@ -51,8 +52,7 @@ def sandboxed(context: JobContext, role: str, report: Path | str, grants: Grants
     for option, values in (("--read", grants.read), ("--write", grants.write), ("--env", grants.variables)):
         for value in values:
             command += [option, str(value)]
-    # `env` ends with 127 when the program does not exist inside; the sandbox alone ends like a failed check.
-    return (*command, "--evidence", str(report), "--", "env", "--")
+    return (*command, "--evidence", str(report), "--", *ANSWERS_127)
 
 
 def own_program() -> tuple[Path, ...]:

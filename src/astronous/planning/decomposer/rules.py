@@ -79,7 +79,7 @@ def _area_errors(raw: Mapping[str, Any], settings: Settings) -> list[str]:
         or not areas
         or not all(_is_path(area) and stays_inside_repository(area) for area in areas)
     ):
-        return ["areas must be a non-empty list of path prefixes below the repository root"]
+        return ["areas must be a non-empty list of path prefixes below the repository root, written with `/`"]
     return [
         f"area {area} is too broad and would block every other slice; narrow the prefix"
         for area in areas

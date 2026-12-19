@@ -73,7 +73,10 @@ class Machine:
         """Take back the jobs of a worker that ended. Their processes were never interrupted."""
         for folder in self._parts.tools.folders.open():
             if self.spool.has(folder.token):
-                self._parts.tools.folders.close(folder)
+                try:
+                    self._parts.tools.folders.close(folder)
+                except OSError as error:
+                    LOG.warning("%s stays on this disk: %s", folder.path, error)
             else:
                 self.jobs.start(folder, self._settings)
 

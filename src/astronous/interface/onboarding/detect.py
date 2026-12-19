@@ -23,10 +23,10 @@ MAX_DEPTH = 3
 MAX_SIGNAL_PATHS = 40
 
 
-def detect(facts: ProjectFacts, catalog: Catalog) -> Findings:
+def detect(facts: ProjectFacts, catalog: Catalog, target: str = "posix") -> Findings:
     """Describe the project. The same facts give the same findings, whatever order they were read in."""
     found = _component_places(facts, catalog.stacks)
-    components = tuple(_component(facts, stack, directory) for directory, stack in found)
+    components = tuple(_component(facts, stack, directory, target) for directory, stack in found)
     return Findings(
         name=facts.root_name,
         components=components,
@@ -109,10 +109,12 @@ def _files_in(facts: ProjectFacts, directory: str, pattern: str) -> list[str]:
     )
 
 
-def _component(facts: ProjectFacts, stack: Stack, directory: str) -> Component:
+def _component(facts: ProjectFacts, stack: Stack, directory: str, target: str) -> Component:
     manager = _manager(facts, stack, directory)
     commands = {
-        kind: _command(facts, stack, directory, manager, kind) for kind in KINDS if kind in stack.commands
+        kind: _command(facts, stack, directory, manager, kind, target)
+        for kind in KINDS
+        if kind in stack.commands
     }
     chosen = tuple(command for kind in KINDS if (command := commands.get(kind)) is not None)
     wanted = tuple(kind for kind in ("build", "lint", "test") if kind in stack.commands) or ("build", "test")
@@ -137,10 +139,15 @@ def _manager(facts: ProjectFacts, stack: Stack, directory: str) -> tuple[str | N
 
 
 def _command(
-    facts: ProjectFacts, stack: Stack, directory: str, manager: tuple[str | None, tuple[str, ...]], kind: str
+    facts: ProjectFacts,
+    stack: Stack,
+    directory: str,
+    manager: tuple[str | None, tuple[str, ...]],
+    kind: str,
+    target: str,
 ) -> Command | None:
     for candidate in stack.commands[kind]:
-        if not _applies(facts, candidate, directory, manager[0]):
+        if not _applies(facts, candidate, directory, manager[0], target):
             continue
         argv = _expand(candidate.argv, directory or ".", manager)
         if argv is not None:
@@ -148,7 +155,11 @@ def _command(
     return None
 
 
-def _applies(facts: ProjectFacts, candidate: Candidate, directory: str, manager: str | None) -> bool:
+def _applies(
+    facts: ProjectFacts, candidate: Candidate, directory: str, manager: str | None, target: str
+) -> bool:
+    if candidate.platforms and target not in candidate.platforms:
+        return False
     if candidate.manager is not None and candidate.manager != manager:
         return False
     if candidate.file is None:

@@ -2,11 +2,12 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 
 from astronous.common.errors import ConfigError
 from astronous.common.files import read_yaml
+from astronous.common.paths import may_leave
 
 DEFAULTS_PATH = Path(__file__).with_name("defaults.yaml")
 _TEXT_LISTS = (
@@ -97,8 +98,7 @@ def _check_types(values: Mapping[str, Any]) -> None:
 
 
 def _check_summary_file(name: Any) -> None:
-    path = PurePosixPath(str(name))
-    if path.is_absolute() or ".." in path.parts:
+    if may_leave(str(name)):
         raise ConfigError(f"metrics: summary_file must stay inside the records folder, got {name!r}")
 
 

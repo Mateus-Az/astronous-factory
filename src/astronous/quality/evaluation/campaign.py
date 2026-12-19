@@ -58,6 +58,9 @@ class Planned:
     run_id: str
 
 
+_WAIT_TURN_S = 0.2
+
+
 @dataclass(frozen=True)
 class Outcome:
     end: End
@@ -170,7 +173,9 @@ class _Runner:
         self._running[future] = planned, token
 
     def _collect(self) -> None:
-        done, _ = wait(self._running, return_when=FIRST_COMPLETED)
+        done: set[Future[RunResult]] = set()
+        while not done:  # In turns, because Windows handles no signal during a wait.
+            done, _ = wait(self._running, timeout=_WAIT_TURN_S, return_when=FIRST_COMPLETED)
         for future in sorted(done, key=lambda item: self._running[item][0].run_id):
             planned, token = self._running.pop(future)
             self._keep(planned, token, future.result())

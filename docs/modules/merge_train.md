@@ -58,4 +58,6 @@ Call `assemble` once per lane. In Python: `MergeTrain(settings, state_dir, candi
 - Hooks of the clone run only on the push; what a checkout hook prepared belongs in the runner.
 - The runner starts in the directory of the caller: give its files by absolute path. If the train itself is killed, a runner it
   started keeps working in the lane; stop it before running `assemble` again.
+- On Windows a Git command that hangs is given up only when the process behind `git.exe` ends, because the train leaves Git in
+  the terminal of the caller, where it may ask for a password.
 - Approval names a batch, not a commit: read `status` right before approving. Run logs stay until you remove them.

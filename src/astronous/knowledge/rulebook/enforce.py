@@ -5,6 +5,7 @@ passed, and never blamed on the work.
 """
 
 import json
+import os
 import sys
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
@@ -12,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from astronous.common.paths import same_place
 from astronous.knowledge.rulebook.change import Change, Content, Line, numbered
 from astronous.knowledge.rulebook.globs import matches
 from astronous.knowledge.rulebook.model import Book, Check, Rule
@@ -99,7 +101,7 @@ def try_rule(rule: Rule, book: Book, change: Change, runner: Runner) -> Report:
 def _guard_project_rules(work: _Work, book: Book) -> None:
     """Stop work that edits the rules it is judged by."""
     for path in work.change.paths if book.project_has_rules else ():
-        if path.split("/")[0] == PROJECT_FOLDER:
+        if same_place(path.split("/")[0]) == PROJECT_FOLDER:
             text = "A person changes the rules of a project."
             work.findings.append(
                 Finding("project-rules", path, None, "changes the rules of the project", text)
@@ -140,8 +142,8 @@ def _limit_sizes(work: _Work, rule: Rule, check: Check, paths: list[str]) -> Non
         content = work.change.read(path)
         if content is None:
             continue
-        if unit == "lines" and content.text is None:
-            _report_too_large(work, rule, path, content)
+        if content.is_unreadable or (unit == "lines" and content.text is None):
+            _report_unread(work, rule, path, content)
             continue
         size = content.size if unit == "bytes" else len(numbered(content.text or ""))
         if size > limit:
@@ -162,7 +164,8 @@ def _run_command(work: _Work, rule: Rule, check: Check, book: Book, runner: Runn
     elif done.code < 0:
         work.unanswered[rule.name] = f"`{' '.join(check.value)}` was killed by signal {-done.code}"
     elif done.code:
-        shown = runner.mask(done.output.decode("utf-8", errors="replace"))[-_OUTPUT_CHARS:].strip()
+        printed = done.output.decode("utf-8", errors="replace").replace(os.linesep, "\n")
+        shown = runner.mask(printed)[-_OUTPUT_CHARS:].strip()
         work.block(rule, "", None, f"`{' '.join(check.value)}` ended with {done.code}: {shown}")
 
 
@@ -199,16 +202,18 @@ def _readable(work: _Work, rule: Rule, check: Check, lines: dict[str, Sequence[L
         if source not in lines:
             content = change.read(path)
             if content is None or content.text is None:
-                _report_too_large(work, rule, path, content)
+                _report_unread(work, rule, path, content)
                 continue
             lines[source] = change.new_lines(path) if check.kind == "forbid" else numbered(content.text)
         ready.append(path)
     return ready
 
 
-def _report_too_large(work: _Work, rule: Rule, path: str, content: Content | None) -> None:
+def _report_unread(work: _Work, rule: Rule, path: str, content: Content | None) -> None:
     if content and content.is_too_large:
         work.unanswered[rule.name] = f"{path} is too large to read"
+    elif content and content.is_unreadable:
+        work.unanswered[rule.name] = f"{path} cannot be opened"
 
 
 def _source(check: Check, path: str) -> str:

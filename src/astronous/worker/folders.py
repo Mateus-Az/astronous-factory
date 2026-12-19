@@ -14,6 +14,7 @@ from typing import Any
 from astronous.common.clock import Clock
 from astronous.common.errors import AdapterError, AstronousError
 from astronous.common.files import read_json, write_json, write_text
+from astronous.common.trees import remove_tree
 
 _AGENT = "agent"
 
@@ -114,7 +115,9 @@ class JobFolders:
     def _remove(self, folder: JobFolder) -> None:
         self._give_back(folder.path)
         # A tree may hold files without write permission for the owner, as some package managers leave them.
-        shutil.rmtree(folder.path, onerror=_make_writable_and_retry)
+        if not remove_tree(folder.path):
+            # What is left is tried once more, to name the file and the reason.
+            shutil.rmtree(folder.path, onerror=_make_writable_and_retry)
         with self._lock:
             self._done.pop(folder.token, None)
 
@@ -145,6 +148,9 @@ def _make_writable_and_retry(function: Any, path: str, _error: Any) -> None:
         if folder.is_dir() and not folder.is_symlink():
             folder.chmod(0o700)
     try:
+        # FILE_ATTRIBUTE_READONLY: Windows refuses to remove a file that has it, and Git gives it to every object.
+        if getattr(place.lstat(), "st_file_attributes", 0) & 0x1:
+            place.chmod(0o600)
         function(path)
     except OSError as error:
         raise AstronousError(f"{path} could not be removed: {error}") from error

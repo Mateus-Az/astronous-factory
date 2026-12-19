@@ -135,7 +135,7 @@ cut at `max_chars`. The secret of a webhook lives in an environment variable and
 | Type | Keys | Behavior |
 |---|---|---|
 | `command` | `argv`, `timeout_s` | runs the program without a shell; `{title}`, `{body}`, `{person}`, `{urgency}` in an argument are replaced; the message as JSON is on standard input; non-zero exit or timeout is a failure |
-| `desktop` | optional `argv` | `notify-send` with the same placeholders; a missing program is a failure, so the next channel is tried |
+| `desktop` | optional `argv` | `notify-send` with the same placeholders, and on Windows PowerShell, which reads the message from its input; a missing program is a failure, so the next channel is tried |
 | `webhook` | `url`, `secret_env`, `timeout_s` | POST of the JSON; `https`, or `http` to this computer only; no redirects; headers `X-Astronous-Timestamp` and `X-Astronous-Signature: v1=<HMAC-SHA256 of "<timestamp>.<body>">` |
 
 A receiver checks the request with `astronous.observability.notices.verify(secret, timestamp, body, signature, now)`, which also

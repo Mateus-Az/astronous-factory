@@ -84,9 +84,11 @@ def _has_anchor(item: dict[str, Any]) -> bool:
 
 def _finding(review: Review, normalized: dict[str, Any], raw: dict[str, Any]) -> Finding:
     values = {name: normalized[name] for name in _NAMES}
+    # A reviewer on Windows may write `src\a.py`, while Git names it `src/a.py`.
+    values["file"] = str(values["file"] or "").replace("\\", "/")
     if not _has_anchor(raw):
         values |= {"anchor_kind": "", "anchor": ""}
-    reached_from = str(raw.get("reached_from") or "")
+    reached_from = str(raw.get("reached_from") or "").replace("\\", "/")
     return Finding(reviewer=review.role, provider=review.provider, reached_from=reached_from, **values)
 
 

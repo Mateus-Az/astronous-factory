@@ -15,6 +15,7 @@ from astronous.safety.sandbox.container import Container
 from astronous.safety.sandbox.model import Backend, Limits, Mount, Plan, level_of
 from astronous.safety.sandbox.plain import Plain
 from astronous.safety.sandbox.scope import Scoped
+from astronous.safety.sandbox.system import SUPPORTS_SCOPE, backend_problem, base_environment, probe_command
 
 PROBE_SECONDS = 20
 PROBE_LIMITS = Limits(
@@ -54,8 +55,11 @@ def _strength(backend: Backend | None) -> tuple[int, int]:
 def _candidates(
     name: str, config: Config, caller: Mapping[str, str]
 ) -> list[tuple[Backend | None, str, str]]:
+    problem = backend_problem(name)
+    if problem:
+        return [(None, name, problem)]
     search = caller.get("PATH")
-    scope = shutil.which("systemd-run", path=search)
+    scope = shutil.which("systemd-run", path=search) if SUPPORTS_SCOPE else None
     found: list[Backend] = []
     if name == "plain":
         found = [Scoped(Plain(), caller), Plain()] if scope else [Plain()]
@@ -84,7 +88,7 @@ def _try(backend: Backend, caller: Mapping[str, str]) -> Finding:
                 return Finding(
                     backend.name, None, "systemd does not control memory, processes and cpu for this user"
                 )
-        _probe(backend, ("true",), caller)
+        _probe(backend, probe_command(isinstance(backend, Container)), caller)
     except (OSError, subprocess.SubprocessError, AstronousError) as error:
         return Finding(backend.name, None, str(error))
     return Finding(backend.name, backend)
@@ -101,11 +105,11 @@ def _probe(backend: Backend, command: tuple[str, ...], caller: Mapping[str, str]
         try:
             answer = subprocess.run(
                 launch.argv,
-                env=launch.environment,
+                env=base_environment(launch.environment),
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
                 timeout=PROBE_SECONDS,
-                text=True,
+                encoding="utf-8",
                 errors="replace",
                 check=False,
             )

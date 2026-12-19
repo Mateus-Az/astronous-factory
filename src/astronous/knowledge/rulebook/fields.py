@@ -1,9 +1,9 @@
 """Turns the options of `add` and `edit` into the fields of a rule file."""
 
 import argparse
-import shlex
 from typing import Any
 
+from astronous.common.commands import split_command
 from astronous.knowledge.rulebook.model import CHECK_KINDS, DIMENSIONS, RulebookError
 from astronous.knowledge.rulebook.suggest import suggest
 
@@ -40,7 +40,7 @@ def found_check(text: str) -> dict[str, Any]:
 def _arguments(written: str) -> list[str]:
     """Split a command as a shell would, and refuse what only a shell could do."""
     try:
-        arguments = shlex.split(written)
+        arguments = split_command(written)
     except ValueError as error:
         raise RulebookError(f"the command cannot be split into arguments: {error}") from error
     operators = [one for one in arguments if one.strip("|&;<>") == "" or "$(" in one or "`" in one]

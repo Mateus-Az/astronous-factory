@@ -4,6 +4,7 @@ Records change only under `lock`. A folder being filled is claimed by a kernel l
 outside the root is ever written or removed.
 """
 
+import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import asdict, replace
@@ -13,8 +14,8 @@ from typing import Any
 from astronous.common.errors import StateError
 from astronous.common.files import exclusive_lock, read_json, write_json
 from astronous.common.locks import try_lock
-from astronous.execution.workspaces.cloning import remove_tree
-from astronous.execution.workspaces.model import Copy, State, Template
+from astronous.common.trees import HELD_FILE_PAUSES_S, remove_tree
+from astronous.execution.workspaces.model import Copy, HeldError, State, Template
 
 _COPY, _TEMPLATE = "copy.json", "template.json"
 TEMPLATE_TREE = "tree"
@@ -99,7 +100,7 @@ class Store:
         return False
 
     def save(self, copy: Copy) -> None:
-        write_json(self.folder(copy.id) / _COPY, asdict(copy))
+        _when_free(lambda: write_json(self.folder(copy.id) / _COPY, asdict(copy)))
 
     def copies(self) -> tuple[Copy, ...]:
         """Return every copy, in the order of their ids. One with a damaged record counts as kept."""
@@ -116,7 +117,8 @@ class Store:
         return found
 
     def save_template(self, template: Template, folder: Path | None = None) -> None:
-        write_json((folder or self.template_folder(template.key)) / _TEMPLATE, asdict(template))
+        path = (folder or self.template_folder(template.key)) / _TEMPLATE
+        _when_free(lambda: write_json(path, asdict(template)))
 
     def new_building(self) -> tuple[Path, Claim]:
         """Create a folder for a template. It moves to its final place only when complete."""
@@ -133,11 +135,19 @@ class Store:
         return tuple(path for path in sorted((self.root / "templates").iterdir()) if path.name not in known)
 
     def discard(self, folder: Path) -> None:
-        """Take a folder out of the pool in one step. `empty_trash` deletes it, without the lock."""
-        if folder.exists():
-            if not folder.is_symlink():
-                folder.chmod(0o700)  # Without write permission a folder cannot move.
-            folder.rename(self.root / "trash" / f"{folder.name}-{self._new_id()}")
+        """Take a folder out of the pool in one step. `empty_trash` deletes it, without the lock.
+
+        No file inside may be open: Windows moves no folder that holds one, so a claim on it ends first.
+        """
+        if not folder.exists():
+            return
+        if not folder.is_symlink():
+            folder.chmod(0o700)  # Without write permission a folder cannot move.
+        self.move(folder, self.root / "trash" / f"{folder.name}-{self._new_id()}")
+
+    def move(self, folder: Path, place: Path) -> None:
+        """Give a folder another place in the pool, in one step."""
+        _when_free(lambda: folder.rename(place))
 
     def empty_trash(self) -> int:
         """Delete what was discarded. Returns how many folders could not be deleted yet."""
@@ -160,6 +170,24 @@ def _mapping(path: Path) -> Mapping[str, Any]:
     if not isinstance(value, dict):
         raise StateError(f"{path} is missing or is not a record")
     return value
+
+
+def _when_free(change: Callable[[], object]) -> None:
+    """Make a change, again after each pause while a program holds a file of it, which only Windows refuses.
+
+    Raises:
+        HeldError: It is still held after the last pause.
+    """
+    for pause in HELD_FILE_PAUSES_S:
+        try:
+            change()
+            return
+        except PermissionError:
+            time.sleep(pause)
+    try:
+        change()
+    except PermissionError as error:
+        raise HeldError(f"a program still uses the pool: {error}; end it and try again") from error
 
 
 def _is_free(path: Path) -> bool:

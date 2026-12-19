@@ -8,6 +8,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -18,7 +19,7 @@ from astronous.common.errors import ConfigError
 from astronous.observability import output_digest
 from astronous.observability.output_digest import history, store
 from astronous.observability.output_digest.cli import main
-from astronous.observability.output_digest.command import run_command
+from astronous.observability.output_digest.command import Completed, run_command
 from astronous.observability.output_digest.model import Request
 from astronous.observability.output_digest.scan import (
     ErrorUnit,
@@ -265,14 +266,16 @@ class SummaryTest(TemporaryHome):
             self.assertEqual(result.text.count(f"line-{n}-"), 1)
 
     def test_byte_limit_takes_first_and_last_lines_before_it_takes_errors(self) -> None:
+        # The footer names the saved file, so a longer temporary folder takes room from the lines.
+        extra = max(0, len(str(self.root)) - len("/tmp/tmp12345678/logs/output_digest"))
         errors = {250 + i: f"error: distinct-{chr(97 + i)}" for i in range(4)}
         text = numbered(500, errors)
         self.settings = self.settings_with(
-            max_bytes=550, min_summary_bytes=300, head_lines=60, tail_lines=60, max_errors=4
+            max_bytes=550 + extra, min_summary_bytes=300, head_lines=60, tail_lines=60, max_errors=4
         )
         result = self.summary(text)
         self.assertEqual((result.errors_in_omitted, result.errors_shown), (4, 4))
-        self.assertLessEqual(len(result.text.encode()), 550)
+        self.assertLessEqual(len(result.text.encode()), 550 + extra)
         few = ["head " + "a" * 80] * 4 + [f"error: kind-{chr(97 + i)}" for i in range(4)]
         few_settings = self.settings_with(
             max_bytes=320, min_summary_bytes=1, head_lines=10, tail_lines=10, max_errors=4
@@ -283,7 +286,7 @@ class SummaryTest(TemporaryHome):
         self.assertEqual(few_summary.errors_shown, 4)
         many = numbered(400, {100 + i: f"error: msg-{chr(97 + i)} " + "x" * 35 for i in range(8)})
         self.settings = self.settings_with(
-            max_bytes=450, min_summary_bytes=1, head_lines=10, tail_lines=10, max_errors=8
+            max_bytes=450 + extra, min_summary_bytes=1, head_lines=10, tail_lines=10, max_errors=8
         )
         shrunk_errors = self.summary(many)
         self.assertNotIn("byte limit", shrunk_errors.text)
@@ -384,6 +387,7 @@ class DigestTest(TemporaryHome):
         self.assertEqual(result.text, "ok\n")
         self.assertFalse(self.root.exists())
 
+    @unittest.skipIf(sys.platform == "win32", "reason: Windows refuses to replace a file that is open")
     def test_replacing_a_file_never_changes_what_a_reader_already_opened(self) -> None:
         target = self.home / "proof.txt"
         target.write_text("old")
@@ -391,6 +395,17 @@ class DigestTest(TemporaryHome):
             store.write_replacing(target, b"new")
             self.assertEqual(reader.read(), "old")
         self.assertEqual(target.read_text(), "new")
+
+    @unittest.skipUnless(sys.platform == "win32", "reason: only Windows refuses to replace an open file")
+    def test_a_file_that_is_open_on_windows_is_kept_whole_and_the_writer_is_told(self) -> None:
+        target = self.home / "proof.txt"
+        target.write_text("old")
+        with target.open() as reader:
+            with self.assertRaises(PermissionError):
+                store.write_replacing(target, b"new")
+            self.assertEqual(reader.read(), "old")
+        self.assertEqual([path.name for path in self.home.iterdir()], ["proof.txt"])
+        self.assertEqual(target.read_text(), "old")
 
     def test_a_failed_replacement_leaves_no_temporary_file_behind(self) -> None:
         target = self.home / "proof.txt"
@@ -663,7 +678,13 @@ class SettingsTest(TemporaryHome):
 
 class CommandTest(unittest.TestCase):
     def test_exit_code_and_both_streams_come_back(self) -> None:
-        done = run_command(["sh", "-c", "echo out; echo err >&2; exit 42"])
+        done = run_command(
+            [
+                sys.executable,
+                "-c",
+                "import sys; print('out'); print('err', file=sys.stderr); raise SystemExit(42)",
+            ]
+        )
         self.assertEqual(done.exit_code, 42)
         self.assertEqual(sorted(done.output.split()), [b"err", b"out"])
 
@@ -679,15 +700,68 @@ class CommandTest(unittest.TestCase):
             script.chmod(0o644)
             self.assertEqual(run_command([str(script)]).exit_code, 126)
 
+    @unittest.skipIf(sys.platform == "win32", "reason: POSIX signals do not exist on Windows")
     def test_command_killed_by_a_signal_exits_128_plus_the_signal(self) -> None:
         self.assertEqual(run_command(["sh", "-c", "kill -9 $$"]).exit_code, 137)
 
     def test_run_command_restores_signal_handlers_after_finishing(self) -> None:
         before_term = signal.getsignal(signal.SIGTERM)
         before_int = signal.getsignal(signal.SIGINT)
-        self.assertEqual(run_command(["true"]).exit_code, 0)
+        self.assertEqual(run_command([sys.executable, "-c", "pass"]).exit_code, 0)
         self.assertIs(signal.getsignal(signal.SIGTERM), before_term)
         self.assertIs(signal.getsignal(signal.SIGINT), before_int)
+
+    @unittest.skipIf(sys.platform == "win32", "reason: Windows cannot pass a signal on; it ends the group")
+    def test_the_command_gets_the_same_signal_as_the_caller(self) -> None:
+        script = "trap 'echo got-TERM; exit 0' TERM; trap 'echo got-INT; exit 0' INT; : > \"$0\"; while :; do sleep 0.05; done"
+        for number, name in ((signal.SIGTERM, b"got-TERM"), (signal.SIGINT, b"got-INT")):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as folder:
+                ready = Path(folder, "ready")
+                done = self._run_and_signal(number, ready, ["sh", "-c", script, str(ready)])
+                self.assertEqual((done.output.split(), done.exit_code), ([name], 128 + number))
+
+    def test_a_signal_to_the_caller_ends_the_command_and_its_children(self) -> None:
+        child = (
+            "import sys, time\n"
+            "while True:\n"
+            "    with open(sys.argv[1], 'a') as stream:\n"
+            "        stream.write('.')\n"
+            "    time.sleep(0.02)\n"
+        )
+        parent = (
+            "import subprocess, sys, time\n"
+            "subprocess.Popen([sys.executable, '-c', sys.argv[1], sys.argv[2]])\n"
+            "time.sleep(60)\n"
+        )
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            pulse = Path(folder, "pulse")
+            argv = [sys.executable, "-c", parent, child, str(pulse)]
+            started = time.monotonic()
+            done = self._run_and_signal(signal.SIGTERM, pulse, argv)
+            self.assertLess(time.monotonic() - started, 40.0)
+            self.assertEqual(done.exit_code, 128 + signal.SIGTERM)
+            size = pulse.stat().st_size
+            time.sleep(0.5)
+            self.assertEqual(pulse.stat().st_size, size)
+
+    @staticmethod
+    def _run_and_signal(number: signal.Signals, ready: Path, argv: list[str]) -> Completed:
+        """Run `argv` and signal this process once the file `ready` exists and the signal is being forwarded."""
+        before = signal.getsignal(number)
+
+        def send() -> None:
+            deadline = time.monotonic() + 20.0
+            while time.monotonic() < deadline:
+                if ready.exists() and signal.getsignal(number) is not before:
+                    signal.raise_signal(number)
+                    return
+                time.sleep(0.01)
+
+        sender = threading.Thread(target=send, daemon=True)
+        sender.start()
+        done = run_command(argv)
+        sender.join()
+        return done
 
 
 class CommandLineTest(TemporaryHome):
@@ -797,6 +871,7 @@ class CommandLineTest(TemporaryHome):
         self.assertEqual(out.getvalue(), numbered(300))
         self.assertIn("could not save", err.getvalue())
 
+    @unittest.skipIf(sys.platform == "win32", "reason: Windows sends no SIGTERM between processes")
     def test_stopping_the_caller_stops_the_command_and_its_children(self) -> None:
         pid_file = self.home / "child.pid"
         script = f"sleep 60 & echo $! > {pid_file}; wait"
@@ -810,6 +885,7 @@ class CommandLineTest(TemporaryHome):
             self.wait_until(lambda: not self.is_running(child)), "the child of the command is still running"
         )
 
+    @unittest.skipIf(sys.platform == "win32", "reason: Windows sends no SIGTERM between processes")
     def test_forwarded_sigterm_still_exits_143_when_child_traps_sigterm_and_exits_zero(self) -> None:
         ready = self.home / "ready.pid"
         script = f'trap "exit 0" TERM; echo $$ > {ready}; sleep 60 & wait'

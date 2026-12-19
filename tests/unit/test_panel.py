@@ -6,17 +6,20 @@ import json
 import os
 import random
 import signal
+import socket
 import subprocess
 import sys
 import threading
 import time
 import unittest
+from pathlib import Path
 
 from astronous.interface.panel import Panel, cli
 from astronous.interface.panel.activity import MAX_EVENTS, Activity
 from astronous.interface.panel.attention import describe_now
 from astronous.interface.panel.index import RequestIndex, Search
 from astronous.interface.panel.mirror import Mirror
+from tests.unit.test_cli_home import example, make_home
 from tests.unit.test_panel_world import (
     COMMIT,
     NEWER_COMMIT,
@@ -363,14 +366,26 @@ class CommandTest(PanelTest):
         (self.home / "config" / "panel.yaml").write_text(
             "listen: 127.0.0.1:0\nperson: owner\n", encoding="utf-8"
         )
-        command = [sys.executable, "-m", "astronous.interface.panel"]
-        environment = {**os.environ, "ASTRONOUS_HOME": str(self.home)}
-        process = subprocess.Popen(
-            command, env=environment, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE
-        )
+        process = self.run_module("astronous.interface.panel", self.home)
         assert process.stdout is not None
         process.stdout.readline()
         return process, process.stdout.readline().strip()
+
+    def run_module(self, module: str, home: Path, *arguments: str) -> "subprocess.Popen[str]":
+        """Start a command as a person would: with the encoding of the system, and able to get Ctrl+Break alone."""
+        process = subprocess.Popen(
+            [sys.executable, "-m", module, *arguments],
+            env={**os.environ, "ASTRONOUS_HOME": str(home), "PYTHONUTF8": "0"},
+            encoding="utf-8",
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+        )
+        self.addCleanup(lambda: process.poll() is None and (process.kill(), process.communicate()))
+        return process
+
+    def ask_to_stop(self, process: "subprocess.Popen[str]") -> None:
+        process.send_signal(getattr(signal, "CTRL_BREAK_EVENT", signal.SIGTERM))
 
     def test_the_command_serves_the_factory_until_it_is_asked_to_stop(self) -> None:
         self.factory.add(make_request(1))
@@ -378,10 +393,32 @@ class CommandTest(PanelTest):
         browser = Browser(int(link.partition("/#")[0].rpartition(":")[2]))
         self.assertEqual(browser.enter(link), 200)
         self.wait_until(lambda: browser.read("/api/requests")["total"] == 1)
-        process.send_signal(signal.SIGTERM)
+        self.ask_to_stop(process)
         rest, errors = process.communicate(timeout=20)
         self.assertEqual((process.returncode, errors), (0, ""))
         self.assertNotIn(SECRET, link + rest)
+
+    def test_the_factory_starts_answers_the_panel_and_ends_when_asked(self) -> None:
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        home = self.home / "factory"
+        text = example("library").replace(
+            "version: 1\n", f"version: 1\nfactory: {{listen: '127.0.0.1:{port}'}}\n", 1
+        )
+        make_home(home, text)
+        process = self.run_module("astronous.cli", home, "start")
+        assert process.stdout is not None
+        banner = process.stdout.readline()
+        self.assertIn(f"coordinator on 127.0.0.1:{port}", banner)
+        with Panel(make_settings(), cli.connect(home), home) as panel:
+            self.wait_until(lambda: not panel.mirror.view.problem)
+            browser = self.open_browser(panel)
+            self.assertEqual(browser.call("GET", "/api/now")[0], 200)
+        self.ask_to_stop(process)
+        rest, errors = process.communicate(timeout=20)
+        self.assertEqual((process.returncode, errors), (0, ""))
+        self.assertIn("coordinator stopped", rest)
 
     def test_a_link_survives_a_killed_panel(self) -> None:
         process, link = self.start_process()

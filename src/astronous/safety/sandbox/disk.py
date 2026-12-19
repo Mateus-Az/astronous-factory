@@ -1,11 +1,12 @@
 """Measures how much a run writes, at a cost that stays a small share of the time."""
 
 import os
-import stat
+import shutil
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
 from astronous.safety.sandbox.model import Limits
+from astronous.safety.sandbox.system import entry_size, entry_stat, is_folder
 
 FIRST_INTERVAL = 2.0
 REST_PER_SCAN = 50
@@ -46,13 +47,13 @@ class DiskWatch:
         while folders:
             for status, path in _list(folders.pop()):
                 entries += 1
-                if stat.S_ISDIR(status.st_mode):
+                if is_folder(status):
                     folders.append(path)
                 elif status.st_nlink > 1:
                     if (status.st_dev, status.st_ino) in counted:
                         continue
                     counted.add((status.st_dev, status.st_ino))
-                size += status.st_blocks * 512
+                size += entry_size(status)
                 if limit and (size > limit[0] or entries > limit[1]):
                     return size, entries
         return size, entries
@@ -65,7 +66,7 @@ def _list(folder: str) -> list[tuple[os.stat_result, str]]:
         with os.scandir(folder) as entries:
             for entry in entries:
                 try:
-                    found.append((entry.stat(follow_symlinks=False), entry.path))
+                    found.append((entry_stat(entry), entry.path))
                 except OSError:
                     continue
     except OSError:
@@ -75,7 +76,6 @@ def _list(folder: str) -> list[tuple[os.stat_result, str]]:
 
 def _free(path: Path) -> int:
     try:
-        status = os.statvfs(path)
+        return shutil.disk_usage(path).free
     except OSError:
         return 1 << 62
-    return status.f_bavail * status.f_frsize

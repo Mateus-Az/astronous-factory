@@ -3,16 +3,15 @@
 import getpass
 import os
 import shutil
-import sys
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from astronous.common.clock import Clock
 from astronous.safety.cleanup.config import Config
 from astronous.safety.cleanup.facts import Facts, load_facts
-from astronous.safety.cleanup.probe import ProcessTable, Runner, local_start_time, make_runner
+from astronous.safety.cleanup.probe import ProcessTable, Runner, local_start_time, make_runner, own_group
 
 BYTES_PER_GB = 1e9
 
@@ -25,8 +24,8 @@ class Services:
     local_start: Callable[[int], float | None] = local_start_time
     free_bytes: Callable[[Path], int] = lambda path: shutil.disk_usage(path).free
     own_pid: int = os.getpid()
-    own_group: int = os.getpgrp() if sys.platform != "win32" else os.getpid()
-    user: str = getpass.getuser()
+    own_group: int = own_group()
+    user: str = field(default_factory=getpass.getuser)
 
 
 @dataclass

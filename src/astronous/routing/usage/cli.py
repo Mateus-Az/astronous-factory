@@ -61,7 +61,7 @@ def main(
         now = args.now if args.now is not None else clock()
         context = _Context(load_settings(user_file), UsageStore(paths.home(environ) / "usage"), now, args)
         payload, code = _COMMANDS[args.command](context)
-    except AstronousError as error:
+    except (AstronousError, PermissionError) as error:
         payload, code = {"error": str(error)}, 1
     stream.write(json.dumps(payload, ensure_ascii=False) + "\n")
     return code

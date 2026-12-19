@@ -7,6 +7,7 @@ import json
 import random
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -383,7 +384,7 @@ class RepoTestCase(unittest.TestCase):
     def write(self, path: str, content: str) -> None:
         target = self.root / path
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content)
+        target.write_text(content, newline="\n")
 
     def commit(self, message: str) -> None:
         self.git("add", "-A")
@@ -592,6 +593,11 @@ class ConflictRunTest(RepoTestCase):
 class GuardRunTest(RepoTestCase):
     def test_changing_a_protected_file_is_rejected(self) -> None:
         self.write("AGENTS.md", "changed\n")
+        self.assertEqual(self.states(self.check()), {"protected_file": "rejected"})
+
+    @unittest.skipUnless(sys.platform == "win32", "reason: only Windows ignores the case of a file")
+    def test_a_protected_file_is_known_in_any_case(self) -> None:
+        self.write("claude.md", "new\n")
         self.assertEqual(self.states(self.check()), {"protected_file": "rejected"})
 
     def test_focused_test_in_a_test_file_is_rejected(self) -> None:

@@ -10,9 +10,12 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
+from astronous.common.access import remedy_if_exposed
 from astronous.common.clock import Clock, system_clock
 from astronous.common.errors import AstronousError, ConfigError
+from astronous.common.files import decode_written
 from astronous.common.locks import try_lock
+from astronous.common.names import problem_of
 from astronous.knowledge.rulebook import OwnerRules
 from astronous.observability.output_digest import load_settings as load_digest_settings
 from astronous.quality.findings import Settler
@@ -233,18 +236,18 @@ def _loop_guard(root: Path) -> LoopGuard:
 
 
 def folder_name(machine: str) -> str:
-    if not machine or machine.startswith(".") or "/" in machine:
+    if not machine or machine.startswith(".") or "/" in machine or problem_of(machine):
         raise ConfigError(f"{machine!r} cannot be the name of a machine")
     return machine
 
 
 def _read_secret(path: Path) -> str:
     try:
-        mode, secret = path.stat().st_mode, path.read_text(encoding="utf-8").strip()
-    except OSError as error:
+        remedy, secret = remedy_if_exposed(path), decode_written(path.read_bytes()).strip()
+    except (OSError, UnicodeDecodeError) as error:
         raise ConfigError(f"the worker secret cannot be read: {error}") from error
-    if mode & 0o077:
-        raise ConfigError(f"{path} can be read by other users; run `chmod 600` on it")
+    if remedy:
+        raise ConfigError(f"{path} can be read by other users; run: {remedy}")
     if not secret or not secret.isascii():
         raise ConfigError(f"{path} must hold one line of ASCII text")
     return secret

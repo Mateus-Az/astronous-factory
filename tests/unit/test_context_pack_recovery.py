@@ -1,8 +1,10 @@
 """An interrupted rebuild cannot lend its old manifest to newly published markdown."""
 
 import hashlib
+import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from astronous.common.errors import StateError
@@ -19,6 +21,7 @@ from tests.support.recovery import crash_each, together
 
 
 class PackRecoveryTest(unittest.TestCase):
+    @unittest.skipIf(sys.platform == "win32", "reason: crash_each uses os.fork")
     def test_mixed_pack_cannot_be_fresh_or_consume_a_delta(self) -> None:
         settings = build_settings()
 
@@ -49,3 +52,21 @@ class PackRecoveryTest(unittest.TestCase):
             prepare(root)
             together(lambda: rebuild(root), lambda: pack_delta("one", settings, runtime(root)))
             self.assertTrue(pack_status("one", settings, runtime(root))["fresh"])
+
+    def test_markdown_without_its_manifest_is_refused_and_two_threads_do_not_mix_them(self) -> None:
+        settings = build_settings()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runtime = Runtime(root, root, 100, lambda workspace, arguments: None)
+            (root / "tasks.yaml").write_text("tasks: [{id: one, title: First}]", encoding="utf-8")
+            build_pack(PackRequest("one"), settings, runtime)
+            (root / "context" / "one.md").write_text("newer markdown\n", encoding="utf-8")
+            for read in (pack_status, pack_delta):
+                with self.assertRaises(StateError):
+                    read("one", settings, runtime)
+            build_pack(PackRequest("one"), settings, runtime)
+            with ThreadPoolExecutor() as pool:
+                built = pool.submit(build_pack, PackRequest("one"), settings, runtime)
+                pool.submit(pack_delta, "one", settings, runtime).result()
+                built.result()
+            self.assertTrue(pack_status("one", settings, runtime)["fresh"])

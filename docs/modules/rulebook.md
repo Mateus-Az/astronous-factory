@@ -107,7 +107,8 @@ changes it with the options of `add`; `--home` points at another data folder and
 | `rulebook-state/` | Who changed what and why, every accepted version, and permissions. Not for Git: a copy of it would copy permissions |
 
 A file with a problem is reported as `rules/NAME.md:LINE` and its last good version stays in use. A path pattern is relative to the project:
-`*` stays in a folder, `**` crosses folders, and a plain folder covers what is inside.
+`*` stays in a folder, `**` crosses folders, and a plain folder covers what is inside. Write it with `/` on every system; on Windows the
+paths it is compared with may have `\`.
 
 ## What it will not do
 
@@ -116,7 +117,7 @@ A file with a problem is reported as `rules/NAME.md:LINE` and its last good vers
 - Loosen `guard` or `secrets_gate`. A rule only adds blocks; a command that `guard` denies and a text with a secret are refused.
 - Believe the project. Its `.astronous/rules` and `.astronous/skills` are ignored until you list it in `trusted_projects`; then they hold for
   that project only, never replace yours, and work that edits them is blocked.
-- Follow a symbolic link, or a pattern that leaves the project.
+- Follow a symbolic link, a Windows junction, or a pattern that leaves the project.
 - Obey an agent: the commands that change the rulebook refuse to run inside an agent's environment.
 
 ## Configuration
@@ -154,6 +155,10 @@ it, `owner.text_with_files(request, project_folder, into)` writes the skills it 
   `guard` has to keep it out.
 - Each machine reads its own copy of the folder. With workers on several machines, share it, for example with Git.
 - A command check runs code of the project, as any gate does. A program that starts a session of its own survives the time limit.
+- Windows reads no `#!` line: a `.py` script of a skill runs with the Python of the factory, and any other script has to be a program.
+- A rulebook kept in Git and cloned on Windows can get other line ends, and then every command and script has to be allowed again. Put
+  `* -text` in a `.gitattributes` beside the rules.
+- Windows has no signals: a check that another program ended there counts as one that failed.
 - The journal is never shortened.
 - For 2 s after a file changes, each look also reads its content: a same-size edit within one tick of a coarse file clock
   (4 ms on some virtual machines) changes no name, size or time.

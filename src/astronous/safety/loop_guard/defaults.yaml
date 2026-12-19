@@ -32,14 +32,14 @@ notes_files: [NOTES.md]
 # Tool names are compared in lower case. Anything else counts as a plain action.
 read_tools: [read, grep, glob, ls, view, search, list]
 write_tools: [edit, write, multiedit, apply_patch, file_change]
-shell_tools: [bash, shell, run_command, command_execution]
+shell_tools: [bash, shell, powershell, pwsh, cmd, run_command, command_execution]
 # Keys that carry the command line inside the arguments of a shell tool.
 command_keys: [command, cmd, command_line]
 
 # Patterns, case-insensitive. A shell command that matches `write_command` counts as an edit;
 # one that matches `read_command` as a harmless look; one that matches `waiting_command` as a wait.
-write_command: 'sed -i|\btee\b|(?<![0-9&])>>?\s*[\w./~$"'']|git (commit|add|apply|checkout|restore|merge|cherry-pick)|\bpatch\b|\b(mv|cp)\b'
-read_command: '^\s*(cat|grep|rg|sed -n|ls|head|tail|find|git (log|diff|show|status))\b'
+write_command: 'sed -i|\btee\b|(?<![0-9&])>>?\s*[\w./~$"'']|git (commit|add|apply|checkout|restore|merge|cherry-pick)|\bpatch\b|\b(mv|cp)\b|\b(set-content|add-content|out-file|new-item|remove-item|copy-item|move-item|rename-item)\b'
+read_command: '^\s*(cat|grep|rg|sed -n|ls|head|tail|find|git (log|diff|show|status)|get-content|get-childitem|select-string|type|dir|findstr)\b'
 waiting_command: '\b(sleep|wait|until|poll|status|queue|tail|watch)\b'
 waiting_output: 'waiting|queued|pending|in line'
 # Lines that look like an error, and lines that mention errors only to say there are none.

@@ -1,15 +1,13 @@
 """Commands that need no running coordinator: they prepare, check, simulate or start the processes."""
 
-import signal
-import threading
 from pathlib import Path
-from types import FrameType
 
 from astronous.cli.context import Answer, Context
 from astronous.cli.scaffold import create_home
 from astronous.cli.simulation import run_simulation
 from astronous.config import Loaded, load
-from astronous.config.sections import ANY_ADDRESS
+from astronous.config.platform import stop_on_interrupt
+from astronous.config.sections import calling_address
 
 DEFAULT_URL = "http://127.0.0.1:7410"
 
@@ -52,7 +50,7 @@ def start(context: Context) -> Answer:
         "\n".join([*_warnings(loaded), f"coordinator on {factory.host}:{factory.port}; interrupt to stop"]),
         flush=True,
     )
-    serve(loaded, context.home, _stop_on_signal())
+    serve(loaded, context.home, stop_on_interrupt())
     return Answer({"stopped": True}, "coordinator stopped; agents go on until their lease ends")
 
 
@@ -63,7 +61,7 @@ def worker(context: Context) -> Answer:
     secret = options.secret or context.home / "secrets" / "worker"
     url = options.url or _coordinator_url(context.configuration_file)
     print(f"worker {options.machine} of {url}; interrupt to stop", flush=True)
-    run(WorkerSettings(options.machine, url, secret, context.home), _stop_on_signal())
+    run(WorkerSettings(options.machine, url, secret, context.home), stop_on_interrupt())
     return Answer({"stopped": True}, "worker stopped")
 
 
@@ -72,20 +70,8 @@ def _coordinator_url(configuration_file: Path) -> str:
     if not configuration_file.exists():
         return DEFAULT_URL
     factory = load(configuration_file).configuration.factory
-    return f"http://{'127.0.0.1' if factory.host == ANY_ADDRESS else factory.host}:{factory.port}"
+    return f"http://{calling_address(factory.host)}:{factory.port}"
 
 
 def _warnings(loaded: Loaded) -> list[str]:
     return [f"warning: {warning}" for warning in loaded.warnings]
-
-
-def _stop_on_signal() -> threading.Event:
-    """Return an event that a first interrupt sets, so that the process can finish what it is writing."""
-    stop = threading.Event()
-
-    def request_stop(_signal: int, _frame: FrameType | None) -> None:
-        stop.set()
-
-    signal.signal(signal.SIGTERM, request_stop)
-    signal.signal(signal.SIGINT, request_stop)
-    return stop

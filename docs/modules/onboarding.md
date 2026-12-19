@@ -62,9 +62,12 @@ Exit codes: 0 done, 1 refused or a check failed, 2 wrong usage, 3 a fact is miss
 - **Languages and stacks**: Python, Node.js and TypeScript, Java and Kotlin, Go, Rust, C and C++, .NET, a game project (Unity,
   Unreal; it knows no build command for an engine, so it asks, or you add a stack file for yours), and "a Makefile or scripts" when nothing else fits.
 - **Package manager** (from lock files), **build, lint and test commands** (from the project's own scripts and configuration).
-- **Build wrappers**: when the project ships `mvnw` or `gradlew` in the folder of the component, the proposal runs that script instead of
-  the system `mvn` or `gradle` (which may be missing or of another version), and the comment on the line says why. A project without
-  the wrapper keeps the system tool.
+- **Build wrappers**: when the project ships `mvnw` or `gradlew` (`mvnw.cmd` or `gradlew.bat` on Windows) in the folder of the
+  component, the proposal runs that script instead of the system `mvn` or `gradle` (which may be missing or of another version), and
+  the comment on the line says why. A project without the wrapper keeps the system tool.
+- **Windows support**: platform differences stay in `interface.onboarding.platform`. On Windows, `doctor` detects `.cmd` shims
+  installed by `npm` and prints Windows fix commands (`winget`, `Get-PSDrive`, `Get-Date`, `w32tm`, `netstat`, `icacls`), `add`
+  proposes `python`, `gradlew.bat`, `mvnw.cmd` and `scripts/check.ps1`, and `check` runs commands in a `common.groups.Group`.
 - **Monorepos**: each folder with its own marker is a component; a workspace root that declares its members covers them.
 - **Size**, **risky areas** (migrations, secrets, deployment) which become `profiles`, **continuous integration** and **agent
   instructions** already in the project.
@@ -96,6 +99,7 @@ commands:
 | `note` | Shown with the findings |
 | candidate `argv` | Arguments; `{dir}` is the component folder (`.` at the root) |
 | candidate `file` | Pattern relative to the component; with `contains` the text must hold it, with `script` the `package.json` must define it, with `manager` that manager must be the one found |
+| candidate `platforms` | Optional list (`posix`, `windows`) restricting the candidate to matching platforms |
 | candidate `confidence`, `reason` | Printed in the comment on the line |
 
 A broken stack file is refused with its name and the key.
@@ -112,7 +116,9 @@ replaces a name, and refuses to write unless the real validator accepts the resu
 - `check` runs in a temporary copy without Git data or ignored folders (`node_modules`, `build`, ...). A project whose tests need
   installed dependencies must have them on the machine, or the check reports them missing. At most 20,000 files and 200 MB are copied.
 - Each command gets 300 s by default (`--timeout`); output is cut at 8 MB and only its end is kept.
-- Commands in a copy see only `PATH`, `LANG`, `LC_ALL`, `TZ`, a private `HOME` and `CI=1`.
+- Commands in a copy see only a minimal environment (`PATH`, `LANG`, `LC_ALL`, `TZ` on POSIX; on Windows `PATH` and
+  the variables every program there needs, such as `SYSTEMROOT`, `TEMP` and `PROGRAMFILES`), a private `HOME` (on Windows also
+  `USERPROFILE`, `APPDATA` and `LOCALAPPDATA`) and `CI=1`.
 - `doctor` cannot tell a login that expired from one that works: it checks that the account's folder exists and has content, and never
   reads inside it.
 - The merge needs a block-style `gates:` and `projects:` with two-space indentation.

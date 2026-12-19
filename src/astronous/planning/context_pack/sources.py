@@ -15,6 +15,8 @@ from typing import Any
 
 from astronous.common.errors import AstronousError, ConfigError
 from astronous.common.files import read_json, read_yaml
+from astronous.common.names import file_name, name_of
+from astronous.common.programs import run_text
 from astronous.knowledge.messaging import MessageStore
 from astronous.planning.context_pack.model import (
     Delivery,
@@ -64,15 +66,8 @@ def run_git(workspace: Path, args: Sequence[str]) -> str | None:
     switch off the ones `status` and `log` would start. Names are returned unquoted and undecodable bytes replaced.
     """
     try:
-        done = subprocess.run(
-            ["git", "-C", str(workspace), *_SAFE_GIT, *args],
-            capture_output=True,
-            text=True,
-            errors="replace",
-            timeout=20,
-            env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
-            check=False,
-        )
+        command = ["git", "-C", str(workspace), *_SAFE_GIT, *args]
+        done = run_text(command, 20, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
     except (OSError, subprocess.SubprocessError):
         return None
     return done.stdout if done.returncode == 0 else None
@@ -191,7 +186,7 @@ class _Reader:
     def _messages(self, task_id: str) -> tuple[Message, ...]:
         raw = self.overrides.get("messages")
         if raw is None:
-            folder = self._path(self.settings.messages_dir, task_id)
+            folder = self._path(self.settings.messages_dir, file_name(task_id))
             if not folder.is_dir():
                 self.warnings.append(f"no messages directory: {folder}")
             raw = self._inbox(folder, task_id)
@@ -205,11 +200,12 @@ class _Reader:
         """Read what `messaging` keeps for this task and, beside it, for everybody; not what was cancelled or confirmed."""
         store = MessageStore(folder.parent.parent)
         cancelled = store.cancelled_ids()
-        paths = [*self._message_files(folder), *self._message_files(folder.with_name(BROADCAST))]
+        paths = [*self._message_files(folder), *self._message_files(folder.with_name(file_name(BROADCAST)))]
         return [
             self._load(path)
             for path in paths
-            if path.stem not in cancelled and store.receipt(path.stem, task_id).confirmed_at is None
+            if (message := name_of(path.stem)) not in cancelled
+            and store.receipt(message, task_id).confirmed_at is None
         ]
 
     def _message_files(self, folder: Path) -> list[Path]:

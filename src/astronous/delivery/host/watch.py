@@ -12,6 +12,8 @@ from astronous.delivery.host.webhook import Doorbell
 
 SHORTEST_PAUSE = 5.0
 """Between two cycles, however often the doorbell rings."""
+_SIGNAL_CHECK_S = 0.5
+"""Windows runs a signal handler only between waits, so a long pause is taken in short ones."""
 
 
 def watch(
@@ -32,6 +34,13 @@ def watch(
         while not stop.is_set():
             report = connector.cycle()
             show(report)
-            bell.wait(max(0.0, report.retry_at - time.time(), 0.0 if report.more else settings.poll))
+            _pause(bell, max(0.0, report.retry_at - time.time(), 0.0 if report.more else settings.poll))
             bell.clear()
             stop.wait(min(SHORTEST_PAUSE, settings.poll))
+
+
+def _pause(bell: threading.Event, seconds: float) -> None:
+    end = time.monotonic() + seconds
+    while not bell.wait(min(_SIGNAL_CHECK_S, max(0.0, end - time.monotonic()))):
+        if time.monotonic() >= end:
+            return

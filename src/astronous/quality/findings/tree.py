@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from astronous.common.paths import spellings
+from astronous.common.trees import long_form
 from astronous.quality.findings.process import Limits, run_program
 
 PASSED, FAILED, UNKNOWN, FORBIDDEN = "passed", "failed", "unknown", "forbidden"
@@ -53,9 +55,9 @@ class FolderTree:
         try:
             target = (root / path).resolve()
             # A link may leave the project; what is outside is neither its code nor its rule.
-            if not target.is_relative_to(root) or not target.is_file():
+            if not target.is_relative_to(root) or not long_form(target).is_file():
                 return None
-            with target.open("rb") as stream:
+            with long_form(target).open("rb") as stream:
                 return stream.read(self.max_file_bytes).decode("utf-8", "replace")
         except (OSError, ValueError):
             return None
@@ -72,8 +74,9 @@ class FolderTree:
         return Run(FAILED, f"exit {finished.code}\n{self._without_noise(finished.output)}")
 
     def _without_noise(self, output: str) -> str:
-        for folder in {str(self.folder), str(self.folder.resolve())}:
-            output = output.replace(folder, "")
+        for folder in (str(self.folder), str(self.folder.resolve())):
+            for spelled in spellings(folder):
+                output = output.replace(spelled, "")
         for pattern, replacement in _NOISE:
             output = pattern.sub(replacement, output)
         return output.strip()

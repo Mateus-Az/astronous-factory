@@ -6,6 +6,7 @@ import json
 import os
 import random
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -27,11 +28,12 @@ from astronous.quality.precheck import (
 )
 from astronous.quality.precheck.changes import parse_patch
 from astronous.quality.precheck.context import Context
+from astronous.quality.precheck.git import Git
 from astronous.quality.precheck.model import Check
 from tests.unit import test_precheck as shared
+from tests.unit.programs_world import NOT_UTF8, possible, python
 
 MARKER = "x\n<<<<<<< ours\n"
-NOT_UTF8 = os.fsdecode(b"caf\xe9")
 
 
 class GitConfigurationTest(shared.RepoTestCase):
@@ -56,40 +58,40 @@ class GitConfigurationTest(shared.RepoTestCase):
 
     def test_program_named_in_the_settings_of_the_repository_never_runs(self) -> None:
         program, trace = self.scratch / "watch", self.scratch / "ran"
-        program.write_text(f"#!/bin/sh\ntouch {trace}\n")
+        program.write_text(f"#!/bin/sh\ntouch '{trace.as_posix()}'\n", newline="\n")
         program.chmod(0o755)
-        self.git("config", "core.fsmonitor", str(program))
+        self.git("config", "core.fsmonitor", program.as_posix())
         self.write("notes.md", MARKER)
         self.assertEqual(self.states(self.check()), {"conflict_marker": "rejected"})
         self.assertFalse(trace.exists())
 
     def test_git_that_hangs_is_an_error_and_not_an_endless_check(self) -> None:
-        programs = self.scratch / "programs"
-        programs.mkdir()
-        fake = programs / "git"
-        limits = replace(self.config.limits, git_timeout_s=0.3)
-        for stage, condition in (("first command", "true"), ("diff", '[[ "$*" == *-U0* ]]')):
-            fake.write_text(
-                f'#!/bin/bash\n{condition} && exec sleep 20\nexec /usr/bin/env -S PATH="$REAL" git "$@"\n'
-            )
-            fake.chmod(0o755)
-            path = os.environ["PATH"]
-            with (
-                self.subTest(stage=stage),
-                mock.patch.dict(os.environ, {"PATH": f"{programs}:{path}", "REAL": path}),
-            ):
+        """A `git` that only starts the real one, as on Windows, hangs with it and holds the pipes."""
+        starter = (
+            "import subprocess, sys; subprocess.run([sys.executable, '-c', 'import time; time.sleep(20)'])"
+        )
+        limits = replace(self.config.limits, git_timeout_s=1.0)
+        real = Git._command
+        for stage, hangs in (("rev-parse", "rev-parse"), ("diff", "-U0")):
+
+            def command(git: Git, arguments: tuple[str, ...], hangs: str = hangs) -> list[str]:
+                return python(starter) if hangs in arguments else real(git, arguments)
+
+            with self.subTest(stage=stage), mock.patch.object(Git, "_command", command):
                 started = time.monotonic()
                 verdict = run(
                     Request(str(self.root), "base"), replace(self.config, limits=limits), lambda: 0.0
                 )
                 self.assertLess(time.monotonic() - started, 10)
                 self.assertEqual(verdict.outcome, Outcome.ERROR)
-                self.assertIn("0.3 s", verdict.summary)
+                self.assertIn("1 s", verdict.summary)
+                self.assertIn(stage, verdict.summary)
 
 
 class OddPathTest(shared.RepoTestCase):
     def test_rules_see_paths_that_git_would_quote(self) -> None:
-        for name in (
+        for name in possible(
+            ".claude/ü'b.md",
             '.claude/a"b.md',
             ".claude/a\\b.md",
             ".claude/a\tb.md",
@@ -105,6 +107,7 @@ class OddPathTest(shared.RepoTestCase):
                     self.states(self.check()), {"protected_file": "rejected", "conflict_marker": "rejected"}
                 )
 
+    @unittest.skipIf(sys.platform == "win32", "reason: Windows keeps names as text, never outside UTF-8")
     def test_name_that_is_not_utf8_is_checked_stamped_and_printed(self) -> None:
         self.write(NOT_UTF8, MARKER)
         verdict = self.check()
@@ -114,7 +117,7 @@ class OddPathTest(shared.RepoTestCase):
         self.assertFalse(is_current(verdict.to_dict(), self.root, self.config))
 
     def test_quoted_path_with_space_is_not_missed_in_diff_rules(self) -> None:
-        path = 'tests/test "quoted".py'
+        path = possible('tests/test "quoted".py', "tests/test 'quoted' ü.py")[0]
         self.write(path, "assert True\n")
         self.commit("add quoted path")
         self.git("branch", "-f", "base", "HEAD")

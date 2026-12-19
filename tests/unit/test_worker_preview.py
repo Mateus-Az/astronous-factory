@@ -30,7 +30,7 @@ def without_marker(prompt: str) -> str:
 
 
 def without_job_folder(prompt: str) -> str:
-    named = re.sub(r"work/[0-9a-f]{32}", "work/x", without_marker(prompt))
+    named = re.sub(r"work[/\\][0-9a-f]{32}", "work/x", without_marker(prompt))
     return re.sub(r"web-shop-[0-9a-f]{8}", "web-shop-x", named)
 
 

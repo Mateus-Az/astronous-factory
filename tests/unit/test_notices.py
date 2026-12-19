@@ -561,10 +561,12 @@ class ServiceTest(unittest.TestCase):
         home = Path(self.folder.name, "home")
         (home / "config").mkdir(parents=True)
         code = f"import sys; open({str(sink)!r}, 'a').write('x')"
-        (home / "config" / "notices.yaml").write_text(
-            f"group_window_s: 0\nchannels:\n  desk: {{type: command, argv: ['{sys.executable}', '-c', \"{code}\"]}}\n"
-            "people:\n  ana: {channels: [desk]}\n"
-        )
+        config = {
+            "group_window_s": 0,
+            "channels": {"desk": {"type": "command", "argv": [sys.executable, "-c", code]}},
+            "people": {"ana": {"channels": ["desk"]}},
+        }
+        (home / "config" / "notices.yaml").write_text(json.dumps(config))
         waiting = Path(self.folder.name, "waiting.json")
         waiting.write_text(json.dumps([{"reason": "approval:r-1", "person": "ana", "summary": "Approve"}]))
         environ = {**os.environ, "PYTHONPATH": str(ROOT / "src"), "ASTRONOUS_HOME": str(home)}
@@ -584,6 +586,12 @@ class SettingsAndCommandTest(unittest.TestCase):
         "desk": {"type": "desktop"},
         "hook": {"type": "webhook", "url": "https://hooks.example.org/x", "secret_env": "HOOK"},
     }
+
+    @unittest.skipUnless(sys.platform == "win32", "reason: Linux needs a desktop for notify-send")
+    def test_windows_shows_a_message_without_another_program(self) -> None:
+        message = Message("ana", "It's $(throw 'run') & done", "", urgent=False)
+        patient = {"desk": {"type": "desktop", "timeout_s": 60}}
+        self.load(channels=patient).channels["desk"].send(message)
 
     def test_a_complete_configuration_loads(self) -> None:
         people = {

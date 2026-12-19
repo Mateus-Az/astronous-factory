@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import os
+import sys
 import threading
 import time
 import unittest
@@ -19,22 +20,22 @@ from astronous.quality.collision.model import BASE, Branch, Collision, Report, U
 from astronous.quality.collision.pieces import Line, Piece
 from astronous.quality.collision.source import read_source
 from tests.unit import test_collision as shared
+from tests.unit.programs_world import NOT_UTF8, possible
 
 SETTINGS = shared.SETTINGS
-NOT_UTF8 = os.fsdecode(b"caf\xe9")
 
 
 class OddNameTest(shared.RepositoryTest):
     def test_repeated_entry_that_is_not_utf8_does_not_stop_the_scan(self) -> None:
         for worktree, entries in ((self.a, f"- {NOT_UTF8}\n"), (self.b, f"- other\n- {NOT_UTF8}\n")):
             text = (worktree / shared.CHANGELOG).read_text().replace("# 5\n", f"# 5\n{entries}")
-            (worktree / shared.CHANGELOG).write_bytes(os.fsencode(text))
+            (worktree / shared.CHANGELOG).write_bytes(text.encode(errors="surrogateescape"))
         report = self.scan()
         self.assertEqual(self.kinds(report), ["duplicate_entry"])
         json.dumps(report.to_dict(), ensure_ascii=False).encode()
 
     def test_uncommitted_file_with_any_name_is_read(self) -> None:
-        for name in ('"quoted".hpp', "two\nlines.hpp", "return\r", NOT_UTF8):
+        for name in possible('"quoted".hpp', "two\nlines.hpp", "return\r", NOT_UTF8, "ü; 'two' &.hpp"):
             with self.subTest(name=name):
                 for worktree in (self.a, self.b):
                     self.write(worktree, name, f"int {worktree.name}();\n")
@@ -44,7 +45,7 @@ class OddNameTest(shared.RepositoryTest):
                 self.assertEqual((self.kinds(report), report.unchecked), (["git_conflict"], ()))
 
     def test_repository_whose_path_has_a_colon_or_a_quote_is_read(self) -> None:
-        for name in ("shop:8080", '"shop"'):
+        for name in possible("shop:8080", '"shop"', "shop;8080"):
             with self.subTest(name=name):
                 moved = self.root / name
                 shared.git(self.root, "clone", "-q", str(self.main), str(moved))
@@ -70,10 +71,10 @@ class SnapshotTest(shared.RepositoryTest):
         (self.a / shared.PANEL).chmod(0o755)
         report = self.scan("a")
         self.assertEqual(report.unchecked, ())
-        self.assertEqual(
-            set(report.branches["a"].files),
-            {shared.CHANGELOG, f"{shared.CHANGELOG}/first.md", shared.PANEL},
-        )
+        changed = {shared.CHANGELOG, f"{shared.CHANGELOG}/first.md"}
+        if sys.platform != "win32":  # Windows keeps no such mode.
+            changed.add(shared.PANEL)
+        self.assertEqual(set(report.branches["a"].files), changed)
 
 
 class GitSettingsTest(shared.RepositoryTest):
@@ -106,9 +107,9 @@ class GitSettingsTest(shared.RepositoryTest):
 
     def test_program_named_in_the_settings_of_the_repository_never_runs(self) -> None:
         program, trace = self.root / "watch", self.root / "ran"
-        program.write_text(f"#!/bin/sh\ntouch {trace}\n")
+        program.write_text(f"#!/bin/sh\ntouch '{trace.as_posix()}'\n", newline="\n")
         program.chmod(0o755)
-        shared.git(self.main, "config", "core.fsmonitor", str(program))
+        shared.git(self.main, "config", "core.fsmonitor", program.as_posix())
         (self.a / shared.PANEL).write_text("int a();\n")
         self.scan("a")
         self.assertFalse(trace.exists())

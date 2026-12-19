@@ -1,11 +1,10 @@
 """Asks the owner of this machine, with a declared program, what to leave alone for now. It stops nothing that runs."""
 
-import os
-import signal
 import subprocess
 import threading
 from collections.abc import Mapping
 
+from astronous.common.groups import Group
 from astronous.config.model import HOLD_ALL
 
 Commands = Mapping[str, tuple[str, ...]]
@@ -54,12 +53,12 @@ def _ask(command: tuple[str, ...], timeout_s: float) -> str:
     """Return why the owner keeps it, empty when not. Without a clear answer it is kept."""
     quiet = subprocess.DEVNULL
     try:
-        process = subprocess.Popen(command, stdin=quiet, stdout=quiet, stderr=quiet, start_new_session=True)
+        process = Group(command, stdin=quiet, stdout=quiet, stderr=quiet)
     except OSError as error:
-        return f"{command[0]} cannot start: {error.strerror}"
+        return f"{command[0]} cannot start: {error.strerror or error}"
     try:
         return "" if process.wait(timeout_s) else "its owner uses it"
     except subprocess.TimeoutExpired:
-        os.killpg(process.pid, signal.SIGKILL)
+        process.end_now()
         process.wait()
         return f"{command[0]} did not answer within {timeout_s:g} s"

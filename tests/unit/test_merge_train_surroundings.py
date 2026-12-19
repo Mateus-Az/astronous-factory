@@ -6,6 +6,8 @@ import itertools
 import json
 import os
 import subprocess
+import sys
+import threading
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -15,6 +17,7 @@ from typing import Any
 from unittest import mock
 
 from astronous.common.errors import ConfigError
+from astronous.common.files import write_json
 from astronous.quality.merge_train import Candidate, MergeTrain, cli
 from astronous.quality.merge_train.git import Repository
 from astronous.quality.merge_train.model import Batch, BatchState, EjectionKind, Track
@@ -23,8 +26,7 @@ from astronous.quality.merge_train.settings import parse_settings
 from astronous.quality.merge_train.store import Store
 from astronous.quality.merge_train.train import ExitCode
 from tests.unit import test_merge_train as shared
-
-NOT_UTF8 = os.fsdecode(b"caf\xe9.txt")
+from tests.unit.programs_world import NOT_UTF8
 
 
 class ShopTest(unittest.TestCase):
@@ -82,11 +84,11 @@ class LaneTest(ShopTest):
         programs, trace = self.shop.root / "programs", self.shop.root / "ran"
         programs.mkdir()
         for name in ("post-checkout", "watch"):
-            (programs / name).write_text(f"#!/bin/sh\ntouch {trace}\nexit 1\n")
+            (programs / name).write_text(f"#!/bin/sh\ntouch '{trace.as_posix()}'\nexit 1\n", newline="\n")
             (programs / name).chmod(0o755)
         self.shop.deliver("a")
-        self.shop.git("config", "core.hooksPath", str(programs))
-        self.shop.git("config", "core.fsmonitor", str(programs / "watch"))
+        self.shop.git("config", "core.hooksPath", programs.as_posix())
+        self.shop.git("config", "core.fsmonitor", (programs / "watch").as_posix())
         trace.unlink(missing_ok=True)
         repository = Repository(self.shop.root / "clone", "origin", "main")
         repository.check_out(self.shop.root / "lane", "main")
@@ -118,6 +120,7 @@ class LaneTest(ShopTest):
         self.assertEqual(self.shop.git("status", "--porcelain"), "")
 
 
+@unittest.skipIf(sys.platform == "win32", "reason: Windows keeps names as text, never outside UTF-8")
 class OddNameTest(ShopTest):
     def test_conflict_in_a_file_whose_name_is_not_utf8_leaves_the_batch(self) -> None:
         self.shop.move_target({NOT_UTF8: "base\n"})
@@ -191,6 +194,31 @@ class RaceTest(ShopTest):
             with ThreadPoolExecutor(4) as pool:
                 plans = list(pool.map(lambda train: train.plan(), [self.shop.train() for _ in range(4)]))
             self.assertEqual({item.base for item in plans}, {self.shop.target()})
+
+    def test_batch_is_saved_and_forgotten_while_another_lane_reads_it(self) -> None:
+        store = Store(self.shop.root / "state", lambda: 0.0)
+        batch = store.save(Batch(1, Track.STANDARD, 1, BatchState.READY, "base"))
+        path = self.shop.root / "state/live/1.json"
+        for action in (lambda: store.save(batch), lambda: store.forget_live(1)):
+            with path.open() as reader:
+                closing = threading.Timer(0.2, reader.close)
+                closing.start()
+                action()
+                closing.join()
+        self.assertFalse(path.exists())
+
+    def test_file_that_is_refused_for_a_moment_is_tried_again(self) -> None:
+        store = Store(self.shop.root / "state", lambda: 0.0)
+        real, refusals = write_json, [PermissionError("in use"), PermissionError("in use")]
+
+        def busy(path: Path, value: Any) -> None:
+            if refusals:
+                raise refusals.pop()
+            real(path, value)
+
+        with mock.patch("astronous.quality.merge_train.store.write_json", busy):
+            store.save(Batch(1, Track.STANDARD, 1, BatchState.READY, "base"))
+        self.assertEqual(store.get(1).number, 1)
 
     def test_batch_closed_by_another_process_while_it_is_looked_up_is_not_corrupt(self) -> None:
         store = Store(self.shop.root / "state", lambda: 0.0)

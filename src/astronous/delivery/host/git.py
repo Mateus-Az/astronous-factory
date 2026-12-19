@@ -1,7 +1,6 @@
 """Runs the few Git commands that deliver work. Never overwrites a commit the factory did not send."""
 
 import os
-import signal
 import subprocess
 import tempfile
 from collections.abc import Collection, Mapping
@@ -9,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO
 
+from astronous.common.groups import Group
 from astronous.delivery.host.model import HostError, HostUnavailableError
 
 SECONDS_PER_COMMAND = 100.0
@@ -18,6 +18,8 @@ _BASE_COPY = "refs/astronous-host/base"
 
 _INHERITED = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY")
 """Set when the factory itself is started from a Git hook; they would point these commands at another clone."""
+_NO_QUESTIONS = {"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
+"""Neither Git nor the login window of Git for Windows may wait for an answer where nobody looks."""
 
 
 @dataclass(frozen=True)
@@ -99,19 +101,12 @@ class Remote:
     def _run(self, *arguments: str, given: str = "") -> _Done:
         command = ["git", "-C", str(self.clone), *arguments]
         inherited = {name: value for name, value in os.environ.items() if name not in _INHERITED}
-        environment = {**inherited, **self.environment, "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"}
+        environment = {**inherited, **self.environment, **_NO_QUESTIONS, "LC_ALL": "C"}
         with _file() as output, _file() as errors, _file() as source:
             source.write(given.encode())
             source.seek(0)
             try:
-                process = subprocess.Popen(
-                    command,
-                    stdin=source,
-                    stdout=output,
-                    stderr=errors,
-                    env=environment,
-                    start_new_session=True,
-                )
+                process = Group(command, stdin=source, stdout=output, stderr=errors, env=environment)
             except OSError as error:
                 raise HostError(f"cannot start git: {error}") from error
             code = _wait(process, arguments[0])
@@ -124,17 +119,17 @@ def _file() -> IO[bytes]:
 
 def _read(stream: IO[bytes]) -> str:
     stream.seek(0)
-    return stream.read(_KEPT_OUTPUT).decode(errors="replace")
+    return stream.read(_KEPT_OUTPUT).decode("utf-8", errors="replace")
 
 
-def _wait(process: "subprocess.Popen[bytes]", name: str) -> int:
+def _wait(process: Group, name: str) -> int:
     try:
         return process.wait(SECONDS_PER_COMMAND)
     except subprocess.TimeoutExpired as error:
         raise HostUnavailableError(f"git {name} took more than {SECONDS_PER_COMMAND:.0f} s") from error
     finally:
         if process.returncode is None:
-            os.killpg(process.pid, signal.SIGKILL)
+            process.end_now()
             process.wait()
 
 

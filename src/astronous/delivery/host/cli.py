@@ -69,8 +69,9 @@ def _watch(args: argparse.Namespace, settings: Settings, root: Path) -> int:
         stop.set()
         bell.set()
 
-    for name in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(name, finish)
+    for name in ("SIGINT", "SIGTERM", "SIGBREAK"):  # Windows asks a program to stop with SIGBREAK.
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), finish)
     watch(connector, settings, os.environ, stop, bell, lambda report: _show(report, args.json))
     return 0
 

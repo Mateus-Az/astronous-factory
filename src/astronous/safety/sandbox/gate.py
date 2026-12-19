@@ -12,6 +12,7 @@ from pathlib import Path
 
 from astronous.safety.sandbox.errors import SandboxError
 from astronous.safety.sandbox.hosts import is_allowed, is_literal_address, is_machine_address, parse_host
+from astronous.safety.sandbox.system import unix_socket
 
 Resolver = Callable[[str, int], list[str]]
 BLOCK = 65536
@@ -36,7 +37,7 @@ class Gate:
         self._open: set[socket.socket] = set()
         self._lock = threading.Lock()
         self._slots = threading.BoundedSemaphore(CONNECTIONS)
-        self._listener = socket.socket(socket.AF_UNIX)
+        self._listener = unix_socket()
 
     @property
     def refused(self) -> tuple[str, ...]:

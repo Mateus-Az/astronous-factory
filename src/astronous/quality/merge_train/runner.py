@@ -2,8 +2,6 @@
 
 import json
 import os
-import signal
-import subprocess
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
@@ -11,6 +9,8 @@ from enum import StrEnum
 from pathlib import Path
 from typing import IO, Any
 
+from astronous.common.groups import Group
+from astronous.common.programs import end_group, wait_for
 from astronous.quality.merge_train.environment import child_environment
 from astronous.quality.merge_train.errors import InfrastructureError
 
@@ -110,26 +110,21 @@ class CommandRunner:
 
     def _execute(self, request: bytes, output: IO[bytes], errors: IO[bytes]) -> int | None:
         """Return the exit code, or None on a timeout."""
-        try:
-            process = subprocess.Popen(
-                self._command,
-                stdin=subprocess.PIPE,
-                stdout=output,
-                stderr=errors,
-                env=child_environment(),
-                start_new_session=True,
-            )
-        except OSError as error:
-            raise InfrastructureError(f"cannot start the runner {self._command[0]}: {error}") from error
-        try:
-            process.communicate(request, timeout=self._timeout_s)
-            return process.returncode
-        except subprocess.TimeoutExpired:
-            return None
-        finally:
-            if process.poll() is None:
-                os.killpg(process.pid, signal.SIGKILL)
-                process.wait()
+        # From a file: a runner that never reads a long request would hold a pipe, and the limit, on Windows.
+        with tempfile.TemporaryFile() as given:
+            given.write(request)
+            given.seek(0)
+            try:
+                process = Group(
+                    self._command, stdin=given, stdout=output, stderr=errors, env=child_environment()
+                )
+            except OSError as error:
+                raise InfrastructureError(f"cannot start the runner {self._command[0]}: {error}") from error
+            try:
+                return wait_for(process, self._timeout_s)
+            finally:
+                if process.poll() is None:
+                    end_group(process)
 
 
 def _machine_failure(detail: str) -> RunResult:

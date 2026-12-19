@@ -20,7 +20,7 @@ def create_remote(root: Path, sample: Sample, remote: Path) -> None:
     for name, text in sample.files.items():
         path = source / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
+        path.write_text(text, encoding="utf-8", newline="\n")
     git(source, "init", "--quiet", "--initial-branch=main")
     git(source, "add", "--all")
     identity = ("-c", "user.name=Owner", "-c", "user.email=owner@example.com")
@@ -59,7 +59,7 @@ def configure(
 
 def quick_flow() -> str:
     """The packaged flow with the same short pauses, as the text of a file."""
-    text = DEFAULT_FLOW.read_text()
+    text = DEFAULT_FLOW.read_text(encoding="utf-8")
     for old, new in (("retry_first: 60s", "retry_first: 1s"), ("lease_grace: 60s", "lease_grace: 1s")):
         text = replace_once(text, old, new)
     return text
@@ -72,5 +72,6 @@ def replace_once(text: str, old: str, new: str) -> str:
 
 
 def git(folder: Path, *arguments: str) -> str:
-    done = subprocess.run(["git", "-C", str(folder), *arguments], check=True, capture_output=True, text=True)
+    command = ["git", "-C", str(folder), *arguments]
+    done = subprocess.run(command, check=True, capture_output=True, encoding="utf-8")
     return done.stdout.strip()

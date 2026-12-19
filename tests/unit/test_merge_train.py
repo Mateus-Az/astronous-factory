@@ -37,6 +37,7 @@ from astronous.quality.merge_train.runner import Scope, Status
 from astronous.quality.merge_train.settings import parse_settings
 from astronous.quality.merge_train.train import ExitCode
 from astronous.quality.merge_train.unions import NotAdditiveError, join_additions, repeated_declarations
+from tests.unit.programs_world import ends_soon
 
 IDENTITY = {
     "GIT_CONFIG_GLOBAL": "/dev/null",
@@ -265,6 +266,17 @@ class RunnerTest(unittest.TestCase):
 
     def test_timeout_stops_the_command(self) -> None:
         self.assertIn("stopped after", self.run_script("import time; time.sleep(30)", 0.2).detail)
+
+    def test_timeout_also_stops_what_the_command_started(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            note = Path(directory, "child")
+            script = (
+                "import subprocess, sys, time\n"
+                "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+                f"open({str(note)!r}, 'w').write(str(child.pid)); time.sleep(60)"
+            )
+            self.assertIn("stopped after", self.run_script(script, 2).detail)
+            self.assertTrue(ends_soon(int(note.read_text())))
 
 
 class Workshop:

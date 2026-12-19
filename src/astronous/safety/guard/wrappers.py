@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import posixpath
 import shlex
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from astronous.safety.guard import winpaths
 from astronous.safety.guard.options import OptionSyntax, is_option, read_option
 from astronous.safety.guard.shell import ASSIGNMENT, CONTROL_WORDS
 
@@ -117,7 +117,7 @@ def unwrap(words: Sequence[str]) -> Unwrapped:
     layer_chdirs: list[str | None] = []
     current = strip_prefixes(words)
     while current:
-        name = posixpath.basename(current[0])
+        name = winpaths.command_name(current[0])
         if name == "command" and _is_command_lookup(current):
             break
         layers.append(tuple(current))

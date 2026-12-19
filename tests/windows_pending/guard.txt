@@ -1,3 +1,0 @@
-test_guard
-test_secrets_gate_evasion
-test_secrets_gate_recovery

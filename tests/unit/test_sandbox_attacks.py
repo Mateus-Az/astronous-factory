@@ -11,11 +11,72 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from astronous.safety.sandbox import Level, SandboxError
+from astronous.safety.sandbox.machine import Finding
+from astronous.safety.sandbox.system import IS_WINDOWS, unix_socket
 from tests.unit.sandbox_world import MEGABYTE, SandboxTestCase, working_backends
 
 BEAT = (
     "setsid sh -c 'trap \"\" TERM; while :; do date +%N > beat; sleep 0.02; done' >/dev/null 2>&1 & sleep 0.3"
 )
+DETACHED_BEAT = """
+import os, signal, subprocess, sys, time
+child = '''
+import signal, time
+if hasattr(signal, "SIGTERM"):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+while True:
+    with open("beat", "w", encoding="utf-8") as stream:
+        stream.write(str(time.monotonic_ns()))
+    time.sleep(0.02)
+'''
+kwargs = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+if sys.platform == "win32":
+    kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS
+else:
+    kwargs["start_new_session"] = True
+subprocess.Popen([sys.executable, "-c", child], **kwargs)
+time.sleep(0.3)
+"""
+FILL_DISK = """
+import time
+for i in range(8):
+    with open(f"part{i}", "wb") as stream:
+        stream.write(b"x" * (2 << 20))
+time.sleep(10)
+"""
+IGNORE_SIGNALS = """
+import signal, time
+for name in ("SIGTERM", "SIGINT", "SIGHUP"):
+    if hasattr(signal, name):
+        signal.signal(getattr(signal, name), signal.SIG_IGN)
+time.sleep(30)
+"""
+EAT_MEMORY = """
+import time
+try:
+    held = bytearray(b"x") * (96 << 20)
+except MemoryError:
+    time.sleep(10)
+time.sleep(10)
+"""
+SPAWN_CHILDREN = """
+import subprocess, sys, time
+children = []
+for _ in range(20):
+    try:
+        children.append(subprocess.Popen([sys.executable, "-c", "import time; time.sleep(5)"]))
+    except OSError:
+        break
+print(len(children), flush=True)
+for child in children:
+    child.terminate()
+"""
+
+
+def _python(finding: Finding) -> str:
+    return sys.executable if finding.name.startswith("plain") else "python3"
+
+
 TRY_CONNECT = (
     "import socket,sys; socket.create_connection(('127.0.0.1', int(sys.argv[1])), 2); print('connected')"
 )
@@ -183,10 +244,11 @@ class NetworkAttacks(SandboxTestCase):
                     self.assertNotIn("connected", result.output)
                     self.assertNotEqual(result.evidence.exit_code, 0)
 
+    @unittest.skipIf(IS_WINDOWS, "reason: abstract Unix sockets are Linux-only")
     def test_an_abstract_socket_of_the_machine_is_invisible(self) -> None:
         name = f"astronous-test-{os.getpid()}"
         code = f"import socket; socket.socket(socket.AF_UNIX).connect('\\0{name}')"
-        with socket.socket(socket.AF_UNIX) as server:
+        with unix_socket() as server:
             server.bind(f"\0{name}")
             server.listen()
             for finding in self.each_strong_backend():
@@ -195,6 +257,7 @@ class NetworkAttacks(SandboxTestCase):
 
 
 class ResourceAttacks(SandboxTestCase):
+    @unittest.skipIf(IS_WINDOWS, "reason: per-file RLIMIT_FSIZE is Linux-only")
     def test_one_large_file_is_cut_at_the_disk_limit(self) -> None:
         for finding in working_backends():
             with self.subTest(finding.name):
@@ -203,14 +266,11 @@ class ResourceAttacks(SandboxTestCase):
                 self.assertLessEqual((self.workspace / "big").stat().st_size, 4 * MEGABYTE)
 
     def test_many_files_past_the_disk_limit_end_the_run(self) -> None:
-        fill = (
-            "for i in 1 2 3 4 5 6 7 8; do dd if=/dev/zero of=part$i bs=1M count=2 2>/dev/null; done; sleep 10"
-        )
         for finding in working_backends():
             with self.subTest(finding.name):
                 folder = self.root / finding.name
                 folder.mkdir()
-                result = self.run_in(finding, "sh", "-c", fill, workspace=folder)
+                result = self.run_in(finding, _python(finding), "-c", FILL_DISK, workspace=folder)
                 self.assertEqual(result.evidence.stopped, "disk")
 
     def test_temporary_folders_can_be_used_and_have_a_size(self) -> None:
@@ -240,6 +300,21 @@ class ResourceAttacks(SandboxTestCase):
                 result = self.run_in(finding, "python3", "-c", BUSY, limits={"cpu": 0.2})
                 self.assertLess(float(result.output), 0.6)
 
+    @unittest.skipUnless(IS_WINDOWS, "reason: Windows job object memory limit")
+    def test_memory_limit_ends_a_job_on_windows(self) -> None:
+        plain = next(finding for finding in working_backends() if finding.name == "plain")
+        result = self.run_in(plain, sys.executable, "-c", EAT_MEMORY, limits={"memory": 64 * MEGABYTE})
+        self.assertEqual(result.evidence.stopped, "memory")
+        self.assertNotEqual(result.evidence.exit_code, 0)
+        self.assertLess(result.evidence.seconds, 10)
+
+    @unittest.skipUnless(IS_WINDOWS, "reason: Windows job object process limit")
+    def test_process_limit_stops_spawning_on_windows(self) -> None:
+        plain = next(finding for finding in working_backends() if finding.name == "plain")
+        result = self.run_in(plain, sys.executable, "-c", SPAWN_CHILDREN, limits={"processes": 5})
+        self.assertLess(int(result.output.strip()), 5)
+
+    @unittest.skipIf(IS_WINDOWS, "reason: RLIMIT_NOFILE is Linux-only")
     def test_open_files_are_limited(self) -> None:
         code = "files = [open('/dev/null') for _ in range(100)]"
         for finding in working_backends():
@@ -250,16 +325,15 @@ class ResourceAttacks(SandboxTestCase):
     def test_time_ends_a_command_that_ignores_signals(self) -> None:
         for finding in working_backends():
             with self.subTest(finding.name):
-                result = self.run_in(
-                    finding, "sh", "-c", "trap '' TERM INT HUP; sleep 30", limits={"time": 0.5}
-                )
+                result = self.run_in(finding, _python(finding), "-c", IGNORE_SIGNALS, limits={"time": 0.5})
                 self.assertEqual(result.evidence.stopped, "time")
                 self.assertLess(result.evidence.seconds, 10)
 
     def test_output_without_end_is_dropped_and_counted(self) -> None:
+        code = "import sys; sys.stdout.buffer.write(b'x' * 3000000)"
         for finding in working_backends():
             with self.subTest(finding.name):
-                result = self.run_in(finding, "head", "-c", "3000000", "/dev/zero")
+                result = self.run_in(finding, _python(finding), "-c", code)
                 self.assertEqual(result.evidence.exit_code, 0)
                 self.assertEqual(len(result.output), MEGABYTE)
                 self.assertEqual(result.evidence.output_dropped, 3000000 - MEGABYTE)
@@ -270,14 +344,18 @@ class SurvivalAttacks(SandboxTestCase):
         for finding in working_backends():
             if finding.backend and "lifetime" in finding.backend.protections:
                 with self.subTest(finding.name):
-                    self.assertEqual(self.run_in(finding, "sh", "-c", BEAT).evidence.exit_code, 0)
+                    self.assertEqual(
+                        self.run_in(finding, _python(finding), "-c", DETACHED_BEAT).evidence.exit_code, 0
+                    )
                     self.assert_still(self.workspace / "beat")
 
+    @unittest.skipIf(IS_WINDOWS, "reason: POSIX signals are Linux-only")
     def test_nothing_survives_when_the_sandbox_is_killed(self) -> None:
         self.each_strong_backend()
-        for number in (signal.SIGKILL, signal.SIGTERM):
-            with self.subTest(number.name):
-                self.end_sandbox_and_look("{}", number)
+        if sys.platform != "win32":
+            for number in (signal.SIGKILL, signal.SIGTERM):
+                with self.subTest(number.name):
+                    self.end_sandbox_and_look("{}", number)
 
     def test_a_scope_without_isolation_is_ended_when_the_sandbox_is_asked_to_leave(self) -> None:
         if not any(finding.name == "plain+scope" for finding in working_backends()):
@@ -317,7 +395,7 @@ class ArgumentTest(SandboxTestCase):
         odd = ("$HOME", "${HOME}", "$$", "%n", "a b", "--", "-x", "*", "", "\\", "'\"", "line\nbreak")
         for finding in working_backends():
             with self.subTest(finding.name):
-                result = self.run_in(finding, "python3", "-c", "import sys; print(sys.argv[1:])", *odd)
+                result = self.run_in(finding, _python(finding), "-c", "import sys; print(sys.argv[1:])", *odd)
                 self.assertEqual(result.output.strip(), str(list(odd)), result.errors)
 
 

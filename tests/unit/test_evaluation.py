@@ -3,6 +3,7 @@
 import json
 import os
 import random
+import sys
 import tempfile
 import threading
 import time
@@ -31,6 +32,8 @@ from astronous.quality.evaluation.statistics import (
 )
 from astronous.quality.evaluation.trees import Tree, changed_paths, fingerprints, matches_any
 from astronous.quality.evaluation.trial import Bench, run_trial
+from astronous.quality.programs import visible_variables
+from tests.unit.programs_world import EXISTS, FAILS, NOTHING, ends_soon, python
 
 RULES = Rules(error_rate=0.05, smallest_difference=0.1)
 CASE = {
@@ -38,7 +41,7 @@ CASE = {
     "request": "Add b.txt.",
     "files": {"a.txt": "a\n"},
     "checks": [
-        {"name": "exists", "command": ["test", "-f", "b.txt"]},
+        {"name": "exists", "command": EXISTS},
         {"name": "scope", "changed_within": ["b.txt"]},
     ],
 }
@@ -109,7 +112,7 @@ class CaseFileTest(FolderTest):
             load_case(write_case(self.root / str(len(list(self.root.iterdir()))), **changes))
 
     def test_broken_cases_are_refused_with_the_place(self) -> None:
-        check = {"name": "x", "command": ["true"]}
+        check = {"name": "x", "command": NOTHING}
         self.refuse("unknown key 'typo'", typo=1)
         self.refuse("request: must be a text", request=" ")
         self.refuse("checks: must be a list", checks=[])
@@ -147,7 +150,7 @@ class CaseFileTest(FolderTest):
                 {"request": "Add b."},
                 {"files": {"a.txt": "b\n"}},
                 {"check_files": {"c.txt": ""}},
-                {"setup": [["true"]]},
+                {"setup": [NOTHING]},
                 {"checks": CASE["checks"][:1]},
             )
         ):
@@ -182,14 +185,16 @@ class ProofTest(FolderTest):
 
 
 class TrialTest(FolderTest):
-    def trial(self, script: str, timeout_s: float = 20, **changes: Any) -> RunResult:
+    def trial(self, code: str, timeout_s: float = 20, **changes: Any) -> RunResult:
         case = load_case(write_case(self.root / str(len(list(self.root.iterdir()))), **changes))
-        agent = CommandAgent(("sh", "-c", script), pass_environment=("PATH",), timeout_s=timeout_s)
+        agent = CommandAgent(tuple(python(code)), pass_environment=("PATH",), timeout_s=timeout_s)
         return run_trial(self.bench, agent, case, 1, "run")
 
     def test_agent_gets_request_and_instructions_in_a_clean_repository(self) -> None:
         result = self.trial(
-            'cat > b.txt; git status --porcelain; echo \'{"decision": "done", "text": "ok", "cost": 0.2}\''
+            "import subprocess, sys; open('b.txt', 'w').write(sys.stdin.read())\n"
+            "print(subprocess.run(['git', 'status', '--porcelain'], capture_output=True, text=True).stdout)\n"
+            """print('{"decision": "done", "text": "ok", "cost": 0.2}')"""
         )
         self.assertTrue(result.passed(count_judge=False), result)
         self.assertIn("+Add b.txt.", result.changes)
@@ -199,34 +204,45 @@ class TrialTest(FolderTest):
 
     def test_check_files_are_hidden_from_the_agent_and_replace_what_it_wrote(self) -> None:
         result = self.trial(
-            "ls checks && exit 1; mkdir checks; echo 'exit 0' > checks/c.sh; touch b.txt",
-            check_files={"checks/c.sh": "exit 1"},
-            checks=[{"name": "hidden", "command": ["sh", "checks/c.sh"]}],
+            "import os; os.mkdir('checks'); open('checks/c.py', 'w').close(); open('b.txt', 'w').close()",
+            check_files={"checks/c.py": "raise SystemExit(1)"},
+            checks=[{"name": "hidden", "command": [sys.executable, "checks/c.py"]}],
         )
         self.assertEqual((result.ending, result.checks[0].passed), ("finished", False))
 
     def test_a_link_left_by_the_agent_cannot_move_check_files_outside(self) -> None:
         outside = self.root / "outside"
         outside.mkdir()
-        self.trial(f"ln -s {outside} checks", check_files={"checks/c.sh": "exit 1"})
+        self.trial(
+            f"import os; os.symlink({str(outside)!r}, 'checks', True)", check_files={"checks/c.sh": "exit 1"}
+        )
         self.assertEqual(list(outside.iterdir()), [])
 
     def test_committed_work_still_counts_as_changed(self) -> None:
-        result = self.trial("echo x > a.txt; git add -A; git -c user.name=a -c user.email=a commit -qm x")
+        result = self.trial(
+            "import os; open('a.txt', 'w').write('x')\n"
+            "raise SystemExit(os.system('git add -A && git -c user.name=a -c user.email=a commit -qm x'))"
+        )
         self.assertEqual(result.changed, ("a.txt",))
 
     def test_timeout_and_crash_fail_the_run_and_unknown_cost_is_charged(self) -> None:
         started = time.monotonic()
-        late = self.trial("sleep 30 & sleep 30", timeout_s=0.2)
+        late = self.trial(
+            "import subprocess, sys, time\n"
+            "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)']); time.sleep(30)",
+            timeout_s=0.2,
+        )
         self.assertLess(time.monotonic() - started, 10)
         self.assertEqual((late.ending, late.cost, late.cost_reported), ("timed_out", 0.5, False))
-        crashed = self.trial("touch b.txt; echo broken >&2; exit 3")
+        crashed = self.trial(
+            "import sys; open('b.txt', 'w').close(); print('broken', file=sys.stderr); sys.exit(3)"
+        )
         self.assertEqual((crashed.ending, crashed.passed(count_judge=False)), ("crashed", False))
         self.assertIn("exit 3: broken", crashed.detail)
 
     def test_broken_setup_is_the_fault_of_the_case(self) -> None:
-        with self.assertRaisesRegex(ConfigError, "setup 'false' failed"):
-            self.trial("true", setup=[["false"]])
+        with self.assertRaisesRegex(ConfigError, "setup .* failed"):
+            self.trial("", setup=[FAILS])
         self.assertEqual(list(self.bench.work_folder.iterdir()), [])
 
     def test_a_judge_without_an_answer_does_not_count_the_run(self) -> None:
@@ -238,23 +254,41 @@ class TrialTest(FolderTest):
 
         self.bench = replace(self.bench, judge=Silent())
         checks = [*CASE["checks"], {"name": "clear", "judge": "Is it clear?"}]
-        self.assertEqual(self.trial("touch b.txt", checks=checks).ending, "unavailable")
+        self.assertEqual(self.trial("open('b.txt', 'w').close()", checks=checks).ending, "unavailable")
 
 
 class ProcessTest(FolderTest):
     def program(self, *argv: str, **changes: Any) -> process.Finished:
-        return process.run(process.Program(argv, self.root, {"PATH": "/usr/bin:/bin"}, 20, **changes))
+        return process.run(process.Program(argv, self.root, visible_variables((), os.environ), 20, **changes))
 
     def test_endless_output_is_stopped(self) -> None:
-        self.assertIn("wrote more than", self.program("yes").limit)
+        endless = "import os\nwhile True:\n    os.write(1, b'y' * 65536)"
+        self.assertIn("wrote more than", self.program(*python(endless)).limit)
+
+    def test_a_program_past_a_limit_is_ended_with_its_children(self) -> None:
+        family = "import subprocess, sys; child = subprocess.Popen([sys.executable, '-c', sys.argv[1]])\n"
+        told = "open('child', 'w').write(str(child.pid))\n"
+        endings = {
+            "took longer": "import time; time.sleep(60)",
+            "wrote more than": "import os\nwhile True:\n    os.write(1, b'y' * 65536)",
+        }
+        for limit, ending in endings.items():
+            with self.subTest(limit):
+                command = (*python(family + told + ending), "import time; time.sleep(60)")
+                timeout_s = 2 if limit == "took longer" else 60
+                ended = process.run(
+                    process.Program(command, self.root, visible_variables((), os.environ), timeout_s)
+                )
+                self.assertIn(limit, ended.limit)
+                self.assertIsNone(ended.returncode)
+                self.assertTrue(ends_soon(int((self.root / "child").read_text())))
 
     def test_a_child_left_behind_is_killed(self) -> None:
-        pid = int(self.program("sh", "-c", "sleep 60 & echo $!").output)
-        deadline = time.monotonic() + 10
-        with self.assertRaises(ProcessLookupError):
-            while time.monotonic() < deadline:  # The system may take a moment to forget a dead process.
-                os.kill(pid, 0)
-                time.sleep(0.01)
+        leave = (
+            "import subprocess, sys\n"
+            "print(subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']).pid)"
+        )
+        self.assertTrue(ends_soon(int(self.program(*python(leave)).output)))
 
     def test_missing_program_is_a_clear_error(self) -> None:
         with self.assertRaisesRegex(AdapterError, "cannot start 'no-such-agent'"):
@@ -264,7 +298,7 @@ class ProcessTest(FolderTest):
         stop = threading.Event()
         stop.set()
         with self.assertRaises(process.Stopped):
-            self.program("sleep", "20", stop=stop)
+            self.program(*python("import time; time.sleep(20)"), stop=stop)
 
 
 class AnswerTest(unittest.TestCase):
@@ -321,7 +355,8 @@ class TreeTest(FolderTest):
         (self.root / "b").unlink()
         (self.root / "c").unlink()
         (self.root / "c").symlink_to("a")
-        self.assertEqual(changed_paths(before, fingerprints(self.root)), ("a", "b", "c"))
+        changed = ("b", "c") if sys.platform == "win32" else ("a", "b", "c")  # Windows keeps no such mode.
+        self.assertEqual(changed_paths(before, fingerprints(self.root)), changed)
 
 
 class StatisticsTest(unittest.TestCase):

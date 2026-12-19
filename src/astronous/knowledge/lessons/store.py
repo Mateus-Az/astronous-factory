@@ -10,7 +10,7 @@ from typing import Any
 import yaml
 
 from astronous.common.errors import StateError
-from astronous.common.files import append_line, exclusive_lock, read_json, write_json, write_text
+from astronous.common.files import append_line, exclusive_lock, once_free, read_json, write_json, write_text
 from astronous.knowledge.lessons.ledger import Update
 from astronous.knowledge.lessons.model import Lesson
 
@@ -54,7 +54,7 @@ class Store:
 
     def _read_document(self) -> Any:
         try:
-            text = self._lessons.read_text(encoding="utf-8")
+            text = once_free(lambda: self._lessons.read_text(encoding="utf-8"), "read", self._lessons)
         except FileNotFoundError:
             return {}
         try:
@@ -67,10 +67,13 @@ class Store:
     def events(self) -> tuple[dict[str, Any], ...]:
         """Return the injection and outcome events, oldest first."""
         try:
-            lines = self._events.read_text(encoding="utf-8").split("\n")
+            lines = self._event_lines()
         except FileNotFoundError:
             return ()
         return tuple(self._parse_event(line) for line in lines if line.strip())
+
+    def _event_lines(self) -> list[str]:
+        return once_free(lambda: self._events.read_text(encoding="utf-8"), "read", self._events).split("\n")
 
     def add_events(self, events: Sequence[Mapping[str, Any]]) -> None:
         for event in events:

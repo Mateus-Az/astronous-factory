@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from astronous.common.errors import ConfigError
+from astronous.common.paths import may_leave
 from astronous.config.model import (
     HOLD_ALL,
     Account,
@@ -27,6 +28,14 @@ BUILT_IN_ADAPTER = "command"
 _SANDBOX_LEVELS = tuple(level.label for level in Level)
 
 Names = Iterable[str]
+
+
+def calling_address(host: str) -> str:
+    """Return the address under which a program of this computer reaches a server that listens on `host`.
+
+    `localhost` is first tried as an IPv6 address, where nobody listens, and Windows takes two seconds to give up.
+    """
+    return LOOPBACK[0] if host in (ANY_ADDRESS, *LOOPBACK) else host
 
 
 def parse_factory(section: Reader, folder: Path) -> Factory:
@@ -191,7 +200,7 @@ def _parse_gate(name: str, entry: Reader) -> Gate:
         entry.refuse(
             "unavailable", "is required with `pool`, or a machine that is away would count as broken code"
         )
-    if gate.ran.startswith("/") or ".." in gate.ran.split("/"):
+    if may_leave(gate.ran):
         entry.refuse("ran", "must be a path inside the project")
     entry.check_placeholders("files", gate.files, ("variant",))
     if len(gate.variants) > 1 and gate.files and "{variant}" not in gate.files:
@@ -261,7 +270,11 @@ def _parse_workspace(name: str, entry: Reader) -> Mapping[str, Any] | None:
     for key in ("repository", "base"):
         if key in settings:
             entry.refuse("workspace", f"`{key}` is already a key of the project")
-    _judge(entry, "workspace", lambda: parse_project(name, {**settings, "repository": "/", "base": "main"}))
+    _judge(
+        entry,
+        "workspace",
+        lambda: parse_project(name, {**settings, "repository": str(Path("/").resolve()), "base": "main"}),
+    )
     return settings
 
 

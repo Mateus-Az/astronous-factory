@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, BinaryIO
 
+from astronous.common.groups import Group
 from astronous.common.paths import home as factory_home
 from astronous.safety.sandbox.config import Config
 from astronous.safety.sandbox.disk import DiskWatch
@@ -30,7 +31,8 @@ from astronous.safety.sandbox.model import (
     Task,
     level_of,
 )
-from astronous.safety.sandbox.supervise import Finished, end_group, supervise
+from astronous.safety.sandbox.supervise import Finished, supervise
+from astronous.safety.sandbox.system import JobWatch, base_environment, end_group, unavailable_hint
 
 
 @dataclass(frozen=True)
@@ -76,7 +78,7 @@ class Sandbox:
             best = level_of(self._chosen.protections).label if self._chosen else "none"
             raise UnavailableError(
                 f"level {required.label} is required and this machine offers {best}; "
-                f"install bubblewrap or lower `minimum` ({'; '.join(problems) or 'no other backend is allowed'})"
+                f"{unavailable_hint()} ({'; '.join(problems) or 'no other backend is allowed'})"
             )
         return self._chosen
 
@@ -131,36 +133,47 @@ class Sandbox:
     def _execute(self, backend: Backend, plan: Plan, streams: Streams) -> tuple[Finished, int]:
         disk = DiskWatch((mount.source for mount in plan.mounts if mount.writable), plan.limits, self._clock)
         launch = backend.launch(plan)
-        process = None
+        process: Group | None = None
+        job: JobWatch | None = None
         stopped = None
         try:
-            process = _start(launch.argv, launch.environment, plan.workspace, streams.source)
+            try:
+                process = _start(launch.argv, launch.environment, plan.workspace, streams.source)
+            except OSError as error:
+                if launch.argv == plan.command:
+                    streams.errors.write(
+                        f"sandbox: cannot start {plan.command[0]}: {error.strerror or error}\n".encode()
+                    )
+                    streams.errors.flush()
+                    return Finished(None, 0), 127
+                raise SandboxError(f"cannot start the command: {error}") from error
+            except ValueError as error:
+                raise SandboxError(f"cannot start the command: {error}") from error
+            job = JobWatch(process, launch.job_limits)
             assert process.stdout and process.stderr
             pipes = {process.stdout: streams.output, process.stderr: streams.errors}
             with process.stdout, process.stderr:
-                finished = supervise(process, pipes, plan.limits, disk, self._clock)
+                finished = supervise(process, pipes, plan.limits, disk, self._clock, job)
         finally:
             if process:
                 end_group(process)
+            if job:
+                job.close()
             stopped = backend.end(plan)
         return Finished(finished.stopped or stopped, finished.output_dropped), process.returncode
 
 
 def _start(
     argv: tuple[str, ...], environment: Mapping[str, str], folder: Path, source: int | IO[bytes]
-) -> subprocess.Popen[bytes]:
-    try:
-        return subprocess.Popen(
-            argv,
-            env=environment,
-            cwd=folder,
-            stdin=source,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            start_new_session=True,
-        )
-    except (OSError, ValueError) as error:
-        raise SandboxError(f"cannot start the command: {error}") from error
+) -> Group:
+    return Group(
+        argv,
+        env=base_environment(environment),
+        cwd=folder,
+        stdin=source,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
 
 
 @dataclass(frozen=True)

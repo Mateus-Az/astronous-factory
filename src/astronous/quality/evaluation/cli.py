@@ -3,7 +3,6 @@
 import argparse
 import json
 import os
-import shlex
 import signal
 import sys
 import tempfile
@@ -15,6 +14,7 @@ from types import FrameType
 from typing import Any, NoReturn
 
 from astronous.common import files
+from astronous.common.commands import split_command
 from astronous.common.errors import AstronousError, ConfigError
 from astronous.quality.evaluation import service
 from astronous.quality.evaluation.cases import BUILT_IN_NAME, load_cases
@@ -24,6 +24,7 @@ from astronous.quality.evaluation.record import PastRequest, record
 from astronous.quality.evaluation.report import render
 from astronous.quality.evaluation.settings import load_settings
 from astronous.quality.evaluation.trial import Bench
+from astronous.quality.programs import STOP_SIGNALS
 
 EXIT_OK, EXIT_WORSE, EXIT_USAGE, EXIT_NOT_ENOUGH, EXIT_INTERRUPTED = 0, 1, 2, 3, 130
 STARTER = Path(__file__).with_name("starter.yaml")
@@ -38,7 +39,8 @@ def main(argv: Sequence[str] | None = None, environ: Mapping[str, str] = os.envi
     """
     args = _parser().parse_args(argv)
     if threading.current_thread() is threading.main_thread():
-        signal.signal(signal.SIGTERM, _interrupt)
+        for number in STOP_SIGNALS:
+            signal.signal(number, _interrupt)
     try:
         return int(args.handler(args, environ))
     except AstronousError as error:
@@ -126,7 +128,7 @@ def _compare(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
 def _record(args: argparse.Namespace, _environ: Mapping[str, str]) -> int:
     try:
         request = args.request_file.read_text(encoding="utf-8")
-        check, setup = shlex.split(args.check), [shlex.split(command) for command in args.setup]
+        check, setup = split_command(args.check), [split_command(command) for command in args.setup]
     except (OSError, ValueError) as error:
         raise ConfigError(f"cannot read the request or a command: {error}") from error
     if not check or not all(setup):

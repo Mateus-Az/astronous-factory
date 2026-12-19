@@ -4,7 +4,6 @@ import contextlib
 import io
 import json
 import os
-import signal
 import subprocess
 import sys
 import tempfile
@@ -27,15 +26,18 @@ from astronous.quality.evaluation.settings import Settings, load_settings
 from astronous.quality.evaluation.store import Ledger, Store
 from astronous.quality.evaluation.trees import Tree
 from astronous.quality.evaluation.trial import Bench
+from tests.support.guide import run_shell
+from tests.unit.programs_world import EXISTS, FAILS, STOPPABLE, ask_to_stop, ends_soon, python
 
 ROOT = Path(__file__).resolve().parents[2]
 PYTHONPATH = os.pathsep.join([str(ROOT / "src"), os.environ.get("PYTHONPATH", "")])
 CASE = {
     "summary": "Adds a file.",
     "request": "Add b.txt.",
-    "checks": [{"name": "exists", "command": ["test", "-f", "b.txt"]}],
+    "checks": [{"name": "exists", "command": EXISTS}],
 }
-ANSWER = """echo '{"decision": "done", "text": "ok", "cost": 0.1}'"""
+ANSWER = """print('{"decision": "done", "text": "ok", "cost": 0.1}')"""
+TOUCH = "open('b.txt', 'w').close()"
 
 
 class CampaignTest(unittest.TestCase):
@@ -56,17 +58,22 @@ class CampaignTest(unittest.TestCase):
             "cases": ["cases"],
             "repetitions": 3,
             "parallel": 2,
-            "baseline": self.side("true"),
-            "candidate": self.side("touch b.txt"),
+            "baseline": self.side(),
+            "candidate": self.side(TOUCH),
         }
         path = self.root / "small.yaml"
         path.write_text(yaml.safe_dump(content | changes))
         return path
 
-    def side(self, script: str, **changes: Any) -> dict[str, Any]:
-        """A fake agent that also counts how many times it really ran."""
-        script = f"echo x >> {self.root}/started; {script}; {ANSWER}"
-        return {"command": ["sh", "-c", script], "pass_environment": ["PATH"], **changes}
+    def side(self, code: str = "", **changes: Any) -> dict[str, Any]:
+        """A fake agent that also leaves one file, named by its process, each time it really runs."""
+        code = f"import os, time, uuid\n{self.leave('started')}\n{code}\n{ANSWER}"
+        return {"command": python(code), "pass_environment": ["PATH"], **changes}
+
+    def leave(self, folder: str) -> str:
+        """Code that leaves a file: many programs at once lose lines of one shared file on Windows."""
+        (self.root / folder).mkdir(exist_ok=True)
+        return f"open(os.path.join({str(self.root / folder)!r}, f'{{os.getpid()}}-{{uuid.uuid4()}}'), 'x').close()"
 
     def settings(self, **changes: Any) -> Settings:
         return load_settings(self.write(**changes), {}, self.environ)
@@ -75,8 +82,7 @@ class CampaignTest(unittest.TestCase):
         return service.run(self.settings(**changes), lambda line: None)
 
     def started(self) -> int:
-        path = self.root / "started"
-        return len(path.read_text().splitlines()) if path.exists() else 0
+        return len(list((self.root / "started").iterdir()))
 
 
 class ResumeTest(CampaignTest):
@@ -90,7 +96,7 @@ class ResumeTest(CampaignTest):
 
     def test_another_configuration_or_case_runs_again_and_keeps_the_rest(self) -> None:
         self.run_quietly()
-        self.run_quietly(candidate=self.side("touch b.txt c.txt"))
+        self.run_quietly(candidate=self.side(TOUCH + "; open('c.txt', 'w').close()"))
         self.assertEqual(self.started(), 9)
         (self.root / "cases" / "case-a" / "case.yaml").write_text(
             yaml.safe_dump({**CASE, "request": "Add b.txt now."})
@@ -108,7 +114,7 @@ class ResumeTest(CampaignTest):
         service.run(settings, lambda line: None)
         fingerprint = settings.campaign.candidate.fingerprint[:16]
         described = json.loads((self.store.folder / "configurations" / f"{fingerprint}.json").read_text())
-        self.assertIn("touch b.txt", described["command"][2])
+        self.assertIn(TOUCH, described["command"][2])
         self.assertEqual(len(list((self.store.folder / "runs" / fingerprint).rglob("*.json"))), 3)
 
     def test_a_corrupt_result_is_reported_and_not_read_as_missing(self) -> None:
@@ -160,7 +166,7 @@ class CostTest(CampaignTest):
         self.assertAlmostEqual(ledger.spent(), 0.8)
 
     def test_unavailable_agent_stops_the_campaign_and_counts_nothing(self) -> None:
-        side = self.side("exit 75", unavailable_exit=[75])
+        side = self.side("raise SystemExit(75)", unavailable_exit=[75])
         answer = self.run_quietly(candidate=side, baseline=side | {"timeout": "9m"}, parallel=1)
         assert answer.outcome
         self.assertEqual((answer.outcome.end, answer.outcome.new_runs, self.started()), ("unavailable", 0, 3))
@@ -181,6 +187,7 @@ class InterruptionTest(CampaignTest):
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            **STOPPABLE,
         )
 
     def wait_for_start(self, count: int) -> None:
@@ -191,8 +198,11 @@ class InterruptionTest(CampaignTest):
 
     def test_killed_campaign_continues_from_the_finished_runs(self) -> None:
         gate = self.root / "gate"
-        script = f"if [ $(wc -l < {self.root}/started) -gt 3 ]; then while [ ! -e {gate} ]; do sleep 0.05; done; fi"
-        self.write(baseline=self.side(script), candidate=self.side(script + "; touch b.txt"), parallel=1)
+        code = (
+            f"if len(os.listdir({str(self.root / 'started')!r})) > 3:\n"
+            f"    while not os.path.exists({str(gate)!r}): time.sleep(0.05)\n"
+        )
+        self.write(baseline=self.side(code), candidate=self.side(code + TOUCH), parallel=1)
         with self.start() as process:
             self.wait_for_start(4)
             process.kill()
@@ -204,25 +214,18 @@ class InterruptionTest(CampaignTest):
         self.assertEqual(list(self.store.work_folder.iterdir()), [])
 
     def test_terminated_campaign_stops_its_agents(self) -> None:
-        pids = self.root / "pids"
-        self.write(
-            baseline=self.side(f"echo $$ >> {pids}; sleep 60"),
-            candidate=self.side(f"echo $$ >> {pids}; sleep 61"),
-        )
+        self.write(baseline=self.side("time.sleep(60)"), candidate=self.side("time.sleep(61)"))
         with self.start() as process:
             self.wait_for_start(2)
-            while not pids.exists() or len(pids.read_text().splitlines()) < 2:
-                time.sleep(0.01)
-            process.send_signal(signal.SIGTERM)
+            ask_to_stop(process)
             self.assertIn("run again to continue", process.communicate(timeout=20)[1])
             self.assertEqual(process.returncode, 130)
-        for pid in pids.read_text().split():
-            with self.assertRaises(ProcessLookupError):
-                os.kill(int(pid), 0)
+        for left in (self.root / "started").iterdir():
+            self.assertTrue(ends_soon(int(left.name.partition("-")[0])))
 
     def test_second_process_is_refused_and_wastes_nothing(self) -> None:
         gate = self.root / "gate"
-        self.write(candidate=self.side(f"while [ ! -e {gate} ]; do sleep 0.05; done; touch b.txt"))
+        self.write(candidate=self.side(f"while not os.path.exists({str(gate)!r}): time.sleep(0.05)\n{TOUCH}"))
         with self.start() as first:
             self.wait_for_start(1)
             try:
@@ -237,7 +240,7 @@ class InterruptionTest(CampaignTest):
 
 class SettingsTest(CampaignTest):
     def test_broken_campaigns_are_refused_with_the_place(self) -> None:
-        side = self.side("true")
+        side = self.side()
         for pattern, changes in (
             ("unknown key 'typo'", {"typo": 1}),
             ("repetitions: must be a whole number", {"repetitions": 0}),
@@ -249,7 +252,7 @@ class SettingsTest(CampaignTest):
             ("no run could start", {"run_cost_limit": 9.0}),
             (r"\{model\} has no value", {"candidate": {"command": ["x", "{model}"]}}),
             ("rules.md does not exist", {"candidate": {"command": ["x", "{folder}/rules.md"]}}),
-            ("version_command: failed", {"candidate": {**side, "version_command": ["false"]}}),
+            ("version_command: failed", {"candidate": {**side, "version_command": FAILS}}),
             ("unavailable_exit", {"candidate": {**side, "unavailable_exit": ["75"]}}),
             ("quote numbers", {"candidate": {**side, "settings": {"model": 4}}}),
             ("has no case.yaml", {"cases": ["nowhere"]}),
@@ -270,7 +273,7 @@ class SettingsTest(CampaignTest):
             fingerprint(settings={"model": "b"}),
             fingerprint(environment={"LEVEL": "high"}),
             fingerprint(timeout="1m"),
-            fingerprint(version_command=["echo", "2.0"]),
+            fingerprint(version_command=python("print(2.0)")),
             fingerprint(files=["cases"]),
             self.settings(candidate=side, answer_instructions="Other.").campaign.candidate.fingerprint,
         }
@@ -279,7 +282,7 @@ class SettingsTest(CampaignTest):
         self.assertEqual(len(variants - {original}), 7)
 
     def test_values_of_the_environment_are_never_written(self) -> None:
-        self.run_quietly(candidate=self.side("touch b.txt", environment={"KEY": "very-private"}))
+        self.run_quietly(candidate=self.side(TOUCH, environment={"KEY": "very-private"}))
         for path in self.store.folder.rglob("*.json*"):
             self.assertNotIn("very-private", path.read_text())
 
@@ -299,8 +302,8 @@ class JudgedCampaignTest(CampaignTest):
             "print(json.dumps({'passed': '+full' in q['changes'], 'cost': 0.01}))"
         )
         changes = {
-            "baseline": self.side("touch b.txt"),
-            "candidate": self.side("echo full > b.txt"),
+            "baseline": self.side(TOUCH),
+            "candidate": self.side("open('b.txt', 'w').write('full')"),
             "judge": {"command": ["{python}", "-c", script]},
             "repetitions": 10,
         }
@@ -416,24 +419,23 @@ class LoadTest(CampaignTest):
         self.assertEqual((outcome.end, outcome.new_runs), ("complete", 2000))
         self.assertAlmostEqual(outcome.spent, 2.0)
         self.assertLessEqual(peak, 64)
-        self.assertLess(time.monotonic() - started, 60)
+        # Windows waits for the disk on each of the 6,000 safe writes, and the runner took 63 s when busy.
+        self.assertLess(time.monotonic() - started, 120 if sys.platform == "win32" else 60)
         self.assertEqual(len({planned.run_id for planned in plan(campaign)}), 2000)
 
 
 class GuideTest(unittest.TestCase):
     def test_the_guide_works_as_written(self) -> None:
         """Runs the first shell block of the page, line by line, and compares each exit code it promises."""
-        page = (ROOT / "docs" / "modules" / "evaluation.md").read_text()
+        page = (ROOT / "docs" / "modules" / "evaluation.md").read_text(encoding="utf-8")
         block = page.split("```sh\n", 1)[1].split("```", 1)[0]
         commands = [line for line in block.splitlines() if line.strip()]
         self.assertGreaterEqual(len(commands), 4)
         with tempfile.TemporaryDirectory() as folder:
             environ = {**os.environ, "ASTRONOUS_HOME": f"{folder}/home", "PYTHONPATH": PYTHONPATH}
-            environ["PATH"] = f"{Path(sys.executable).parent}:{environ['PATH']}"
+            environ["PATH"] = f"{Path(sys.executable).parent}{os.pathsep}{environ['PATH']}"
             for command in commands:
-                done = subprocess.run(
-                    ["sh", "-c", command], cwd=folder, env=environ, capture_output=True, text=True, timeout=60
-                )
+                done = run_shell(command, Path(folder), environ)
                 self.assertEqual(done.returncode, 0, f"{command}\n{done.stdout}{done.stderr}")
             self.assertIn("BETTER", done.stdout)
 

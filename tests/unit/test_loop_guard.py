@@ -110,6 +110,15 @@ class SameCallTest(GuardTestCase):
         self.assertEqual(self.check().action, Action.FOLLOW)
         self.assertEqual(self.precheck().action, Action.FOLLOW)
 
+    def test_an_edit_in_powershell_counts_as_an_edit(self) -> None:
+        for number in range(4):
+            self.step(result="12 passed")
+            change = {"command": f"Set-Content price.py 'a = {number}'"}
+            self.guard.record(replace(self.event(result="ok"), tool="powershell", arguments=change))
+            self.now += 10
+        self.step(result="12 passed")
+        self.assertEqual(self.check().action, Action.FOLLOW)
+
     def test_the_same_sequence_without_edits_is_a_loop(self) -> None:
         for _ in range(4):
             self.step(result="12 passed")

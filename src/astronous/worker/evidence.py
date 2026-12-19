@@ -56,7 +56,12 @@ def _matches(request: Request, variant: str) -> Iterator[Path]:
     tree = request.tree.resolve()
     oldest = request.newer_than.stat().st_mtime_ns
     pattern = request.pattern.replace(_VARIANT, glob.escape(variant))
-    if PurePosixPath(pattern).is_absolute() or ".." in PurePosixPath(pattern).parts:
+    if (
+        Path(pattern).is_absolute()
+        or PurePosixPath(pattern).is_absolute()
+        or ".." in Path(pattern).parts
+        or ".." in PurePosixPath(pattern).parts
+    ):
         raise AdapterError(f"the evidence pattern must stay inside the project: {pattern!r}")
     for match in sorted(tree.glob(pattern)):
         path = match.resolve()

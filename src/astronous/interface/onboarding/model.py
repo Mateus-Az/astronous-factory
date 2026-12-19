@@ -23,6 +23,7 @@ class Candidate:
     contains: str | None = None
     script: str | None = None
     manager: str | None = None
+    platforms: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

@@ -10,11 +10,11 @@ from pathlib import Path
 
 from astronous.common.errors import ConfigError
 from astronous.quality.evaluation import process
-from astronous.quality.evaluation.agents import Agent
+from astronous.quality.evaluation.agents import Agent, environment
 from astronous.quality.evaluation.checks import JudgeUnavailableError, Work, apply_checks, run_tool
 from astronous.quality.evaluation.judge import Judge
 from astronous.quality.evaluation.model import AgentAnswer, Case, CheckResult, Ending, RunResult, Task
-from astronous.quality.evaluation.trees import changed_paths, describe_changes, fingerprints
+from astronous.quality.evaluation.trees import changed_paths, describe_changes, discard, fingerprints
 
 SETUP_TIMEOUT_S = 600.0
 _MAX_CHANGED = 1000
@@ -57,7 +57,7 @@ def run_trial(bench: Bench, agent: Agent, case: Case, repetition: int, run_id: s
     try:
         return _run_in(folder, bench, agent, Task(case, repetition, folder, _request(bench, case)), run_id)
     finally:
-        shutil.rmtree(folder, ignore_errors=True)
+        discard(folder)
 
 
 def _run_in(folder: Path, bench: Bench, agent: Agent, task: Task, run_id: str) -> RunResult:
@@ -109,7 +109,7 @@ def _prepare(folder: Path, case: Case, bench: Bench) -> None:
 
 def _commit(folder: Path, bench: Bench) -> None:
     """Give the agent a clean repository with one commit, because most agents expect one."""
-    variables = {"PATH": os.environ.get("PATH", os.defpath), **_GIT_IDENTITY}
+    variables = {"PATH": os.defpath, **environment(("PATH",)), **_GIT_IDENTITY}
     for arguments in (
         ("init", "--quiet", "--template=", "--initial-branch=main"),
         ("add", "--all", "--force"),

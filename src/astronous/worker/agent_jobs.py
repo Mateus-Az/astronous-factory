@@ -5,16 +5,19 @@ import json
 import logging
 import os
 import re
-import shlex
-import shutil
 import subprocess
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from astronous.adapters import Assignment, Cause, InputMode, Observation, allows
+from astronous.common.commands import PERSON_VARIABLES, SYSTEM_VARIABLES, shown
 from astronous.common.errors import AdapterError, AstronousError
+from astronous.common.names import plain_names
 from astronous.common.paths import own_command
+from astronous.common.programs import run_text
+from astronous.common.trees import is_link, remove_file, remove_tree
+from astronous.execution.system import link_folder
 from astronous.knowledge.rulebook import Request, agent_command
 from astronous.quality.roles import Expectations, validate_output
 from astronous.quality.roles.request import Image
@@ -95,7 +98,7 @@ def prepare_agent(context: JobContext) -> Assignment:
     """Put the tree, the outbox and the prompt of an agent job in place, without starting anything."""
     job, tree = context.job, context.path / "tree"
     commit = job.place.start_commit
-    if tree.is_symlink():
+    if is_link(tree):
         tree.unlink()
     session = _adopt_session_tree(context, tree)
     if session:
@@ -133,14 +136,16 @@ def prepare_agent(context: JobContext) -> Assignment:
 def _copy_attachments(context: JobContext) -> tuple[Path, ...]:
     """Put the files of the request, read-only, in a folder of this job."""
     copies = []
-    for item in context.job.input.get(_ATTACHMENTS) or ():
+    attachments = context.job.input.get(_ATTACHMENTS) or ()
+    names = plain_names([PurePosixPath(str(item["name"])).name for item in attachments])
+    for item, name in zip(attachments, names, strict=True):
         sha256 = str(item["sha256"])
         content = context.tools.fetch_attachment(sha256)
         if hashlib.sha256(content).hexdigest() != sha256:
             raise AdapterError(f"the attachment {item['name']!r} arrived damaged")
-        path = context.path / _ATTACHMENTS / Path(str(item["name"])).name
+        path = context.path / _ATTACHMENTS / name
         path.parent.mkdir(exist_ok=True)
-        path.unlink(missing_ok=True)
+        remove_file(path)
         path.write_bytes(content)
         path.chmod(0o444)
         copies.append(path.resolve())
@@ -166,27 +171,24 @@ def _channels(context: JobContext, tree: Path, grants: Grants) -> Material:
 
 
 def _may_run(context: JobContext, command: tuple[str, ...]) -> bool:
-    return allows(context.settings.adapters[context.job.adapter].allowed_commands, shlex.join(command))
+    return allows(context.settings.adapters[context.job.adapter].allowed_commands, shown(command))
 
 
 def _reads_messages(context: JobContext, tree: Path, grants: Grants) -> bool:
     """Try the command of the messages where the agent will run, on an empty folder and without its variables."""
     command = message_command(context.path / OUTBOX / "no-messages")
+    minimal = {
+        name: os.environ[name] for name in (*SYSTEM_VARIABLES, *PERSON_VARIABLES) if name in os.environ
+    }
+    minimal["PATH"] = os.environ.get("PATH", os.defpath)
     try:
-        tried = subprocess.run(
-            [*_sandbox(context, replace(grants, variables=()), "sandbox-messages.json"), *command],
-            cwd=tree,
-            env={"PATH": os.environ.get("PATH", os.defpath)},
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            timeout=_TRY_S,
-            check=False,
-        )
+        inside = _sandbox(context, replace(grants, variables=()), "sandbox-messages.json")
+        tried = run_text([*inside, *command], _TRY_S, cwd=tree, env=minimal)
     except (OSError, subprocess.TimeoutExpired) as error:
         LOG.warning("agents of %s get no messages: %s", context.job.key, error)
         return False
     if tried.returncode:
-        detail = tried.stderr.decode(errors="replace").strip()[-300:]
+        detail = tried.stderr.strip()[-300:]
         LOG.warning("agents of %s get no messages: %s", context.job.key, detail)
     return not tried.returncode
 
@@ -214,7 +216,7 @@ def _with_diff(context: JobContext, material: Material) -> Material:
     repository.require([place.expected_base])
     diff = repository.diff(place.expected_base, place.start_commit)
     if diff:
-        (context.path / WHOLE_CHANGE).write_text(diff, encoding="utf-8")
+        (context.path / WHOLE_CHANGE).write_text(diff, encoding="utf-8", newline="\n")
     reviewed = str(context.job.input.get("reviewed") or "")
     if reviewed and repository.contains(place.start_commit, reviewed):
         after = repository.diff(reviewed, place.start_commit)
@@ -300,8 +302,8 @@ def _adopt_session_tree(context: JobContext, tree: Path) -> str:
     if not context.repository.is_ancestor(commit, head):
         # The request went on from other work; the old tree would bring back what was left behind.
         return ""
-    shutil.rmtree(tree, ignore_errors=True)
-    tree.symlink_to(found, target_is_directory=True)
+    remove_tree(tree)
+    link_folder(tree, found)
     return job.session
 
 

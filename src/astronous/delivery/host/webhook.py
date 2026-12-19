@@ -11,6 +11,7 @@ import time
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
+from astronous.config.platform import ALLOW_REUSE_ADDRESS
 from astronous.delivery.host.secret import Secret
 from astronous.delivery.host.settings import Webhook
 
@@ -18,11 +19,15 @@ MAX_BODY = 25 * 1024 * 1024
 SECONDS_PER_CALL = 5.0
 
 
+class _Server(HTTPServer):
+    allow_reuse_address = ALLOW_REUSE_ADDRESS
+
+
 class Doorbell:
     """Calls are answered one at a time: a slow caller can delay the bell, and polling goes on without it."""
 
     def __init__(self, settings: Webhook, secret: Secret, ring: Callable[[], None]) -> None:
-        self._server = HTTPServer((settings.address, settings.port), _handler(secret, ring))
+        self._server = _Server((settings.address, settings.port), _handler(secret, ring))
         self._thread = threading.Thread(target=self._server.serve_forever, kwargs={"poll_interval": 0.1})
 
     @property

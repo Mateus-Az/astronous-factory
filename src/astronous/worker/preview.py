@@ -11,6 +11,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from astronous.common.paths import spellings
 from astronous.worker.agent_jobs import prepare_agent
 from astronous.worker.context import JobContext
 from astronous.worker.copies import Copies, plain_copy
@@ -66,7 +67,14 @@ def preview_prompt(found: Mapping[str, Any], home: Path) -> str:
         if assignment.directory.is_relative_to(root.resolve()):
             would_be = real / folder.path.relative_to(root) / "tree"
             text = text.replace(assignment.directory.name, plain_copy(job.project, would_be).name)
-        return text.replace(str(root.resolve()), str(real.resolve())).replace(str(root), str(real))
+        return _moved(_moved(text, root.resolve(), real.resolve()), root, real)
+
+
+def _moved(text: str, old: Path, new: Path) -> str:
+    """Name another folder, in every way the text may spell it."""
+    for before, after in zip(spellings(str(old)), spellings(str(new)), strict=True):
+        text = text.replace(before, after)
+    return text
 
 
 def measure(prompt: str) -> dict[str, int]:
