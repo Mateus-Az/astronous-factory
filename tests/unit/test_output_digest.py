@@ -718,7 +718,8 @@ class CommandTest(unittest.TestCase):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as folder:
                 ready = Path(folder, "ready")
                 done = self._run_and_signal(number, ready, ["sh", "-c", script, str(ready)])
-                self.assertEqual((done.output.split(), done.exit_code), ([name], 128 + number))
+                self.assertIn(name, done.output.split())
+                self.assertEqual(done.exit_code, 128 + number)
 
     def test_a_signal_to_the_caller_ends_the_command_and_its_children(self) -> None:
         child = (

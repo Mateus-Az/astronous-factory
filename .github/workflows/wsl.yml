@@ -42,7 +42,8 @@ jobs:
       - name: a copy in the Linux home, never under /mnt
         shell: pwsh
         run: |
-          $source = (wsl -d Ubuntu-24.04 -u root -- wslpath -a "$env:GITHUB_WORKSPACE").Trim()
+          $winWorkspace = $env:GITHUB_WORKSPACE -replace '\\', '/'
+          $source = (wsl -d Ubuntu-24.04 -u root -- wslpath -a "$winWorkspace").Trim()
           if ($LASTEXITCODE -ne 0) { throw "wslpath could not read $env:GITHUB_WORKSPACE" }
           wsl -d Ubuntu-24.04 -u root -- bash -ec "mkdir -p /root/src && cp -a '$source' /root/src/factory"
       - name: Python, Git and the factory inside Ubuntu
@@ -60,7 +61,8 @@ jobs:
       - name: doctor warns about /mnt/, the Windows disk
         shell: pwsh
         run: |
-          $mount = (wsl -d Ubuntu-24.04 -u root -- wslpath -a "$env:GITHUB_WORKSPACE").Trim()
+          $winWorkspace = $env:GITHUB_WORKSPACE -replace '\\', '/'
+          $mount = (wsl -d Ubuntu-24.04 -u root -- wslpath -a "$winWorkspace").Trim()
           if ($LASTEXITCODE -ne 0) { throw "wslpath could not read $env:GITHUB_WORKSPACE" }
           wsl -d Ubuntu-24.04 -u root -- bash -ec "cd /root/src/factory && . .venv/bin/activate && cd '$mount' && (astronous doctor || true) > /tmp/doctor-mnt.txt; cat /tmp/doctor-mnt.txt; grep -E 'WARN +wsl-path:' /tmp/doctor-mnt.txt"
       - name: systemd in /etc/wsl.conf, and the units of packaging/

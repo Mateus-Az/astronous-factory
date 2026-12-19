@@ -51,7 +51,8 @@ def run(name: str) -> str:
             timeout=limit_s,
         )
     except subprocess.TimeoutExpired as late:
-        told = (late.stderr or b"").decode("utf-8", "replace")
+        raw = late.stderr or ""
+        told = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw
         return f"still running after {limit_s} s\n{told[-TAIL_CHARS:]}"
     if done.returncode in (0, NO_TESTS):
         return ""
