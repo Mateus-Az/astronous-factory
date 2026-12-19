@@ -134,6 +134,10 @@ class Situation:
     def explain(self, rule: Rule) -> str:
         return "; ".join(self._describe(condition) for condition in rule.when) or "always"
 
+    def unmet(self, rule: Rule) -> tuple[str, ...]:
+        """Describe the conditions of `rule` that are currently false."""
+        return tuple(self._describe(condition) for condition in rule.when if self._holds(condition) is False)
+
     def _holds(self, condition: Condition) -> bool | None:
         return evaluate(condition, self.read(condition.fact))
 

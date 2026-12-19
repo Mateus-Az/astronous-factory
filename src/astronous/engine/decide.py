@@ -96,7 +96,26 @@ def _choose(situation: Situation) -> tuple[Rule, Step]:
             return rule, step
     if stage.follows:
         return Rule("follows"), Blocked(f"moves together with its {stage.follows}")
-    return Rule("none"), Blocked(f"no rule of {stage.name} applies yet")
+    return Rule("none"), _wait_for_nothing(situation)
+
+
+def _wait_for_nothing(situation: Situation) -> Blocked:
+    """Explain why no rule of the stage fired, naming the unmet facts of the closest rule."""
+    stage = situation.stage
+    if stage.ended:
+        return Blocked(f"no rule of {stage.name} applies yet")
+    if not stage.rules:
+        return Blocked(f"waiting in {stage.name} for another subject to pick it up")
+    scored = [
+        (len(rule.when) - len(unmet), len(unmet), index, unmet)
+        for index, rule in enumerate(stage.rules)
+        if rule.when and (unmet := situation.unmet(rule))
+    ]
+    best = [entry for entry in scored if entry[0] > 0] or (scored if len(stage.rules) == 1 else [])
+    if best:
+        _, _, _, unmet = min(best, key=lambda entry: (-entry[0], entry[1], entry[2]))
+        return Blocked(f"waiting in {stage.name}: {'; '.join(unmet)}")
+    return Blocked(f"no rule of {stage.name} applies yet")
 
 
 def _moved_too_often(situation: Situation) -> bool:

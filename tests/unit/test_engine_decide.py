@@ -531,6 +531,29 @@ class FailureEventTest(unittest.TestCase):
                 (action,) = decide_one(subject(stage, kind="batch"))
                 self.assertEqual(action.arguments["choices"], choices)
 
+    def test_queue_wait_names_open_dependencies(self) -> None:
+        (wait,) = decide_one(
+            queued(1),
+            plan_status="accepted",
+            dependencies_open=["request/r-0"],
+            dependencies_cancelled=[],
+            hold_requested=False,
+        )
+        self.assertEqual(wait.kind, ActionKind.WAIT)
+        self.assertIn("dependencies.open", wait.reason)
+        self.assertIn("request/r-0", wait.reason)
+
+    def test_backlog_wait_names_hold_requested(self) -> None:
+        (wait,) = decide_one(subject("backlog"), hold_requested=True)
+        self.assertEqual(wait.kind, ActionKind.WAIT)
+        self.assertIn("hold.requested", wait.reason)
+
+    def test_batch_wait_explains_waiting_for_grouping(self) -> None:
+        (wait,) = decide_one(subject("batch"), gate_result="passed")
+        self.assertEqual(wait.kind, ActionKind.WAIT)
+        self.assertNotIn("no rule of", wait.reason)
+        self.assertIn("batch", wait.reason)
+
 
 if __name__ == "__main__":
     unittest.main()
