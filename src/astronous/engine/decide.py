@@ -43,12 +43,15 @@ def decide(flow: Flow, state: State, facts: Mapping[str, Fact], now: float) -> l
 
 def _decide_staged(situation: Situation) -> tuple[Action, ...]:
     rule, step = _choose(situation)
+    wake_on = step.wake_on if isinstance(step, Blocked) else ()
     if isinstance(step, Blocked) and 0 < _deadline(situation) <= situation.now:
         step = Exhausted(f"more than {situation.stage.deadline:g} s in {situation.stage.name}: {step.reason}")
     if isinstance(step, Exhausted):
         step = _exhaust(situation, step)
     notices = _due_notices(situation)
     if isinstance(step, Blocked):
+        if wake_on and not step.wake_on:
+            step = replace(step, wake_on=wake_on)
         return (*notices, _wait(situation, rule, step))
     return (*step, *notices)
 

@@ -554,6 +554,19 @@ class FailureEventTest(unittest.TestCase):
         self.assertNotIn("no rule of", wait.reason)
         self.assertIn("batch", wait.reason)
 
+    def test_exhausted_wait_keeps_wake_on_keys(self) -> None:
+        item = queued(1)
+        late = item.since + 14400
+        reserved = {"account:account-a": 2}
+        fresh = {key: replace(fact, observed_at=late) for key, fact in PLACES.items()}
+        facts = fresh | facts_about(item, plan_status="accepted", dependencies_open=[])
+        (alert,) = decide(FLOW, State((item,), reserved=reserved), facts, late)
+        self.assertEqual(alert.kind, ActionKind.ALERT)
+        told = replace(item, issued=frozenset({alert.key}))
+        (wait,) = decide(FLOW, State((told,), reserved=reserved), facts, late)
+        self.assertEqual(wait.kind, ActionKind.WAIT)
+        self.assertIn("limit/account:account-a", wait.wake_on)
+
 
 if __name__ == "__main__":
     unittest.main()
