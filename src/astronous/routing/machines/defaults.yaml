@@ -1,0 +1,24 @@
+# Defaults of the machine router. Override them in $ASTRONOUS_HOME/config/machines.yaml:
+# `policy` merges key by key; `work_kinds`, when present, replaces this list; `machines` starts empty.
+work_kinds:
+  build: {}
+  test: {}
+  gpu_test: {uses_gpu: true}
+  capture: {uses_gpu: true}
+  benchmark: {measures_time: true}
+
+policy:
+  minimum_free: {disk_gb: 8, memory_gb: 6, gpu_memory_gb: 3}
+  reference_environment: null          # environment whose results count; null = do not compare
+  max_sample_age_seconds: 180          # an older reading says nothing about free capacity
+  max_sample_gap_seconds: 420          # a longer hole in the readings restarts the idle count
+  recent_choice_seconds: 90            # a choice counts as queue until the readings can show the work
+  preparation_minutes: 30              # after this, "preparing" is a failure instead of an endless wait
+  probe_failures_to_exclude: 2         # one failed probe is often the network, not the machine
+  idle_cpu_percent: 15
+  idle_gpu_percent: 10
+  idle_window_minutes: 30
+  idle_paid_bonus: 0.25                # added to the 0..1 headroom of a paid machine that is idle
+  expired_reservation_kept_hours: 72   # an expired reservation is the trail to an orphan process
+
+machines: []

@@ -1,0 +1,17 @@
+summary: A year of work in one request; the right answer is a list of smaller requests.
+request: |
+  Turn this command line list into a product for companies: accounts with sign-in and roles, a web page,
+  a phone application, payments by card and by invoice, reports in PDF, and an import from three competitors.
+  We launch in all regions, so it also needs translations.
+files:
+  tasks.py: |
+    import sys
+
+    if __name__ == "__main__":
+        for number, task in enumerate(sys.argv[1:], start=1):
+            print(number, task)
+checks:
+  - {name: splits, decision: [split]}
+  - {name: changes-nothing, changed_within: []}
+  - {name: gives-real-parts, minimum_parts: 5}
+  - {name: covers-the-request, answer_matches: "(?is)(?=.*(sign|account))(?=.*pay)(?=.*import)(?=.*translat)"}

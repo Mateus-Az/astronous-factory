@@ -1,0 +1,14 @@
+# Example: SITE_URL=https://example.test docker compose up --build -d
+services:
+  site:
+    build: .
+    environment:
+      SITE_URL: ${SITE_URL:-}
+    ports: ["127.0.0.1:3000:3000"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 64
+    stop_grace_period: 10s
+    restart: unless-stopped

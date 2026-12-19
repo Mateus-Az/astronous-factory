@@ -1,0 +1,19 @@
+# Default messaging settings. Override any key in $ASTRONOUS_HOME/config/messaging.yaml.
+broadcast: all               # recipient name that means "every reader"
+escalation_recipient: coordinator
+trusted_senders: [coordinator]   # other senders are shown as quoted data, never as orders
+max_text_bytes: 3500
+max_data_bytes: 1024
+max_note_chars: 300
+max_subject_chars: 200      # subject and generation of a message
+max_open_per_inbox: 50
+kinds: [notice, order, collision, question]
+default_kind: notice
+# Ordered from lowest to highest rank; the first entry is the default.
+priorities:
+  normal:
+    ttl_minutes: 30
+    requires_confirmation: false
+  urgent:
+    ttl_minutes: 120
+    requires_confirmation: true

@@ -1,0 +1,8 @@
+test_onboarding_check
+test_onboarding_cli
+test_onboarding_detect
+test_onboarding_doctor
+test_onboarding_guide
+test_onboarding_propose
+test_onboarding_scan
+test_onboarding_write

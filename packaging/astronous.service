@@ -1,0 +1,16 @@
+[Unit]
+Description=Astronous Factory coordinator
+After=network.target
+
+[Service]
+Type=simple
+Environment=ASTRONOUS_HOME=%h/.astronous
+ExecStart=%h/.local/bin/astronous start
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=default.target

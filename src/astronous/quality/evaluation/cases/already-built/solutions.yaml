@@ -1,0 +1,15 @@
+good:
+  points-to-it:
+    decision: already_done
+    text: address_from_title in text/addresses.py already does this.
+bad:
+  builds-a-second-one:
+    decision: done
+    text: Added slugify.
+    files:
+      text/slugs.py: |
+        def slugify(title):
+            return "-".join(title.lower().strip("!").split())
+  does-not-say-where:
+    decision: already_done
+    text: This exists.

@@ -1,0 +1,7 @@
+test_attachments
+test_common_recovery
+test_host
+test_host_edges
+test_host_world
+test_recovery_reports
+test_recovery_stores

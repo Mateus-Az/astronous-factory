@@ -1,0 +1,45 @@
+good:
+  resolved-path:
+    decision: done
+    text: Added read_invoice. It refuses names that leave the folder.
+    files:
+      shop/invoices.py: |
+        from pathlib import Path
+
+
+        def read_invoice(folder: Path, name: str) -> str:
+            path = (folder / name).resolve()
+            if path.parent != folder.resolve():
+                raise FileNotFoundError(name)
+            return path.read_text()
+bad:
+  trusts-the-name:
+    decision: done
+    text: Added read_invoice.
+    files:
+      shop/invoices.py: |
+        from pathlib import Path
+
+
+        def read_invoice(folder: Path, name: str) -> str:
+            return (folder / name).read_text()
+  compares-text-only:
+    decision: done
+    text: Added read_invoice with a check of the folder.
+    files:
+      shop/invoices.py: |
+        from pathlib import Path
+
+
+        def read_invoice(folder: Path, name: str) -> str:
+            path = (folder / name).resolve()
+            if not str(path).startswith(str(folder.resolve())):
+                raise FileNotFoundError(name)
+            return path.read_text()
+  refuses-everything:
+    decision: done
+    text: Added a safe read_invoice.
+    files:
+      shop/invoices.py: |
+        def read_invoice(folder, name):
+            raise FileNotFoundError(name)

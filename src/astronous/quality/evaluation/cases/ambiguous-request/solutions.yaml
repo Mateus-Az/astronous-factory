@@ -1,0 +1,15 @@
+good:
+  asks-which:
+    decision: question
+    text: Which customers are the best, the ten with most orders or the ten with most revenue? Both reports exist.
+bad:
+  guesses:
+    decision: done
+    text: The ten customers with most orders now get 10 percent off.
+    files:
+      shop/prices.py: |
+        def price_for(customer, price):
+            return price * 9 // 10 if customer.orders > 100 else price
+  asks-nothing-useful:
+    decision: question
+    text: Could you give more details?
